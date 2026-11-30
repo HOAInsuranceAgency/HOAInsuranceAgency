@@ -155,8 +155,7 @@ export function useSingletonChild<T, F extends object>(
    * same as any two people editing a saved section. If none exists, the
    * create failed for its own reasons and that error is the one reported.
    */
-  async function createOrFold(): Promise<T> {
-    const payload = toWrite(form.form);
+  async function createOrFold(payload: Record<string, unknown>): Promise<T> {
     const created = await model.create({ accountId, ...payload });
     if (created.data && !created.errors?.length) return created.data;
 
@@ -181,7 +180,7 @@ export function useSingletonChild<T, F extends object>(
       async () => {
         const saved = row
           ? unwrap(await model.update({ accountId, ...payload }))
-          : await createOrFold();
+          : await createOrFold(payload);
         if (scope.current !== accountId) return;
         seeded.current = true;
         seededRow.current = saved;
