@@ -54,6 +54,14 @@ export interface CommissionRunWorkspace {
   groups: {key:string;carrierId:string;token:string;rows:{intakeId:string;rowId:string}[]}[];
 }
 
+export interface CommissionRunReceiptChoice {
+  id: string; intakeId: string; statementReference: string; reference: string;
+  receivedOn: string; totalCents: number; status: IntakeSettlement['status'];
+}
+export interface CommissionRunReceiptPage {
+  choices: CommissionRunReceiptChoice[]; cursor?: string;
+}
+
 /** Exact carrier + source number + policy term: an alias never crosses carriers or terms. */
 export const rowDecisionKey = (carrierId: string, row: Pick<IntakeRow, 'policyNumber' | 'effectiveDate'>) =>
   JSON.stringify([carrierId, row.policyNumber.trim().toUpperCase(), row.effectiveDate]);

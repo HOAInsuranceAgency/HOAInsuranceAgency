@@ -20,7 +20,7 @@ beforeEach(()=>{
   vi.clearAllMocks();localStorage.clear();
   w={payroll:{owner:true,environment:'local',cycles:[cycle()],batches:[],deliveries:[],reports:[],settings:{id:'payroll',version:1,enabled:false,hrRecipient:'hr@example.invalid',reviewRecipient:'owner@example.invalid'}},sources:[],deposits:[],events:[],groups:[],
     preview:{cycleId:'2026-11',token:'first',totalCents:2400,agencyCents:15000,employees:[{id:'producer',name:'Avery',amountCents:2400}],calculations:[],issues:[],held:[],pendingCount:1}};
-  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):{ok:true});
+  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):op==='commissionRunReceiptChoices'?{choices:w.sources.flatMap(s=>s.settlements.map(r=>({...r,statementReference:s.intake.reference})))}:{ok:true});
 });
 it('uses the sole saved run and one explicit approval, without automatically downloading or sending',async()=>{
   renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
@@ -121,7 +121,7 @@ it('offers unposted receipts directly and carries the selected run schedule',asy
   w.sources=[{intake:{id:'source',reference:'Fictional statement'} as any,rows:[],settlements:[{id:'r',reference:'Fictional receipt',receivedOn:'2026-11-09',totalCents:15000,status:'RECORDED',statementIds:[]} as any]}];
   renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.click(screen.getByRole('button',{name:'Create a run from selected receipts'}));
   expect(screen.getByLabelText('Pay date')).toHaveValue('2026-11-27');
-  fireEvent.click(screen.getByRole('checkbox',{name:/Fictional statement/}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Fictional statement/}));
   fireEvent.click(screen.getByRole('button',{name:'Review payroll for selected receipts'}));
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('createCommissionSourceRun',expect.objectContaining({settlementIds:['r'],payDate:'2026-11-27',cutoff:'2026-11-20',confirmed:true})));
 });
@@ -166,4 +166,42 @@ it('routes flagged source values to the statement editor instead of clearing war
   fireEvent.click(screen.getByRole('button',{name:'Review source warning'}));
   expect(await screen.findByRole('button',{name:'Refresh source records'})).toBeInTheDocument();
   expect(h.action.mock.calls.some(([op])=>op==='reviewCommissionRowGroup')).toBe(false);
+});
+
+const receiptChoice=(id:string)=>({id,intakeId:'intake-'+id,statementReference:'Completed statement '+id,reference:'Unpaid receipt '+id,receivedOn:'2026-11-09',totalCents:10000,status:'POSTED' as const});
+it.each(['no run selected','approved supplement'])('shows unrelated posted unpaid choices with %s and preserves selections across pages',async context=>{
+  if(context==='no run selected'){w.payroll.cycles.push({...cycle(),id:'2026-12'});w.preview=undefined;}else{approved();w.payroll.cycles[0].submittedOn='2026-11-25';}
+  h.action.mockImplementation(async(op:string,input:any)=>op==='commissionRunWorkspace'?structuredClone(w):op==='commissionRunReceiptChoices'?(input.cursor?{choices:[receiptChoice('two')]}:{choices:[receiptChoice('one')],cursor:'page-two'}):{ok:true,id:'selected-run'});
+  renderWorkspace();await screen.findByLabelText('Payroll run');
+  if(context==='approved supplement'){
+    fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});
+    fireEvent.click(await screen.findByRole('button',{name:'Add a supplemental run'}));
+  }else fireEvent.click(screen.getByRole('button',{name:'Create a run from selected receipts'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Completed statement one/}));
+  fireEvent.click(screen.getByRole('button',{name:'Next receipt page'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Completed statement two/}));
+  expect(screen.getByRole('region',{name:'Selected receipts'})).toHaveTextContent('2 selected receipts');
+  fireEvent.click(screen.getByRole('button',{name:'Previous receipt page'}));
+  expect(await screen.findByRole('checkbox',{name:/Completed statement one/})).toBeChecked();
+  expect(h.action.mock.calls.some(([op])=>op==='createCommissionSourceRun')).toBe(false);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Review payroll for selected receipts'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'Review payroll for selected receipts'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('createCommissionSourceRun',expect.objectContaining({settlementIds:['one','two'],confirmed:true})));
+});
+it('keeps empty pages navigable and fails closed with a retry when receipt choices cannot load',async()=>{
+  let fail=false;
+  h.action.mockImplementation(async(op:string,input:any)=>{
+    if(op==='commissionRunWorkspace')return structuredClone(w);
+    if(op==='commissionRunReceiptChoices'){if(fail)throw new Error('Receipt records could not be loaded');return input.cursor?{choices:[receiptChoice('last')]}:{choices:[],cursor:'more'};}
+    return {ok:true};
+  });
+  renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.click(screen.getByRole('button',{name:'Create a run from selected receipts'}));
+  await screen.findByText(/Continue to the next page/);
+  fail=true;fireEvent.click(screen.getByRole('button',{name:'Next receipt page'}));
+  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Receipt records could not be loaded');
+  expect(screen.queryByText(/No unpaid receipts on this page/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Review payroll for selected receipts'})).toBeDisabled();
+  fail=false;fireEvent.click(screen.getByRole('button',{name:'Retry receipt choices'}));
+  expect(await screen.findByRole('checkbox',{name:/Completed statement last/})).toBeEnabled();
+  expect(h.action.mock.calls.some(([op])=>op==='createCommissionSourceRun')).toBe(false);
 });

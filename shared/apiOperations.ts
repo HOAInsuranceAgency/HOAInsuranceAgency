@@ -119,6 +119,7 @@ export const COMMISSION_OPERATION_NAMES = [
   'saveIntakeWorkingDraft',
   'payrollWorkspace',
   'commissionRunWorkspace',
+  'commissionRunReceiptChoices',
   'approveCommissionRun',
   'createCommissionSourceRun',
   'holdCommissionRunItem',
