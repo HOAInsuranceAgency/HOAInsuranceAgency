@@ -18,6 +18,8 @@ export interface PayrollCycle {
   cycleType?: 'MONTHLY' | 'OFF_CYCLE'; reason?: string; producerIds?: string[];
   /** Absent means all eligible earnings; explicit keys freeze the off-cycle selection. */
   selectedEarningKeys?: string[];
+  /** Receipt selection is resolved against current sources by the monthly review. */
+  sourceSettlementIds?: string[];
   correctionReason?: string; replacesRevision?: number; hrHeldAt?: string; hrHeldBy?: string;
   id: string; version: number; revision: number; cutoff: string; reviewOn: string; hrDueOn: string;
   processingOn: string; payDate: string; status: 'OPEN' | 'APPROVED' | 'PAID' | 'CANCELLED';
@@ -133,11 +135,13 @@ export function payrollPreview(policies: CommissionPolicy[], cutoff: string, pro
 export const payrollRowKey = (row: { earningId?: string; policyId: string; entryId: string }) =>
   JSON.stringify(row.earningId ? ['earning', row.earningId] : ['receipt', row.policyId, row.entryId]);
 export function cyclePayrollRows(cycle: PayrollCycle, policies: CommissionPolicy[], earnings: CommissionEarning[] = [], departures: CommissionDeparture[] = []) {
+  if (cycle.sourceSettlementIds && !cycle.selectedEarningKeys) return [];
   const rows = payrollPreview(policies, cycle.cutoff, cycle.producerIds, earnings, departures);
   return cycle.selectedEarningKeys ? rows.filter(row => cycle.selectedEarningKeys!.includes(payrollRowKey(row))) : rows;
 }
 export function payrollBlockers(cycle: PayrollCycle, policies: CommissionPolicy[], statements: CommissionStatement[], earnings: CommissionEarning[] = [], departures: CommissionDeparture[] = []) {
   const blockers: string[] = [];
+  if (cycle.sourceSettlementIds && !cycle.selectedEarningKeys) blockers.push('Review and approve this receipt selection in Monthly payroll.');
   if (cycle.selectedEarningKeys) {
     const available = new Set(payrollPreview(policies, cycle.cutoff, cycle.producerIds, earnings, departures).map(payrollRowKey));
     if (cycle.selectedEarningKeys.some(key => !available.has(key))) blockers.push('Selected off-cycle earnings changed or are no longer eligible. Review the selection before approval.');

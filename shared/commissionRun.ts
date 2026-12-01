@@ -15,6 +15,8 @@ export interface RunSource {
   intake: StatementIntake; rows: (IntakeRow & {suggestedPolicyId?: string; suggestedNote?: string})[]; settlements: IntakeSettlement[];
 }
 export interface RunCalculation {
+  entryId?: string; earningId?: string;
+  source?: 'SHARED_RECEIPT' | 'ADJUSTMENT'; explanation?: string; evidence?: string;
   policyId: string; policyNumber: string; accountName: string; reference: string;
   receivedOn: string; producerId: string; producerName: string;
   agencyCents: number; producerBps: number; shareBps?: number; amountCents: number;
@@ -28,8 +30,17 @@ export interface CommissionRunPreview {
 }
 export interface PayrollEvent {
   id: string; version: number; cycleId: string; revision: number; reportHash: string;
-  kind: 'SUBMISSION' | 'PAYMENT'; occurredOn: string; reference: string;
+  eventType: 'SUBMISSION' | 'PAYMENT' | 'UNKNOWN'; occurredOn: string; reference: string;
   amountCents: number; batchId?: string; recordedAt: string; recordedBy: string;
+}
+
+/** Old ledger writes used kind for both the partition and event type. Only
+ * recover a type when persisted evidence proves it; never guess payment. */
+export function normalizePayrollEvent(event: PayrollEvent & {kind?: string}, cycle?: PayrollCycle): PayrollEvent {
+  const eventType = event.eventType ?? (event.kind === 'SUBMISSION' || event.kind === 'PAYMENT' ? event.kind :
+    event.batchId ? 'PAYMENT' :
+    cycle?.submittedOn === event.occurredOn && cycle.submissionReference === event.reference && cycle.submissionReportHash === event.reportHash ? 'SUBMISSION' : 'UNKNOWN');
+  return {...event, eventType};
 }
 export interface CommissionRunWorkspace {
   payroll: PayrollWorkspace; sources: RunSource[]; deposits: CommissionDeposit[];
@@ -55,4 +66,20 @@ export function currentRun(cycles: PayrollCycle[], selected?: string) {
   if (selected) return cycles.find(c => c.id === selected && c.status !== 'CANCELLED');
   const open = cycles.filter(c => c.status === 'OPEN');
   return open.length === 1 ? open[0] : undefined;
+}
+
+/** Explain coverage from source links and this run's receipts, not the global inbox. */
+export function runSourceCoverage(workspace:CommissionRunWorkspace, cycle?:PayrollCycle) {
+  const lines=cycle?.status==='OPEN'?workspace.preview?.calculations??[]:workspace.payroll.batches.filter(b=>cycle?.batchIds.includes(b.id)).flatMap(b=>b.lines);
+  const links=workspace.payroll.sourceLinks??[];
+  return workspace.sources.map(source=>{
+    const includedEntries=links.some(l=>l.intakeId===source.intake.id&&lines.some(r=>r.policyId===l.policyId&&('entryId' in r?r.entryId:undefined)===l.entryId));
+    const receipts=source.settlements.filter(r=>r.status!=='VOID');
+    const scoped=receipts.filter(r=>cycle&&r.receivedOn<=cycle.cutoff&&(cycle.sourceSettlementIds?cycle.sourceSettlementIds.includes(r.id):!cycle.selectedEarningKeys||r.status==='POSTED'));
+    const unheld=scoped.filter(r=>!workspace.runState?.holds.some(h=>h.kind==='settlement'&&h.id===r.id));
+    const pending=cycle?.status==='OPEN'&&unheld.some(r=>['RECORDED','POSTING'].includes(r.status));
+    const included=!!cycle&&(includedEntries||!!pending);
+    const reason=included?'Included in this payroll':!receipts.length?'Awaiting actual payment':!cycle?'Choose a payroll run':scoped.length&&!unheld.length?'Held for a later run':receipts.every(r=>r.receivedOn>cycle.cutoff)?'Received after this cutoff':'Outside this run’s employee/receipt selection or already paid';
+    return {...source,included,reason};
+  });
 }
