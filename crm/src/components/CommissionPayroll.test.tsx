@@ -2,6 +2,7 @@ import { payrollRevenueKind } from "../../../shared/commissionPayroll";
 import { CommissionWorkflowContext } from '../lib/commissionWorkflow';
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -72,7 +73,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 it("requires explicit approval and submits the exact preview token", async () => {
+  let resolveWorkspace!: (value: PayrollWorkspace) => void;
+  const response = new Promise<PayrollWorkspace>(resolve => { resolveWorkspace = resolve; });
+  h.action.mockImplementation(async (operation: string) =>
+    operation === "payrollWorkspace" ? response : { ok: true });
   render(<CommissionPayroll owner refreshLedger={vi.fn()} />);
+  expect(screen.getByText("Loading payroll…")).toBeInTheDocument();
+  // Finish the initial response and its preview-reset effect before a human
+  // confirms it; finding the first rendered button can race that effect in CI.
+  await act(async () => { resolveWorkspace(structuredClone(workspace)); });
   const button = await screen.findByRole("button", {
     name: "Approve payroll cycle",
   });
