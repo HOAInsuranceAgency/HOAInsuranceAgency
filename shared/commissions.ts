@@ -240,6 +240,7 @@ export interface CommissionBatch {
   lines: {
     earningId?: string;
     source?: 'SHARED_RECEIPT' | 'ADJUSTMENT';
+    reference?: string; explanation?: string; evidence?: string;
     shareBps?: number;
     receivedOn?: string;
     transaction?: 'NEW' | 'RENEWAL';

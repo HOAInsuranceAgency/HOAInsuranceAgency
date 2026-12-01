@@ -193,11 +193,11 @@ export default function CommissionIntake({
   const { requestLeave } = useEditProtection();
   const { target, remember } = useCommissionWorkflow();
   const [selected, saveSelected] = useCommissionPreference('selected-statement', '');
-  const setSelected = (id:string) => { saveSelected(id); remember?.({intakeId:id,depositId:undefined,statementId:undefined,cycleId:undefined,intakeStep:undefined,intakeReference:undefined}); };
+  const setSelected = (id:string, newIntake = false) => { saveSelected(id); remember?.({intakeId:id,newIntake,depositId:undefined,statementId:undefined,cycleId:undefined,intakeStep:undefined,intakeReference:undefined}); };
   const [adding, setAdding] = useState(false);
   useEffect(() => { if (target.depositId) {saveSelected("");setAdding(false);} },[target.depositId]);
   const [query, setQuery] = useCommissionPreference('statement-search', '');
-  useEffect(() => { if (target.intakeId !== undefined) { saveSelected(target.intakeId); setAdding(false); } }, [target.intakeId]);
+  useEffect(() => { if (target.intakeId !== undefined) { saveSelected(target.intakeId); setAdding(target.newIntake === true); } }, [target.intakeId,target.newIntake]);
   const denied = (error: unknown) => {
     if (isAuthorizationError(error)) {
       resource.invalidate(error);
@@ -259,7 +259,7 @@ export default function CommissionIntake({
           onClick={() =>
             requestLeave(() => {
               setAdding(true);
-              setSelected("");
+              setSelected("", true);
             })
           }
         >
@@ -325,7 +325,7 @@ export default function CommissionIntake({
             setAdding(false);
             setSelected(id);
           }}
-          cancel={() => requestLeave(() => setAdding(false))}
+          cancel={() => requestLeave(() => {setAdding(false);setSelected("");})}
         />
       )}
       <div className="intake-filters">

@@ -116,6 +116,11 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     if (cycle && !['OPEN', 'CANCELLED'].includes(cycle.status)) throw new Error('Approved payroll dates are frozen.');
     if (cycle?.status === 'OPEN' && (await store.get('PAYROLL_DELIVERY', `${id}:${cycle.revision}:REVIEW`))) throw new Error('A review notice already exists. Keep these dates or cancel this cycle.');
     const next = validatePayrollCycle(input as unknown as PayrollCycle);
+    if (input.sourceSettlementIds !== undefined && !cycle?.sourceSettlementIds) throw new Error('Create receipt selections through Monthly payroll.');
+    if (cycle?.sourceSettlementIds) {
+      next.sourceSettlementIds = cycle.sourceSettlementIds;
+      delete next.selectedEarningKeys;
+    }
     if (next.producerIds) {
       const known = new Set([...(await store.list<CommissionPolicy>('POLICY')).map(p => p.producerId),...(await workspaceEarnings()).map(e=>e.producerId)]);
       if (next.producerIds.some(id => !known.has(id))) throw new Error('Choose employees with existing commission policy records.');

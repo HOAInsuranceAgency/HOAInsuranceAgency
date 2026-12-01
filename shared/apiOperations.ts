@@ -120,6 +120,7 @@ export const COMMISSION_OPERATION_NAMES = [
   'payrollWorkspace',
   'commissionRunWorkspace',
   'approveCommissionRun',
+  'createCommissionSourceRun',
   'holdCommissionRunItem',
   'reviewCommissionRowGroup',
   'recordCommissionRunEvent',

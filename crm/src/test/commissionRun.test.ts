@@ -36,7 +36,7 @@ beforeEach(()=>{
     const keys=new Set<string>();
     for(const c of changes){const k=key(c.kind,c.value.id);if(keys.has(k))throw new Error('Duplicate transaction key');keys.add(k);const old=get(c.kind,c.value.id);if(c.previous?old?.version!==c.previous.version:!!old)throw new Error('Transaction conflict');}
     for(const e of extras){const c=e.ConditionCheck!;const k=key(String(c.Key!.kind),String(c.Key!.id));if(keys.has(k))throw new Error('Duplicate condition/write key');keys.add(k);const old=records.get(k);if(c.ConditionExpression==='attribute_not_exists(id)'?!!old:old?.version!==c.ExpressionAttributeValues?.[':v'])throw new Error('Transaction conflict');}
-    for(const c of changes)seed(c.kind,{...c.value,version:Number(c.previous?.version??0)+1});
+    for(const c of changes)seed(c.kind,{...c.value,kind:c.kind,version:Number(c.previous?.version??0)+1});
   });
   seed('INDEX_STATE',{id:STATEMENT_INDEX_STATE,version:1});seed('POLICY',commissionPolicy());seed('PAYROLL_CYCLE',cycle());seed('PAYROLL_SETTINGS',{id:'payroll',version:1,enabled:false,hrRecipient:'hr@example.invalid',reviewRecipient:'owner@example.invalid'});source();
 });
@@ -105,3 +105,63 @@ it('does not reuse a short-number alias when the later source has no policy term
 });
 
 it('flags a run that exceeds the atomic approval limit before offering approval',async()=>{source('source',Array(30).fill(10000));const w=await workspace();expect(w.preview!.issues.some(i=>i.message.includes('too many unposted'))).toBe(true);expect(h.commit).not.toHaveBeenCalled();});
+
+it('accepts unchanged financial records in a different storage response order and freezes adjustment evidence',async()=>{
+  for(const [id,amountCents] of [['a',400],['b',500]] as const){
+    seed('ADJUSTMENT',{id,version:1,policyId:'p',producerId:'producer',adjustmentType:'ADDITIONAL',originalCents:0,correctedCents:amountCents,amountCents,effectiveOn:'2026-11-10',reason:'Fictional correction '+id,evidence:'Confirmed source '+id,status:'APPROVED'});
+    seed('EARNING',{id:'adjustment:'+id,version:1,producerId:'producer',producerName:'Avery',policyId:'p',policyNumber:'POL-1',accountName:'Cedar HOA',transaction:'NEW',entryId:id,receivedOn:'2026-11-10',agencyCents:0,producerBps:0,amountCents,adjustmentId:id,source:'ADJUSTMENT',status:'PAYABLE'});
+  }
+  const a=await workspace();
+  h.getMany.mockImplementation(async refs=>refs.map((r:any)=>get(r.kind,r.id)).filter(Boolean).reverse());
+  h.list.mockImplementation(async k=>list(k).reverse());
+  const b=await workspace();
+  expect(b.preview!.token).toBe(a.preview!.token);
+  await call('approveCommissionRun',{id:'2026-11',token:a.preview!.token,confirmed:true});
+  expect(list('BATCH')[0].lines.find((l:any)=>l.earningId==='adjustment:a')).toMatchObject({source:'ADJUSTMENT',explanation:'Fictional correction a',evidence:'Confirmed source a'});
+});
+it('keeps submission and payment types after storage replaces the partition kind, including legacy history',async()=>{
+  await approve();
+  const c=get('PAYROLL_CYCLE','2026-11'),r=get('PAYROLL_REPORT','2026-11:1');
+  await call('recordCommissionRunEvent',{id:c.id,version:c.version,kind:'SUBMISSION',occurredOn:'2026-11-23',reference:'Fictional upload',reportHash:r.contentHash,confirmed:true});
+  const event=list('PAYROLL_EVENT#'+c.id)[0];
+  expect(event.kind).toBe('PAYROLL_EVENT#'+c.id);
+  expect((await workspace()).events[0].eventType).toBe('SUBMISSION');
+  delete event.eventType;seed('PAYROLL_EVENT#'+c.id,event);
+  seed('PAYROLL_EVENT#'+c.id,{...event,id:'unknown',reference:'Unrelated legacy record'});
+  expect((await workspace()).events.find(e=>e.id===event.id)?.eventType).toBe('SUBMISSION');
+  expect((await workspace()).events.find(e=>e.id==='unknown')?.eventType).toBe('UNKNOWN');
+});
+it('creates a receipt-scoped run before posting and approves only its selected receipts',async()=>{
+  source('other',[100000]);
+  seed('COMMISSION_DEPOSIT',{id:'unrelated',version:1,status:'AWAITING_REMITTANCE',reference:'Other payment',receivedOn:'2026-11-09',totalCents:8500,evidence:'Other'});
+  const result=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),id:undefined,reason:'Fictional selected receipts',settlementIds:['receipt-source'],confirmed:true}) as {id:string};
+  expect(get('INTAKE_SETTLEMENT','receipt-source').status).toBe('RECORDED');
+  const w=await call('commissionRunWorkspace',{id:result.id}) as CommissionRunWorkspace;
+  expect(w.preview).toMatchObject({totalCents:2400,pendingCount:1,issues:[]});
+  await expect(payrollAction({},'owner',true,'approvePayrollCycle',{id:result.id,version:1,confirmed:true})).rejects.toThrow();
+  await call('approveCommissionRun',{id:result.id,token:w.preview!.token,confirmed:true});
+  expect(get('PAYROLL_CYCLE',result.id)).toMatchObject({totalCents:2400,status:'APPROVED'});
+  expect(get('INTAKE_SETTLEMENT','receipt-source').status).toBe('POSTED');
+  expect(get('INTAKE_SETTLEMENT','receipt-other').status).toBe('RECORDED');
+  expect(get('COMMISSION_DEPOSIT','unrelated').status).toBe('AWAITING_REMITTANCE');
+  expect((await call('commissionRunWorkspace',{id:result.id}) as CommissionRunWorkspace).sources.some(s=>s.intake.id==='source')).toBe(true);
+  await expect(call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),id:undefined,reason:'Duplicate',settlementIds:['receipt-source'],confirmed:true})).rejects.toThrow('no unpaid');
+});
+it('rejects a selected receipt voided after review and keeps all sources unposted',async()=>{
+  const result=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),id:undefined,reason:'Fictional',settlementIds:['receipt-source'],confirmed:true}) as {id:string};
+  const w=await call('commissionRunWorkspace',{id:result.id}) as CommissionRunWorkspace;
+  seed('INTAKE_SETTLEMENT',{...get('INTAKE_SETTLEMENT','receipt-source'),version:2,status:'VOID'});
+  await expect(call('approveCommissionRun',{id:result.id,token:w.preview!.token,confirmed:true})).rejects.toThrow('changed');
+  expect(get('POLICY','p').entries).toEqual([]);
+});
+it('uses the same token inputs when a fully posted statement has unpaid earnings',async()=>{
+  await approve();
+  const p=get('POLICY','p');seed('POLICY',{...p,entries:p.entries.map((e:any)=>({...e,batchId:undefined}))});
+  for(const b of list('BATCH'))records.delete(key('BATCH',b.id));
+  for(const r of list('PAYROLL_REPORT'))records.delete(key('PAYROLL_REPORT',r.id));
+  seed('PAYROLL_CYCLE',{...cycle(),revision:2});
+  const w=await workspace();expect(w.sources.some(s=>s.intake.id==='source')).toBe(true);
+  expect(w.preview!.issues).toEqual([]);
+  await call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true});
+  expect(get('PAYROLL_CYCLE','2026-11').totalCents).toBe(2400);
+});

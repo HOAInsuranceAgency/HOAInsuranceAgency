@@ -114,3 +114,15 @@ Check with fictional records: navigate between steps without requesting an origi
 9. Open and navigate statements without requesting an original: no file download should occur. Originals and reports download only on an explicit action. Report emails and the scheduler remain disabled.
 
 Only fictional fixtures belong in source control. Historical replay input and evidence remain private, outside Git. Staging publication does not authorize production deployment or live financial-record changes.
+
+### Walkthrough corrections
+
+- **Log carrier statement** opens on the first click, including when navigation is remembered inside Monthly payroll.
+- The run lists included statements separately from unpaid, held, later and otherwise excluded sources. Completed runs retain their posted source links.
+- **Create a run from selected receipts** carries the schedule and policy reviews forward. Select actual receipts before posting, review the calculated employee amounts, then approve their postings and payroll together. Other receipts stay outside that selection. Existing earnings-only off-cycle runs do not post unrelated receipts.
+- Unchanged database response order cannot invalidate approval. A genuine changed record still clears the confirmation and reloads the review.
+- Adjustment lines show an adjustment explanation and evidence when captured with the approval; they do not display a zero-rate receipt formula. Approved explanations stay in the frozen batch.
+- Submission and payment history use separate event types that survive storage. Earlier records are identified from their saved evidence; ambiguous legacy events are flagged for review.
+- Payment amount and server validation appear inside the payment form, with entered values retained. An amount above the remaining balance cannot be submitted.
+
+Acceptance: use fictional receipts on the same policy, select only one for a supplemental run, and verify the other remains unposted. Approve from Monthly payroll without falling back to the older calendar screen, download the report, record simulated submission, then a partial and final simulated payment. The report must remain unchanged and history must distinguish submission from payment. Repeat the source/approval reads with shuffled storage results and confirm real version changes still reject stale approval. Never enable report delivery for this test.

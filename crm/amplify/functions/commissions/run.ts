@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Event } from './handler';
 import * as store from './store';
 import { payrollAction, change, condition } from './payroll';
@@ -11,11 +11,13 @@ import { archiveReport, readReport } from './report-history';
 import { day, required, sum, integer, batchPaidCents, type CommissionPolicy, type CommissionBatch, type CommissionStatement } from '../../../../shared/commissions';
 import { intakeRowsKind, intakeSummary, rowIssues, reservedCents, validateIntakeRow, validateSettlementAllocations, intakePayrollStatements, type IntakeRow, type StatementIntake } from '../../../../shared/commissionIntake';
 import { depositPayrollStatements, type CommissionDeposit } from '../../../../shared/commissionDeposits';
-import { buildPayrollApproval, cyclePayrollRows, payrollBlockers, payrollCutoffIssue, payrollDay, cycleBatches, type PayrollCycle, type PayrollWorkspace, type PayrollSettings, type PayrollDelivery } from '../../../../shared/commissionPayroll';
+import { buildPayrollApproval, cyclePayrollRows, payrollPreview, payrollRowKey, validatePayrollCycle, payrollBlockers, payrollCutoffIssue, payrollDay, cycleBatches, type PayrollCycle, type PayrollWorkspace, type PayrollSettings, type PayrollDelivery } from '../../../../shared/commissionPayroll';
 import { type CommissionEarning, type CommissionDeparture, type CommissionAdjustment } from '../../../../shared/commissionExceptions';
-import { rowDecisionKey, policyFactKey, type CommissionRunState, type CommissionRunPreview, type CommissionRunWorkspace, type RunSource, type RunHold, type PayrollEvent } from '../../../../shared/commissionRun';
+import { normalizePayrollEvent, rowDecisionKey, policyFactKey, type CommissionRunState, type CommissionRunPreview, type CommissionRunWorkspace, type RunSource, type RunHold, type PayrollEvent } from '../../../../shared/commissionRun';
 
-export const runOperations = new Set(['commissionRunWorkspace', 'approveCommissionRun', 'holdCommissionRunItem', 'reviewCommissionRowGroup', 'recordCommissionRunEvent']);
+export const runOperations = new Set(['commissionRunWorkspace', 'createCommissionSourceRun', 'approveCommissionRun', 'holdCommissionRunItem', 'reviewCommissionRowGroup', 'recordCommissionRunEvent']);
+const byId = <T extends {id:string}>(rows:T[]) => [...rows].sort((a,b)=>a.id.localeCompare(b.id));
+const postingId = (cycle:PayrollCycle, settlement:RunSource['settlements'][number]) => hash(['monthly-run',cycle.id,cycle.revision,settlement.id,settlement.postedRows]);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -25,10 +27,10 @@ function canonical(value: unknown): unknown {
 const absent = (kind: string, id: string): store.Transaction[number] => ({ConditionCheck:{TableName:store.table(),Key:{kind,id},ConditionExpression:'attribute_not_exists(id)'}});
 type RowDecision = { id: string; version: number; key: string; policyId: string; policyFact: string; note: string; evidence: string };
 
-async function sources(): Promise<RunSource[]> {
+async function sources(includedIntakes: string[] = []): Promise<RunSource[]> {
   await requireStatementIndexes();
   const [active,pending] = await Promise.all([activeIntakeWork(true),activeSettlementWork(true)]);
-  const missing = [...new Set(pending.map(s => s.intakeId))].filter(id => !active.some(i => i.id === id));
+  const missing = [...new Set([...pending.map(s => s.intakeId),...includedIntakes])].filter(id => !active.some(i => i.id === id));
   const extra = await store.getMany<StatementIntake>(missing.map(id => ({kind:'STATEMENT_INTAKE',id})));
   if (extra.length !== missing.length) throw new Error('A receipt is missing its statement. Review the source records.');
   // Bound the whole workspace; never display incomplete financial totals.
@@ -67,6 +69,13 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
   let policies = structuredClone(originalPolicies), earnings = structuredClone(originalEarnings);
   const changes = new Map<string,store.Change>(), guards = new Map<string,store.Transaction[number]>();
   const issues: CommissionRunPreview['issues'] = [];
+  const selectedReceipts = cycle.sourceSettlementIds && new Set(cycle.sourceSettlementIds);
+  const inScope = (id:string) => selectedReceipts ? selectedReceipts.has(id) : !cycle.selectedEarningKeys;
+  const sourceStatementIds = new Set(items.flatMap(s=>s.settlements.filter(r=>inScope(r.id)&&r.status!=='VOID').flatMap(r=>[...r.statementIds,postingId(cycle,r)])));
+  if (selectedReceipts) for (const id of selectedReceipts) {
+    const receipt=items.flatMap(s=>s.settlements).find(r=>r.id===id);
+    if (!receipt || receipt.status==='VOID' || receipt.receivedOn>cycle.cutoff) issues.push({message:'A selected receipt is missing, voided or outside this cutoff. Create a new receipt selection.',settlementId:id});
+  }
   const holds = state?.holds ?? [];
   const held = holds.filter(h => sameHold(h,items,deposits));
   for (const h of holds.filter(h => !sameHold(h,items,deposits))) issues.push({message:'Held receipt '+h.reference+' changed. Review or remove its earlier hold.',...(h.kind==='deposit'?{depositId:h.id}:{settlementId:h.id})});
@@ -81,7 +90,7 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
   for (const source of items) {
     let rows = structuredClone(source.rows);
     let settlements = structuredClone(source.settlements);
-    for (const settlement of source.settlements.filter(s => ['RECORDED','POSTING'].includes(s.status) && s.receivedOn <= cycle.cutoff && !isHeld('settlement',s.id)).sort((a,b)=>a.id.localeCompare(b.id))) {
+    for (const settlement of source.settlements.filter(s => inScope(s.id) && ['RECORDED','POSTING'].includes(s.status) && s.receivedOn <= cycle.cutoff && !isHeld('settlement',s.id)).sort((a,b)=>a.id.localeCompare(b.id))) {
       pendingCount++;
       try {
         const allocations = settlement.allocations.length ? settlement.allocations : rows.filter(r => !r.deleted && r.agencyCents !== undefined && !rowIssues(r,source.intake.carrierId,policies,rows).length)
@@ -89,7 +98,7 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
         validateSettlementAllocations(source.intake,rows,settlements,settlement,allocations,policies);
         const remaining = allocations.filter(a => !settlement.postedRows.includes(a.rowId));
         if (!remaining.length) throw new Error('No remaining allocations. Refresh the statement.');
-        const id = hash(['monthly-run',cycle.id,cycle.revision,settlement.id,settlement.postedRows]);
+        const id = postingId(cycle,settlement);
         const statement: CommissionStatement = { id,version:0,carrierId:source.intake.carrierId,reference:source.intake.reference+' / '+settlement.reference,
           source:source.intake.source,receivedOn:settlement.receivedOn,settlementRef:settlement.reference+' / '+id,settlementType:settlement.settlementType,totalCents:sum(remaining.map(a=>a.amountCents)),status:'DRAFT',
           lines:remaining.map(a => {const row=rows.find(r=>r.id===a.rowId)!;return {policyId:row.policyId,lineRef:row.lineRef+' / '+id.slice(0,12),kind:row.transactionType,agencyCents:a.amountCents,eligible:row.reviewStatus==='ELIGIBLE',reviewStatus:row.reviewStatus,eligibilityNote:row.note||'Owner reviewed source match and eligibility',...(row.originalId?{originalId:row.originalId}:{}),...(row.sourceRow?{sourceRow:row.sourceRow}:{})};}),
@@ -122,9 +131,12 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
       } catch (error) { issues.push({message:settlement.reference+': '+(error instanceof Error?error.message:'Review this receipt.'),intakeId:source.intake.id,settlementId:settlement.id}); }
     }
   }
-  const remainingSettlements = items.flatMap(s=>s.settlements).filter(s=>!ready.has(s.id)&&!isHeld('settlement',s.id));
-  const statements = [...legacy,...intakePayrollStatements(remainingSettlements),...depositPayrollStatements(deposits.filter(d=>!isHeld('deposit',d.id)))];
-  const proposedCycle = {...cycle,...(closeToday && cycle.cutoff===payrollDay()?{cutoffClosedAt:new Date().toISOString()}:{}),heldItems:held};
+  const remainingSettlements = items.flatMap(s=>s.settlements).filter(s=>inScope(s.id)&&!ready.has(s.id)&&!isHeld('settlement',s.id));
+  const statements = [...legacy.filter(s=>!selectedReceipts||sourceStatementIds.has(s.id)),...intakePayrollStatements(remainingSettlements),...depositPayrollStatements(deposits.filter(d=>!selectedReceipts&&!isHeld('deposit',d.id)))];
+  const selectedEarningKeys = selectedReceipts ? payrollPreview(policies,cycle.cutoff,cycle.producerIds,earnings,departures).filter(r=>
+    policies.find(p=>p.id===r.policyId)?.entries.some(e=>e.id===r.entryId&&!!e.statementId&&sourceStatementIds.has(e.statementId)) && r.source!=='ADJUSTMENT'
+  ).map(payrollRowKey).sort() : cycle.selectedEarningKeys;
+  const proposedCycle = {...cycle,...(selectedEarningKeys?{selectedEarningKeys}:{}),...(closeToday && cycle.cutoff===payrollDay()?{cutoffClosedAt:new Date().toISOString()}:{}),heldItems:held};
   const cutoff = payrollCutoffIssue(proposedCycle);
   if (cutoff) issues.push({message:cutoff});
   if (!settings) issues.push({message:'Initialize the saved payroll calendar before approval.'});
@@ -150,9 +162,15 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
     }
     catch(error) { issues.push({message:error instanceof Error?error.message:'Review payroll allocations before approval.'}); }
   }
-  const calculations = rows.map(r=>({policyId:r.policyId,policyNumber:r.policyNumber,accountName:r.accountName,reference:r.entryId,receivedOn:r.receivedOn,producerId:r.producerId,producerName:r.producerName,agencyCents:r.agencyCents,producerBps:r.producerBps,shareBps:r.shareBps,amountCents:r.amountCents}));
+  const calculations = rows.map(r=>{
+    const earning=earnings.find(e=>e.id===r.earningId),adjustment=adjustments.find(a=>a.id===earning?.adjustmentId);
+    const source=items.find(s=>s.settlements.some(t=>t.statementIds.includes(policies.find(p=>p.id===r.policyId)?.entries.find(e=>e.id===r.entryId)?.statementId??'')||postingId(cycle,t)===(policies.find(p=>p.id===r.policyId)?.entries.find(e=>e.id===r.entryId)?.statementId)));
+    return {...r,reference:source?.intake.reference??r.entryId,explanation:adjustment?.reason,evidence:adjustment?.evidence};
+  });
   // Financial inputs, including record versions, are bound even when totals happen to stay equal.
-  const token = hash([cycle,settings,state,items,deposits,originalPolicies,originalEarnings,legacy,departures,adjustments,reconciliation,closeToday,calculations]);
+  // Query and BatchGet order is unspecified. Normalize only record collections;
+  // ordered allocation/entry arrays inside records retain their financial meaning.
+  const token = hash([cycle,settings,state,byId(items.map(s=>({...s,id:s.intake.id,rows:byId(s.rows),settlements:byId(s.settlements)}))),byId(deposits),byId(originalPolicies),byId(originalEarnings),byId(legacy),byId(departures),byId(adjustments),reconciliation,closeToday,calculations]);
   const preview: CommissionRunPreview = {token,cycleId:cycle.id,totalCents:sum(rows.map(r=>r.amountCents)),agencyCents:sum([...new Map(rows.map(r=>[r.policyId+'|'+r.entryId,r.agencyCents])).values()]),
     employees:[...new Set(rows.map(r=>r.producerId))].map(id=>({id,name:rows.find(r=>r.producerId===id)!.producerName,amountCents:sum(rows.filter(r=>r.producerId===id).map(r=>r.amountCents))})),calculations,issues:[...new Map(issues.map(i=>[i.message,i])).values()],held,pendingCount};
   return {preview,policies,earnings,batches,settings,departures,originalPolicies,originalEarnings,changes,guards,reconciliation,cycle:proposedCycle,put};
@@ -163,21 +181,25 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
   if (operation === 'recordCommissionRunEvent') return recordEvent(event,actor,input);
   // Read the reconciliation fence before discovering sources, including newly added receipts.
   const reconciliation = await store.get<{id:string;version:number}>('PAYROLL_STATE','reconciliation');
-  const items = await sources();
+  const payroll = ['commissionRunWorkspace','approveCommissionRun'].includes(operation) ? await payrollAction(event,actor,true,'payrollWorkspace',{}) as PayrollWorkspace : undefined;
+  const requestedCycle = input.id ? await store.get<PayrollCycle>('PAYROLL_CYCLE',required(input.id,'a payroll run')) : undefined;
+  const selectedSettlements = requestedCycle?.sourceSettlementIds ? await store.getMany<RunSource['settlements'][number]>(requestedCycle.sourceSettlementIds.map(id=>({kind:'INTAKE_SETTLEMENT',id}))) : [];
+  const includedLinks = payroll?.sourceLinks?.filter(l=>payroll.batches.some(b=>requestedCycle?.batchIds.includes(b.id)&&b.lines.some(r=>r.policyId===l.policyId&&r.entryId===l.entryId)) || payroll.availableEarnings?.some(r=>r.policyId===l.policyId&&r.entryId===l.entryId));
+  const items = await sources([...selectedSettlements.map(s=>s.intakeId),...(includedLinks??[]).flatMap(l=>l.intakeId?[l.intakeId]:[])]);
+  if (operation === 'createCommissionSourceRun') return createSourceRun(actor,input,reconciliation);
   if (operation === 'reviewCommissionRowGroup') return reviewRows(actor,input,items);
   const deposits = await store.list<CommissionDeposit>('COMMISSION_DEPOSIT');
   const id = input.id ? required(input.id,'a payroll run') : undefined;
   const cycle = id ? await store.get<PayrollCycle>('PAYROLL_CYCLE',id) : undefined;
   const state = id ? await store.get<CommissionRunState>('COMMISSION_RUN_STATE',id) : undefined;
   if (operation === 'commissionRunWorkspace') {
-    const payroll = await payrollAction(event,actor,true,'payrollWorkspace',{}) as PayrollWorkspace;
     const policies = await store.list<CommissionPolicy>('POLICY');
     const groups=new Map<string,{carrierId:string;matches:{intake:StatementIntake;row:IntakeRow}[]}>();
     for(const source of items) for(const row of source.rows.filter(r=>!r.deleted&&!r.postedCents&&!source.settlements.some(s=>s.status!=='VOID'&&s.allocations.some(a=>a.rowId===r.id)))) {
       const key=rowDecisionKey(source.intake.carrierId,row), group=groups.get(key)??{carrierId:source.intake.carrierId,matches:[]};
       group.matches.push({intake:source.intake,row});groups.set(key,group);
     }
-    const workspace: CommissionRunWorkspace = {payroll,sources:await suggestions(items,policies),deposits,runState:state,events:id?await store.list<PayrollEvent>('PAYROLL_EVENT#'+id):[],
+    const workspace: CommissionRunWorkspace = {payroll:payroll!,sources:await suggestions(items,policies),deposits,runState:state,events:id?(await store.list<PayrollEvent>('PAYROLL_EVENT#'+id)).map(e=>normalizePayrollEvent(e,cycle)).sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt)||a.id.localeCompare(b.id)):[],
       groups:[...groups].map(([key,group])=>({key,carrierId:group.carrierId,token:rowGroupToken(group.matches),rows:group.matches.map(m=>({intakeId:m.intake.id,rowId:m.row.id}))}))};
     if (cycle?.status==='OPEN') workspace.preview=(await prepareCommissionRun(cycle,items,deposits,state,input.closeToday===true,reconciliation)).preview;
     return {ok:true,...workspace};
@@ -203,6 +225,10 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
     if (input.token!==plan.preview.token) throw new Error('The reviewed information changed. Compare the updated amounts and approve again.');
     if (plan.preview.issues.length) throw new Error(plan.preview.issues.map(i=>i.message).join(' '));
     const approval=buildPayrollApproval(plan.cycle,plan.policies,plan.batches,plan.settings!,actor,new Date().toISOString(),plan.earnings,plan.departures);
+    for (const batch of approval.batches) batch.lines=batch.lines.map(line=>{
+      const calculation=plan.preview.calculations.find(r=>r.policyId===line.policyId&&r.entryId===line.entryId&&r.earningId===line.earningId);
+      return {...line,reference:calculation?.reference,explanation:calculation?.explanation,evidence:calculation?.evidence};
+    });
     for (const p of approval.policies) plan.put(change('POLICY',p,plan.originalPolicies.find(old=>old.id===p.id)));
     for (const e of approval.earnings) plan.put(change('EARNING',e,plan.originalEarnings.find(old=>old.id===e.id)));
     for (const b of approval.batches) plan.put(change('BATCH',b));
@@ -252,6 +278,30 @@ async function reviewRows(actor: string, input: store.Data, items: RunSource[]) 
 
 export const rowGroupToken = (matches: {intake:StatementIntake;row:IntakeRow}[]) => hash(matches.map(m=>[m.intake.id,m.intake.version,m.row.id,m.row.version]).sort());
 
+async function createSourceRun(actor:string,input:store.Data,reconciliation?:{id:string;version:number}) {
+  if (input.confirmed!==true) throw new Error('Confirm the selected receipts and payroll schedule.');
+  if (!Array.isArray(input.settlementIds)||!input.settlementIds.length||input.settlementIds.length>50) throw new Error('Choose 1–50 receipts for this run.');
+  const ids=[...new Set(input.settlementIds.map(id=>required(id,'a receipt')))].sort();
+  // Fetch selected posted receipts explicitly as they may have left active work.
+  const receipts=await store.getMany<RunSource['settlements'][number]>(ids.map(id=>({kind:'INTAKE_SETTLEMENT',id})));
+  if (receipts.length!==ids.length||receipts.some(r=>r.status==='VOID'||r.receivedOn>String(input.cutoff))) throw new Error('Choose current receipts within the payroll cutoff.');
+  const all=await sources(receipts.map(r=>r.intakeId));
+  const policies=await store.list<CommissionPolicy>('POLICY');
+  const matched=all.filter(s=>receipts.some(r=>r.intakeId===s.intake.id)).flatMap(s=>s.rows.filter(r=>!r.deleted).map(r=>policies.find(p=>p.id===r.policyId)));
+  if (matched.some(p=>!p)||!matched.length) throw new Error('Match the selected statements to saved policies before creating their payroll run.');
+  const producerIds=[...new Set(matched.flatMap(p=>[p!.producerId,...(p!.allocations??[]).flatMap(a=>a.participants.map(p=>p.producerId))]))];
+  const id=day(input.payDate).slice(0,7)+'-OFF-'+randomUUID().replaceAll('-','').slice(0,8);
+  const cycle={...validatePayrollCycle({...input,id,version:0,producerIds,selectedEarningKeys:undefined} as unknown as PayrollCycle),sourceSettlementIds:ids};
+  // Resolve scope now so a fully reserved or paid receipt cannot create an empty run.
+  const prepared=await prepareCommissionRun(cycle,all,[],undefined,input.closeToday===true,reconciliation);
+  if (!prepared.preview.calculations.length && !prepared.preview.pendingCount) throw new Error('The selected receipts have no unpaid employee earnings. Choose another receipt.');
+  await store.commit([change('PAYROLL_CYCLE',cycle)],actor,[
+    ...(reconciliation?[condition('PAYROLL_STATE',reconciliation)]:[absent('PAYROLL_STATE','reconciliation')]),
+    ...receipts.map(r=>condition('INTAKE_SETTLEMENT',r)),
+  ]);
+  return {ok:true,id};
+}
+
 async function recordEvent(_event: Event, actor: string, input: store.Data) {
   const id=required(input.id,'a payroll run'), kind=input.kind;
   if (kind!=='SUBMISSION'&&kind!=='PAYMENT') throw new Error('Choose submission or employee payment.');
@@ -276,7 +326,7 @@ async function recordEvent(_event: Event, actor: string, input: store.Data) {
     throw new Error('This evidence reference already records a different event. Review the saved history.');
   }
   if (input.version!==cycle.version) throw new Error('Payroll changed. Refresh before recording this event.');
-  const record={id:eventId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,kind,occurredOn,reference,amountCents,...(input.batchId?{batchId:required(input.batchId,'an employee batch')}:{}),recordedAt:new Date().toISOString(),recordedBy:actor};
+  const record={id:eventId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,eventType:kind,occurredOn,reference,amountCents,...(input.batchId?{batchId:required(input.batchId,'an employee batch')}:{}),recordedAt:new Date().toISOString(),recordedBy:actor};
   const writes=[change('PAYROLL_EVENT#'+id,record),change('PAYROLL_EVENT_REFERENCE',record)];
   if (kind==='SUBMISSION') {
     if (cycle.submittedOn) throw new Error('This report already has a recorded submission.');

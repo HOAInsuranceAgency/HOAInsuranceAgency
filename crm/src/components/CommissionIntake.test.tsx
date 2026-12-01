@@ -1,4 +1,6 @@
 import { CommissionWorkflowContext } from "../lib/commissionWorkflow";
+import {useState} from 'react';
+import type {CommissionDestination} from '../lib/commissionWorkflow';
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommissionOverview } from "../../../shared/commissions";
@@ -68,6 +70,18 @@ const renderInbox = () =>
       onAccessDenied={vi.fn()}
     />,
   );
+it('opens the new-statement form on the first click with remembered navigation',async()=>{
+  function RememberedInbox(){
+    const [target,setTarget]=useState<CommissionDestination>({tab:'statements'});
+    return <CommissionWorkflowContext.Provider value={{target,navigate:setTarget,remember:patch=>setTarget(old=>({...old,...patch}))}}>
+      <CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+    </CommissionWorkflowContext.Provider>;
+  }
+  render(<RememberedInbox/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Log carrier statement'}));
+  expect(await screen.findByLabelText('Statement reference')).toBeVisible();
+  expect(screen.getByRole('button',{name:'Save to inbox'})).toBeVisible();
+});
 beforeEach(() => {
   vi.resetAllMocks();
   h.action.mockImplementation(async (op) =>
