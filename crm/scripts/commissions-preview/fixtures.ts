@@ -1,4 +1,5 @@
 import {rowDecisionKey} from '../../../shared/commissionRun';
+import type { IntakeSettlement } from '../../../shared/commissionIntake';
 import {
   receiptEarnings,
   departureWorklist,
@@ -416,7 +417,7 @@ export async function attachCommissionStatement(file: File) {
   return { key: '', uploaded: false };
 }
 
-const inboxSettlements: unknown[] = [];
+const inboxSettlements: IntakeSettlement[] = [];
 const inboxSample = {id:'demo-inbox',version:1,carrierId:'c',carrierName:'Harbor Mutual',reference:'TEST-HARBOR-OCT',source:'fictional-source',filename:'harbor-october.csv',fileHash:'fictional',documentReceivedOn:'2026-10-15',totalCents:100000,createdAt:'2026-10-15T12:00:00Z',createdBy:'preview',status:'OPEN',rowCount:2,rowTotalCents:100000,needsReview:1,unmatched:1,postedCents:0,completedRows:0};
 const inboxRows = [{id:'sample1',version:1,intakeId:'demo-inbox',policyNumber:'POL-1',effectiveDate:'2026-01-01',policyId:'p',lineRef:'TEST-TX-1',agencyCents:75000,transactionType:'RECEIPT',reviewStatus:'ELIGIBLE',note:'Fictional source review',postedCents:0},{id:'sample2',version:1,intakeId:'demo-inbox',policyNumber:'HARBOR-NEW',effectiveDate:'',policyId:'',lineRef:'TEST-TX-2',agencyCents:25000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0}];
 payrollWorkspace.statementReadiness = {activeStatements:1,statementsNeedingReview:1,unmatchedRows:1,pendingSettlements:[]};
@@ -435,7 +436,7 @@ if (['review', 'payment'].includes(previewQuery.get('scenario') ?? '')) {
 if (['posted','payroll-wait'].includes(previewQuery.get('scenario') ?? '')) {
   Object.assign(inboxSample,{reference:'TEST-GUIDED-PAYROLL',totalCents:150000,rowCount:2,rowTotalCents:150000,needsReview:0,unmatched:0,postedCents:150000,completedRows:2});
   inboxRows.splice(0,inboxRows.length,...[100000,50000].map((amount,i)=>({id:'sample'+(i+1),version:2,intakeId:'demo-inbox',policyNumber:'POL-1',effectiveDate:'2026-01-01',policyId:'p',lineRef:'TEST-IMPORT-'+(i+1),agencyCents:amount,transactionType:'RECEIPT',reviewStatus:'ELIGIBLE',note:'',postedCents:amount})));
-  inboxSettlements.push({id:'demo-payment',version:2,intakeId:'demo-inbox',reference:'TEST-CARRIER-RECEIPT',receivedOn:'2026-11-11',totalCents:150000,settlementType:'DEPOSIT',evidence:'SIMULATED RECEIPT',status:'POSTED',allocations:inboxRows.map(r=>({rowId:r.id,amountCents:r.agencyCents})),postedRows:inboxRows.map(r=>r.id),statementIds:['demo-posted']});
+  inboxSettlements.push({id:'demo-payment',version:2,intakeId:'demo-inbox',carrierId:inboxSample.carrierId,reference:'TEST-CARRIER-RECEIPT',receivedOn:'2026-11-11',totalCents:150000,settlementType:'DEPOSIT',evidence:'SIMULATED RECEIPT',status:'POSTED',allocations:inboxRows.map(r=>({rowId:r.id,amountCents:r.agencyCents})),postedRows:inboxRows.map(r=>r.id),statementIds:['demo-posted'],createdAt:'2026-11-11T12:00:00Z',createdBy:'preview'});
   let posted={...base,entries:[],producerBps:1000} as CommissionPolicy;
   [100000,50000].forEach((amount,i)=>{posted=appendEntry(posted,line({agencyCents:amount,lineRef:'TEST-IMPORT-'+(i+1)}),{...statement(),id:'demo-posted',receivedOn:'2026-11-11'},'demo-entry-'+i);});
   data.policies=[posted];
