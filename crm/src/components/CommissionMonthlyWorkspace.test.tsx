@@ -26,7 +26,12 @@ it('uses the sole saved run and one explicit approval, without automatically dow
   renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
   const approve=screen.getByRole('button',{name:'Approve $24.00 & prepare payroll report'});
-  expect(approve).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed the employee/}));fireEvent.click(approve);
+  expect(approve).toBeDisabled();
+  const confirmation=screen.getByRole('checkbox',{name:/I reviewed the employee/});
+  await waitFor(()=>expect(confirmation).toBeEnabled());
+  fireEvent.click(confirmation);
+  await waitFor(()=>expect(approve).toBeEnabled());
+  fireEvent.click(approve);
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approveCommissionRun',{id:'2026-11',token:'first',closeToday:false,confirmed:true}));
   expect(h.action.mock.calls.map(c=>c[0])).not.toContain('downloadPayrollCycle');
 });
