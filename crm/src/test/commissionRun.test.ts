@@ -1,7 +1,8 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { commissionPolicy } from './commissionFixtures';
 import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, type IntakeSettlement } from '../../../shared/commissionIntake';
-import { suggestPayrollDates, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
+import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
 import type { CommissionRunWorkspace } from '../../../shared/commissionRun';
 import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
@@ -222,4 +223,94 @@ it('keeps a submitted report payable when a later receipt is posted in a supplem
   await call('recordCommissionRunEvent',{id:c.id,version:submitted.version,kind:'PAYMENT',batchId:c.batchIds[0],amountCents:2400,occurredOn:'2026-11-27',reference:'Fictional payment',reportHash:report.contentHash,confirmed:true});
   expect(get('PAYROLL_CYCLE',c.id).status).toBe('PAID');
   expect(get('PAYROLL_REPORT',report.id).contentHash).toBe(report.contentHash);
+});
+
+// Closed historical statements must not consume the active-work limit for a selected run.
+function historicalSource(id:string, receivedOn='2026-11-09', policyId='p') {
+  const s=source(id,[10000],{policyId,postedCents:10000});
+  seed('INTAKE_SETTLEMENT',{...s.settlement,status:'POSTED',receivedOn,allocations:[{rowId:'row0',amountCents:10000}],postedRows:['row0'],statementIds:['statement-'+id]});
+  const p=get('POLICY',policyId);
+  seed('POLICY',{...p,entries:[...p.entries,{id:'entry-'+id,kind:'RECEIPT',receivedOn,statementId:'statement-'+id,lineRef:id,agencyCents:10000,producerCents:1600,eligible:true,eligibilityNote:'Reviewed source'}]});
+  return s;
+}
+it.each(['receipt','earning','producer','cutoff'] as const)('scopes historical source links for a %s-selected run',async scope=>{
+  const s=source();seed('INTAKE_SETTLEMENT',{...s.settlement,status:'VOID'});seed('STATEMENT_INTAKE',{...s.intake,status:'CANCELLED'});
+  seed('POLICY',{...commissionPolicy(),id:'other-policy',producerId:'other',producerName:'Morgan'});
+  historicalSource('selected');
+  for(let i=0;i<101;i++)historicalSource('unrelated-'+i,scope==='cutoff'?'2026-11-25':'2026-11-09',scope==='producer'?'other-policy':'p');
+  seed('PAYROLL_CYCLE',{...cycle(),...(scope==='receipt'?{sourceSettlementIds:['receipt-selected']}:scope==='earning'?{selectedEarningKeys:[payrollRowKey({policyId:'p',entryId:'entry-selected'})]}:scope==='producer'?{producerIds:['producer']}:{})});
+  const w=await workspace();
+  expect(w.sources.map(s=>s.intake.id)).toEqual(['selected']);
+  expect(w.preview).toMatchObject({agencyCents:10000,totalCents:1600,issues:[]});
+  await call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true});
+  expect(get('PAYROLL_CYCLE','2026-11').totalCents).toBe(1600);
+});
+it('keeps receipt totals when an additional compensation adjustment references the same entry',async()=>{
+  const s=source();seed('INTAKE_SETTLEMENT',{...s.settlement,status:'VOID'});seed('STATEMENT_INTAKE',{...s.intake,status:'CANCELLED'});
+  historicalSource('selected');
+  seed('ADJUSTMENT',{id:'extra',version:1,policyId:'p',producerId:'producer',adjustmentType:'ADDITIONAL',originalCents:0,correctedCents:400,amountCents:400,effectiveOn:'2026-11-10',reason:'Approved additional compensation',evidence:'Confirmed record',status:'APPROVED'});
+  const p=get('POLICY','p');seed('POLICY',{...p,entries:p.entries.map((e:any)=>({...e,id:'0-receipt'}))});
+  seed('EARNING',{id:'adjustment:extra',version:1,producerId:'producer',producerName:'Avery',policyId:'p',policyNumber:'POL-1',accountName:'Cedar HOA',transaction:'NEW',entryId:'0-receipt',receivedOn:'2026-11-10',agencyCents:0,producerBps:0,amountCents:400,adjustmentId:'extra',source:'ADJUSTMENT',status:'PAYABLE'});
+  const w=await workspace();expect(w.preview).toMatchObject({agencyCents:10000,totalCents:2000,issues:[]});
+  expect(w.preview!.calculations).toHaveLength(2);
+});
+it('preserves invalid extracted dates and blocks group confirmation before any writes',async()=>{
+  const s=source('source',[10000],{effectiveDate:'',importIssue:'Invalid effective date: 02/30/26',reviewStatus:'PENDING'});
+  const g=(await workspace()).groups.find(g=>g.key===rowDecisionKey('c',s.rows[0]))!;
+  await expect(call('reviewCommissionRowGroup',{carrierId:'c',key:g.key,rowsToken:g.token,policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',evidence:'Original PDF',confirmed:true})).rejects.toThrow('Resolve import warnings in the statement editor');
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(get(intakeRowsKind('source'),'row0')).toMatchObject({effectiveDate:'',importIssue:'Invalid effective date: 02/30/26',reviewStatus:'PENDING'});
+});
+it('allows the remaining payment on a partially paid held run without changing its report',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  const input={id:c.id,version:c.version,reportHash:report.contentHash,confirmed:true,kind:'PAYMENT',batchId:c.batchIds[0],amountCents:1200,occurredOn:'2026-11-30',reference:'First partial payment'};
+  await call('recordCommissionRunEvent',input);
+  const held={...get('PAYROLL_CYCLE',c.id),reviewRequired:'A later policy review requires a supplement',version:4};seed('PAYROLL_CYCLE',held);
+  await expect(call('recordCommissionRunEvent',{...input,version:held.version,kind:'SUBMISSION',batchId:undefined,reference:'Held submission'})).rejects.toThrow('outstanding reviews');
+  await call('recordCommissionRunEvent',{...input,version:held.version,reference:'Remaining payment'});
+  expect(get('PAYROLL_CYCLE',c.id)).toMatchObject({status:'PAID',reviewRequired:held.reviewRequired});
+  expect(get('BATCH',c.batchIds[0]).payments).toHaveLength(2);
+  expect(get('PAYROLL_REPORT',report.id)).toEqual(report);
+});
+it('still blocks the first payment when an unpaid run requires review',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  seed('PAYROLL_CYCLE',{...c,reviewRequired:'Resolve the outstanding policy review'});h.commit.mockClear();
+  await expect(call('recordCommissionRunEvent',{id:c.id,version:c.version,reportHash:report.contentHash,confirmed:true,kind:'PAYMENT',batchId:c.batchIds[0],amountCents:2400,occurredOn:'2026-11-30',reference:'First payment'})).rejects.toThrow('outstanding policy review');
+  expect(h.commit).not.toHaveBeenCalled();expect(list('PAYROLL_EVENT#'+c.id)).toEqual([]);
+});
+it('batches source transaction claims and preserves stale-claim guards',async()=>{
+  const transactionKey=createHash('sha256').update('c|source-transaction-0').digest('hex');
+  seed('INTAKE_TRANSACTION',{id:transactionKey,version:1,intakeId:'source',rowId:'row0'});
+  const w=await workspace();expect(w.preview!.issues).toEqual([]);
+  expect(h.get.mock.calls.some(([kind])=>['INTAKE_TRANSACTION','CARRIER_TRANSACTION'].includes(kind))).toBe(false);
+  for(const kind of ['INTAKE_TRANSACTION','CARRIER_TRANSACTION'])expect(h.getMany.mock.calls.filter(([refs])=>refs.some((r:any)=>r.kind===kind))).toEqual([[expect.arrayContaining([expect.objectContaining({kind,id:transactionKey})])]]);
+  h.beforeCommit=()=>seed('INTAKE_TRANSACTION',{id:transactionKey,version:2,intakeId:'source',rowId:'row0'});
+  await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow('Transaction conflict');
+  expect(get('POLICY','p').entries).toEqual([]);
+});
+it.each(['INTAKE_TRANSACTION','CARRIER_TRANSACTION'])('rejects a conflicting batched %s claim',async kind=>{
+  const id=createHash('sha256').update('c|source-transaction-0').digest('hex');
+  seed(kind,{id,version:1,intakeId:'other',rowId:'another'});
+  expect((await workspace()).preview!.issues.some(i=>i.message.includes('already associated'))).toBe(true);
+  expect(h.commit).not.toHaveBeenCalled();
+});
+it('loads independent statement partitions with bounded concurrency and batches settlement hydration',async()=>{
+  for(let i=0;i<11;i++)source('more-'+i,[10000]);
+  let active=0,peak=0;
+  h.list.mockImplementation(async kind=>{
+    if(!kind.startsWith('INTAKE_ROWS#')&&!kind.startsWith('INTAKE_SETTLEMENTS#'))return list(kind);
+    active++;peak=Math.max(peak,active);await Promise.resolve();active--;return list(kind);
+  });
+  const w=await workspace();expect(w.sources).toHaveLength(12);expect(peak).toBeGreaterThan(1);expect(peak).toBeLessThanOrEqual(10);
+  const hydrations=h.getMany.mock.calls.filter(([refs])=>refs.length&&refs.every((r:any)=>r.kind==='INTAKE_SETTLEMENT'));
+  // Two active-index readers and one batched hydration for all statement histories.
+  expect(hydrations).toHaveLength(3);expect(hydrations.every(([refs])=>refs.length===12)).toBe(true);
+});
+it('fails closed when a batched authoritative settlement is missing or belongs to another statement',async()=>{
+  seed('INTAKE_SETTLEMENTS#source',{id:'missing'});
+  await expect(workspace()).rejects.toThrow('lookup records are incomplete');
+  records.delete(key('INTAKE_SETTLEMENTS#source','missing'));
+  seed('INTAKE_SETTLEMENTS#source',{id:'receipt-other'});
+  seed('INTAKE_SETTLEMENT',{...get('INTAKE_SETTLEMENT','receipt-source'),id:'receipt-other',intakeId:'other',status:'POSTED'});
+  await expect(workspace()).rejects.toThrow('references require repair');
 });

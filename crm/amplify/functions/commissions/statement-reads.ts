@@ -18,6 +18,36 @@ export async function intakeSettlements(id: string) {
   if (rows.some(s => s.intakeId !== id)) throw new Error('Statement settlement references require repair.');
   return rows;
 }
+
+/** Bound partition queries while allowing independent statements to load together. */
+export async function mapStatementReads<T, R>(items: T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const result: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({length: Math.min(5, items.length)}, async () => {
+    while (next < items.length) {
+      const index = next++;
+      result[index] = await read(items[index]);
+    }
+  }));
+  return result;
+}
+
+/** Hydrate authoritative settlements in batches, not one BatchGet per statement. */
+export async function intakeSettlementGroups(ids: string[], indexesVerified = false) {
+  if (!indexesVerified) await requireStatementIndexes();
+  const unique = [...new Set(ids)];
+  const refs = await mapStatementReads(unique, id => store.list<{id:string}>(intakeSettlementsKind(id)));
+  const keys = [...new Set(refs.flatMap(rows => rows.map(row => row.id)))];
+  const rows: IntakeSettlement[] = [];
+  for (let i = 0; i < keys.length; i += 5000) rows.push(...await store.getMany<IntakeSettlement>(keys.slice(i,i+5000).map(id => ({kind:'INTAKE_SETTLEMENT',id}))));
+  const byId = new Map(rows.map(row => [row.id,row]));
+  if (keys.some(id => !byId.has(id))) throw new Error('Statement lookup records are incomplete. Refresh before proceeding.');
+  return new Map(unique.map((id,index) => [id,refs[index].map(ref => {
+    const row = byId.get(ref.id)!;
+    if (row.intakeId !== id) throw new Error('Statement settlement references require repair.');
+    return row;
+  })]));
+}
 export async function activeSettlementWork(indexesVerified = false) {
   if (!indexesVerified) await requireStatementIndexes();
   return (await referenced<IntakeSettlement>('INTAKE_SETTLEMENT_ACTIVE', 'INTAKE_SETTLEMENT')).filter(s => ['RECORDED','POSTING'].includes(s.status));
