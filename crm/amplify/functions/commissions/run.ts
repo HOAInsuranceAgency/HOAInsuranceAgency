@@ -133,15 +133,17 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
   }
   const remainingSettlements = items.flatMap(s=>s.settlements).filter(s=>inScope(s.id)&&!ready.has(s.id)&&!isHeld('settlement',s.id));
   const statements = [...legacy.filter(s=>!selectedReceipts||sourceStatementIds.has(s.id)),...intakePayrollStatements(remainingSettlements),...depositPayrollStatements(deposits.filter(d=>!selectedReceipts&&!isHeld('deposit',d.id)))];
-  const selectedEarningKeys = selectedReceipts ? payrollPreview(policies,cycle.cutoff,cycle.producerIds,earnings,departures).filter(r=>
+  // A receipt selection chooses the money sources, not a frozen employee filter.
+  // Re-resolve employee attribution after reviewed policy or shared-plan changes.
+  const receiptRows = selectedReceipts ? payrollPreview(policies,cycle.cutoff,undefined,earnings,departures).filter(r=>
     policies.find(p=>p.id===r.policyId)?.entries.some(e=>e.id===r.entryId&&!!e.statementId&&sourceStatementIds.has(e.statementId)) && r.source!=='ADJUSTMENT'
-  ).map(payrollRowKey).sort() : cycle.selectedEarningKeys;
-  const proposedCycle = {...cycle,...(selectedEarningKeys?{selectedEarningKeys}:{}),...(closeToday && cycle.cutoff===payrollDay()?{cutoffClosedAt:new Date().toISOString()}:{}),heldItems:held};
+  ) : undefined;
+  const proposedCycle = {...cycle,...(receiptRows?{selectedEarningKeys:receiptRows.map(payrollRowKey).sort(),producerIds:[...new Set(receiptRows.map(r=>r.producerId))].sort()}:{}),...(closeToday && cycle.cutoff===payrollDay()?{cutoffClosedAt:new Date().toISOString()}:{}),heldItems:held};
   const cutoff = payrollCutoffIssue(proposedCycle);
   if (cutoff) issues.push({message:cutoff});
   if (!settings) issues.push({message:'Initialize the saved payroll calendar before approval.'});
   for (const message of payrollBlockers(proposedCycle,policies,statements,earnings,departures)) issues.push({message});
-  for (const a of adjustments.filter(a=>a.status==='DRAFT'&&a.adjustmentType==='UNPAID_CORRECTION'&&a.effectiveOn<=cycle.payDate&&(!cycle.producerIds||cycle.producerIds.includes(a.producerId)))) issues.push({message:'Resolve unpaid compensation correction '+a.id+' before approval.'});
+  for (const a of adjustments.filter(a=>a.status==='DRAFT'&&a.adjustmentType==='UNPAID_CORRECTION'&&a.effectiveOn<=cycle.payDate&&(!proposedCycle.producerIds||proposedCycle.producerIds.includes(a.producerId)))) issues.push({message:'Resolve unpaid compensation correction '+a.id+' before approval.'});
   const rows = cyclePayrollRows(proposedCycle,policies,earnings,departures);
   if (!rows.length) issues.push({message:'No employee earnings are ready in this run. Add a verified receipt or select a different run.'});
   if (settings && !cutoff) {
@@ -287,7 +289,13 @@ async function createSourceRun(actor:string,input:store.Data,reconciliation?:{id
   if (receipts.length!==ids.length||receipts.some(r=>r.status==='VOID'||r.receivedOn>String(input.cutoff))) throw new Error('Choose current receipts within the payroll cutoff.');
   const all=await sources(receipts.map(r=>r.intakeId));
   const policies=await store.list<CommissionPolicy>('POLICY');
-  const matched=all.filter(s=>receipts.some(r=>r.intakeId===s.intake.id)).flatMap(s=>s.rows.filter(r=>!r.deleted).map(r=>policies.find(p=>p.id===r.policyId)));
+  const matched=receipts.flatMap(receipt=>{
+    const source=all.find(s=>s.intake.id===receipt.intakeId)!;
+    const rows=receipt.allocations.length
+      ? receipt.allocations.map(a=>source.rows.find(r=>r.id===a.rowId&&!r.deleted))
+      : source.rows.filter(r=>!r.deleted);
+    return rows.map(row=>row&&policies.find(p=>p.id===row.policyId&&p.carrierId===source.intake.carrierId));
+  });
   if (matched.some(p=>!p)||!matched.length) throw new Error('Match the selected statements to saved policies before creating their payroll run.');
   const producerIds=[...new Set(matched.flatMap(p=>[p!.producerId,...(p!.allocations??[]).flatMap(a=>a.participants.map(p=>p.producerId))]))];
   const id=day(input.payDate).slice(0,7)+'-OFF-'+randomUUID().replaceAll('-','').slice(0,8);

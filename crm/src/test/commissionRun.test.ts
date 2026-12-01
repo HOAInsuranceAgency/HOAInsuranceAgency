@@ -165,3 +165,61 @@ it('uses the same token inputs when a fully posted statement has unpaid earnings
   await call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true});
   expect(get('PAYROLL_CYCLE','2026-11').totalCents).toBe(2400);
 });
+
+it('recalculates every employee from selected receipts after a policy attribution correction',async()=>{
+  seed('POLICY',{...commissionPolicy(),id:'p2',policyNumber:'POL-2'});
+  source('second',[10000],{policyId:'p2',policyNumber:'POL-2'});
+  const {id}=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),reason:'Selected receipts',settlementIds:['receipt-source','receipt-second'],confirmed:true}) as {id:string};
+  const before=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  seed('POLICY',{...get('POLICY','p2'),version:2,producerId:'corrected',producerName:'Morgan'});
+  await expect(call('approveCommissionRun',{id,token:before.preview!.token,confirmed:true})).rejects.toThrow('changed');
+  const after=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  expect(after.preview!.issues).toEqual([]);
+  expect(after.preview!.employees).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:'producer',amountCents:2400}),
+    expect.objectContaining({id:'corrected',amountCents:1600}),
+  ]));
+  await call('approveCommissionRun',{id,token:after.preview!.token,confirmed:true});
+  expect(get('PAYROLL_CYCLE',id)).toMatchObject({totalCents:4000,producerIds:['corrected','producer']});
+});
+
+it('keeps the receipt selection when replacing an unpaid, unsubmitted approval',async()=>{
+  const {id}=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),reason:'Selected receipt',settlementIds:['receipt-source'],confirmed:true}) as {id:string};
+  const before=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  await call('approveCommissionRun',{id,token:before.preview!.token,confirmed:true});
+  const approved=get('PAYROLL_CYCLE',id);
+  await payrollAction({},'owner',true,'reopenPayrollCycle',{id,version:approved.version,reason:'Review replacement'});
+  expect(get('PAYROLL_CYCLE',id)).toMatchObject({revision:2,sourceSettlementIds:['receipt-source']});
+  expect(get('PAYROLL_CYCLE',id).selectedEarningKeys).toBeUndefined();
+  source('outside',[100000]);
+  const replacement=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  expect(replacement.preview).toMatchObject({totalCents:2400,pendingCount:0,issues:[]});
+  await call('approveCommissionRun',{id,token:replacement.preview!.token,confirmed:true});
+  expect(get('INTAKE_SETTLEMENT','receipt-outside').status).toBe('RECORDED');
+});
+
+it('uses allocated receipt rows without requiring matches for unrelated unpaid statement rows',async()=>{
+  const s=source();
+  seed(intakeRowsKind('source'),{...s.rows[1],policyId:'',reviewStatus:'PENDING'});
+  seed('INTAKE_SETTLEMENT',{...s.settlement,totalCents:10000,allocations:[{rowId:'row0',amountCents:10000}]});
+  const {id}=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),reason:'Partial receipt',settlementIds:['receipt-source'],confirmed:true}) as {id:string};
+  const w=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  expect(w.preview).toMatchObject({totalCents:1600,issues:[]});
+  await call('approveCommissionRun',{id,token:w.preview!.token,confirmed:true});
+  expect(get(intakeRowsKind('source'),'row1')).toMatchObject({postedCents:0,reviewStatus:'PENDING',policyId:''});
+});
+
+it('keeps a submitted report payable when a later receipt is posted in a supplement',async()=>{
+  await approve();
+  const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  await call('recordCommissionRunEvent',{id:c.id,version:c.version,kind:'SUBMISSION',occurredOn:'2026-11-23',reference:'Fictional submission',reportHash:report.contentHash,confirmed:true});
+  source('later-arrival',[10000]);
+  const {id}=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),reason:'Late carrier receipt',settlementIds:['receipt-later-arrival'],confirmed:true}) as {id:string};
+  const supplement=await call('commissionRunWorkspace',{id}) as CommissionRunWorkspace;
+  await call('approveCommissionRun',{id,token:supplement.preview!.token,confirmed:true});
+  const submitted=get('PAYROLL_CYCLE',c.id);
+  expect(submitted.reviewRequired).toBeUndefined();
+  await call('recordCommissionRunEvent',{id:c.id,version:submitted.version,kind:'PAYMENT',batchId:c.batchIds[0],amountCents:2400,occurredOn:'2026-11-27',reference:'Fictional payment',reportHash:report.contentHash,confirmed:true});
+  expect(get('PAYROLL_CYCLE',c.id).status).toBe('PAID');
+  expect(get('PAYROLL_REPORT',report.id).contentHash).toBe(report.contentHash);
+});

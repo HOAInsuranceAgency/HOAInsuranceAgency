@@ -126,3 +126,11 @@ Only fictional fixtures belong in source control. Historical replay input and ev
 - Payment amount and server validation appear inside the payment form, with entered values retained. An amount above the remaining balance cannot be submitted.
 
 Acceptance: use fictional receipts on the same policy, select only one for a supplemental run, and verify the other remains unposted. Approve from Monthly payroll without falling back to the older calendar screen, download the report, record simulated submission, then a partial and final simulated payment. The report must remain unchanged and history must distinguish submission from payment. Repeat the source/approval reads with shuffled storage results and confirm real version changes still reject stale approval. Never enable report delivery for this test.
+
+### Final PR review regressions
+
+- Correct the producer on one of several selected, unposted receipts. The old confirmation must be rejected, and the refreshed review must include every employee under the corrected saved terms. Receipt selection must not retain an outdated employee filter.
+- Replace an unpaid, unsubmitted receipt-based approval. Its receipt selection survives, its earnings are recalculated, and unrelated receipts remain outside the replacement.
+- Create payroll for an allocated partial receipt while another statement row is still unmatched and unpaid. Only the allocated rows require policy matches for that receipt; the statement control total still must reconcile, and the unrelated row stays open.
+- Submit an approved monthly report, then post a late-arriving receipt in a supplemental run. The submitted report stays unchanged and its actual payment can still be recorded. Unsubmitted approvals retain their existing late-receipt review protection.
+- Open an earnings-only off-cycle run alongside an unrelated unposted receipt. The receipt remains outside the run and does not inflate the outstanding-work count.

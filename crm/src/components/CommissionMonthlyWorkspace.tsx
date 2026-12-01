@@ -56,7 +56,7 @@ export default function CommissionMonthlyWorkspace(props:Props) {
   const approved=!!cycle&&cycle.status!=='OPEN';
   const coverage=runSourceCoverage(workspace,cycle);
   const groups=approved?[]:workspace.groups.filter(group=>group.rows.some(ref=>{const source=coverage.find(s=>s.intake.id===ref.intakeId)!;const row=source.rows.find(r=>r.id===ref.rowId)!;return source.included&&rowIssues(row,source.intake.carrierId,props.data.policies,source.rows).length>0;}));
-  const scopeReceipts=workspace.sources.flatMap(s=>s.settlements.filter(r=>r.status!=='VOID'&&(!cycle||r.receivedOn<=cycle.cutoff&&(!cycle.sourceSettlementIds||cycle.sourceSettlementIds.includes(r.id)))).map(r=>({...r,intake:s.intake})));
+  const scopeReceipts=workspace.sources.flatMap(s=>s.settlements.filter(r=>r.status!=='VOID'&&(!cycle||r.receivedOn<=cycle.cutoff&&(cycle.sourceSettlementIds?cycle.sourceSettlementIds.includes(r.id):!cycle.selectedEarningKeys||r.status==='POSTED'))).map(r=>({...r,intake:s.intake})));
   const unresolvedDeposits=workspace.deposits.filter(d=>d.status==='AWAITING_REMITTANCE');
   const holds=workspace.runState?.holds??[];
   const pending=scopeReceipts.filter(s=>['RECORDED','POSTING'].includes(s.status));

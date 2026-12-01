@@ -134,3 +134,12 @@ it('displays approved adjustments without an invented rate formula and shows eve
   expect(screen.getByText(/Submitted 2026-11-23/)).toBeInTheDocument();
   expect(screen.queryByText('$0.00 × 0%')).toBeNull();
 });
+it('does not count unrelated unposted receipts as work for an earnings-only run',async()=>{
+  w.payroll.cycles[0].selectedEarningKeys=['selected-earning'];
+  w.preview!.pendingCount=0;
+  w.sources=[{intake:{id:'outside',reference:'Outside statement'} as any,rows:[],settlements:[{id:'outside-receipt',status:'RECORDED',receivedOn:'2026-11-09',statementIds:[]} as any]}];
+  renderWorkspace();
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
+  await waitFor(()=>expect(screen.getByText('0 included statements · 0 unposted receipts · 0 held items')).toBeInTheDocument());
+  expect(screen.getByText('Outside this payroll (1 statements)')).toBeInTheDocument();
+});
