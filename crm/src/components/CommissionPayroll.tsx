@@ -1,43 +1,47 @@
 import { payrollRevenueKind, payrollSourceLabel } from "../../../shared/commissionPayroll";
 import { formatUsdCents as money } from "../../../shared/money";
-import CommissionJourney from "./CommissionJourney";
-import { sourcePayrollHandoff } from "../lib/commissionPayrollHandoff";
-import Modal from './Modal';
-import { useCommissionWorkflow, useCommissionPreference } from '../lib/commissionWorkflow';
-import {
-  createContext,
-  useEffect,
-  useContext,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
-import { commissionAction } from "../lib/commissions";
-import { useAsyncResource } from "../lib/useAsyncResource";
-import { useEditProtection, useUnsavedChanges } from "../lib/editProtection";
-import { isAuthorizationError } from "../lib/authorizationError";
-import {
-  batchPaidCents,
-  isIpfsBrokerEntry,
-  sum,
-  decimal,
-  type CommissionBatch,
-} from "../../../shared/commissions";
 import { zipSync } from "fflate";
-import "./CommissionPayroll.css";
-import CommissionPanel from "./CommissionPanel";
 import {
-  COMMISSION_START_MONTH,
-  payrollDay,
-  payrollApprovalIssues,
-  payrollCutoffIssue,
-  payrollRowKey,
-  suggestPayrollDates,
-  type PayrollCycle,
-  type PayrollSettings,
-  type PayrollWorkspace,
+createContext,
+useContext,
+useEffect,
+useRef,
+useState,
+type FormEvent,
+type ReactNode,
+} from "react";
+import {
+COMMISSION_START_MONTH,
+payrollApprovalIssues,
+payrollCutoffIssue,
+payrollDay,
+payrollRowKey,
+suggestPayrollDates,
+type PayrollCycle,
+type PayrollSettings,
+type PayrollWorkspace,
 } from "../../../shared/commissionPayroll";
+import {
+batchPaidCents,
+isIpfsBrokerEntry,
+decimal,
+sum,
+type CommissionBatch,
+} from "../../../shared/commissions";
+import { isAuthorizationError } from "../../../shared/authorizationError";
+import { useEditProtection,useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
+import { sourcePayrollHandoff } from "../lib/commissionPayrollHandoff";
+import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
+import { useCommissionPreference,useCommissionWorkflow } from '../lib/commissionWorkflow';
+import { useAsyncResource } from "../lib/useAsyncResource";
+import CommissionJourney from "./CommissionJourney";
+import CommissionPanel from "./CommissionPanel";
+import "./CommissionPayroll.css";
+import Modal from './Modal';
+import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { Select } from './ui/Select';
+import { Table } from './ui/Table';
 
 
 const displayDate = (value: string) =>
@@ -146,7 +150,7 @@ export default function CommissionPayroll({
       }
     },
     [owner],
-    { clearDataOnError: () => true },
+    { clearDataOnError: () => true, live: { topics: ['OWNER'], protectEdits: true } },
   );
   const refresh = async () => {
     await resource.refetch();
@@ -192,13 +196,13 @@ export default function CommissionPayroll({
               payment.
             </p>
           </div>
-          <button
-            className="secondary"
+          <Button
+            variant="secondary"
             disabled={resource.loading}
             onClick={() => void resource.refetch()}
           >
             Refresh payroll
-          </button>
+          </Button>
         </div>
         {resource.error && (
           <p role="alert" className="error-text">
@@ -209,21 +213,21 @@ export default function CommissionPayroll({
           !resource.error && <p>Loading payroll…</p>
         ) : (
           <>
-            {owner && target.intakeId && <><CommissionJourney nextStep={journeyStep} activeStep={inspectedStep ?? journeyStep} choose={chooseJourneyStep} /><p className="commission-notice">Statement and carrier payment complete. {journeyStep === 4 ? "Next: review the earnings and payroll dates before approving." : journeyStep === 5 ? "Payroll approved. Next: inspect the reports and record actual employee payment." : "Employee payment complete. The payment history remains available below."}</p>{!handoff && <button className="secondary" onClick={() => navigate({...target,cycleId:undefined})}>Review this statement’s payroll selection</button>}</>}
+            {owner && target.intakeId && <><CommissionJourney nextStep={journeyStep} activeStep={inspectedStep ?? journeyStep} choose={chooseJourneyStep} /><p className="commission-notice">Statement and carrier payment complete. {journeyStep === 4 ? "Next: review the earnings and payroll dates before approving." : journeyStep === 5 ? "Payroll approved. Next: inspect the reports and record actual employee payment." : "Employee payment complete. The payment history remains available below."}</p>{!handoff && <Button variant="secondary" onClick={() => navigate({...target,cycleId:undefined})}>Review this statement’s payroll selection</Button>}</>}
             {owner && handoff && source && <SourcePayrollSelection source={source} workspace={data.workspace} refresh={refresh} />}
             {!handoff && <>
             {owner && !source && !!cycles.length && <label className="field payroll-cycle-picker">
               <span>Review payroll cycle</span>
-              <select value={focused?.id ?? ""} onChange={e => requestLeave(() => setSelectedCycle(e.target.value))}>
+              <Select value={focused?.id ?? ""} onChange={e => requestLeave(() => setSelectedCycle(e.target.value))}>
                 {cycles.map(c => <option key={c.id} value={c.id}>{displayMonth(c.id)} · {c.cycleType === "OFF_CYCLE" ? "Off-cycle" : "Monthly"} · {c.status.toLowerCase()}</option>)}
-              </select>
+              </Select>
               <small className="muted">One cycle at a time. Earlier reports and payment history remain available.</small>
             </label>}
             {owner && <PayrollReadiness workspace={data.workspace} cycle={focused} reviewStatements={reviewStatements} />}
             <details open={source ? undefined : true}><summary>Other payroll cycles, history & settings</summary>
             <Panel title="Search payroll history" hint="Find completed cycles by date, employee, reference or status">
-              <label className="field">Find a payroll cycle<input type="search" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} /></label>
-              {cycles.filter(c=>c.status!=='OPEN' && (c.id+' '+c.status+' '+c.payDate+' '+(c.paymentReference??'')+' '+data.workspace.batches.filter(b=>c.batchIds.includes(b.id)).map(b=>b.producerName).join(' ')).toLowerCase().includes(historyQuery.toLowerCase())).map(c=><div className="commission-work-item" key={c.id}><span>{c.id} · {c.status.toLowerCase()} · {money(c.totalCents)}</span><button className="secondary" onClick={()=>requestLeave(()=>setSelectedCycle(c.id))}>Review {c.id}</button></div>)}
+              <label className="field">Find a payroll cycle<Input type="search" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} /></label>
+              {cycles.filter(c=>c.status!=='OPEN' && (c.id+' '+c.status+' '+c.payDate+' '+(c.paymentReference??'')+' '+data.workspace.batches.filter(b=>c.batchIds.includes(b.id)).map(b=>b.producerName).join(' ')).toLowerCase().includes(historyQuery.toLowerCase())).map(c=><div className="commission-work-item" key={c.id}><span>{c.id} · {c.status.toLowerCase()} · {money(c.totalCents)}</span><Button variant="secondary" onClick={()=>requestLeave(()=>setSelectedCycle(c.id))}>Review {c.id}</Button></div>)}
             </Panel>
             <div className="payroll-tools">
               {owner && data.workspace.settings && (
@@ -389,12 +393,12 @@ export default function CommissionPayroll({
             {owner && <ReportHistory workspace={{...data.workspace,reports:data.workspace.reports?.filter(r=>!focused||r.cycleId===focused.id)}} />}
             {owner && (
               <>
-                <button
-                  className="secondary"
+                <Button
+                  variant="secondary"
                   onClick={() => setAuditOpen((v) => !v)}
                 >
                   {auditOpen ? "Close audit history" : "View audit history"}
-                </button>
+                </Button>
                 {auditOpen && <AuditHistory />}
               </>
             )}
@@ -417,14 +421,14 @@ function SourcePayrollSelection({ source, workspace, refresh }: { source: Return
     <p>Policy matches, employee rates and receipt dates carry forward from the posted statement. Review the proposed earnings and schedule; creating a draft does not approve or pay them.</p>
     {!!source.available.length && <>
       <strong>{source.available.length} available earnings · {money(total)}</strong>
-      {!prepare && <div className="commission-scroll"><table><thead><tr><th>Employee / policy</th><th>Actual carrier receipt</th><th>Employee commission</th></tr></thead><tbody>{source.available.map(e => <tr key={payrollRowKey(e)}><td>{e.producerName}<div className="small muted">{e.policyNumber} · {e.producerBps / 100}%{e.shareBps !== undefined ? ` · ${e.shareBps / 100}% share` : ""}</div></td><td>{displayDate(e.receivedOn)}</td><td>{money(e.amountCents)}</td></tr>)}</tbody></table></div>}
+      {!prepare && <div className="commission-scroll"><Table><thead><tr><th>Employee / policy</th><th>Actual carrier receipt</th><th>Employee commission</th></tr></thead><tbody>{source.available.map(e => <tr key={payrollRowKey(e)}><td>{e.producerName}<div className="small muted">{e.policyNumber} · {e.producerBps / 100}%{e.shareBps !== undefined ? ` · ${e.shareBps / 100}% share` : ""}</div></td><td>{displayDate(e.receivedOn)}</td><td>{money(e.amountCents)}</td></tr>)}</tbody></Table></div>}
     </>}
-    {source.linkedCycles.map(c => <div className="commission-work-item" key={c.id}><span>{c.id} · {c.status.toLowerCase()} · full cycle {money(c.preview?.totalCents ?? c.totalCents)}</span><button className="secondary" onClick={() => navigate({...target,cycleId:c.id})}>Review linked payroll {c.id}</button></div>)}
+    {source.linkedCycles.map(c => <div className="commission-work-item" key={c.id}><span>{c.id} · {c.status.toLowerCase()} · full cycle {money(c.preview?.totalCents ?? c.totalCents)}</span><Button variant="secondary" onClick={() => navigate({...target,cycleId:c.id})}>Review linked payroll {c.id}</Button></div>)}
     {!source.available.length && <p>{source.linkedCycles.length ? "These earnings are already assigned. Continue with a linked payroll cycle above." : "No available earnings are linked to this statement. Review eligibility and the ledger before preparing payroll."}</p>}
     {!!source.keys.length && <>
-      {!prepare && <button className="primary" onClick={() => setPrepare(true)}>{source.linkedCycles.length ? "Prepare another draft for these earnings" : "Prepare payroll for these earnings"}</button>}
+      {!prepare && <Button variant="primary" onClick={() => setPrepare(true)}>{source.linkedCycles.length ? "Prepare another draft for these earnings" : "Prepare payroll for these earnings"}</Button>}
       {prepare && <><h4>Confirm the suggested payroll draft</h4><p>Only this statement’s {source.keys.length} earnings are preselected. Dates come from {source.monthly ? "the next matching monthly calendar" : "the standard monthly schedule"}; the proposed schedule below shows when approval opens. You can use the last selected receipt date for an earlier cutoff, then review the remaining dates before saving.</p><OffCycleForm key={JSON.stringify(source.keys)} initialKeys={source.keys} initialReason={"Statement " + (target.intakeReference ?? target.intakeId)} initialDates={dates} producers={workspace.producers ?? []} earnings={workspace.availableEarnings ?? []} refresh={refresh} onCreated={id => navigate({...target,cycleId:id})} /></>}
-      {source.monthly && <details><summary>Include in the regular monthly payroll instead</summary><p>The monthly cycle includes other eligible earnings. Review its full amount of {money(source.monthly.preview?.totalCents ?? source.monthly.totalCents)} and all employees before approval.</p><button className="secondary" onClick={() => navigate({...target,cycleId:source.monthly!.id})}>Review monthly payroll {source.monthly.id}</button></details>}
+      {source.monthly && <details><summary>Include in the regular monthly payroll instead</summary><p>The monthly cycle includes other eligible earnings. Review its full amount of {money(source.monthly.preview?.totalCents ?? source.monthly.totalCents)} and all employees before approval.</p><Button variant="secondary" onClick={() => navigate({...target,cycleId:source.monthly!.id})}>Review monthly payroll {source.monthly.id}</Button></details>}
     </>}
   </section>;
 }
@@ -452,7 +456,7 @@ function PayrollReadiness({ workspace, cycle, reviewStatements }: { workspace: P
       <div><span>Employee payment</span><strong>{money(paid)} paid</strong><small>{money(Math.max(0,cycle.totalCents-paid))} approved balance</small></div>
     </div>
     {!!pending.length && <p className="commission-notice">Finish posting: {pending.slice(0, 3).map(s => s.reference).join('; ')}{pending.length > 3 ? ' and ' + (pending.length - 3) + ' more' : ''}.</p>}
-    {reviewStatements && !!pending.length && <button className="secondary" onClick={reviewStatements}>Review statements awaiting posting</button>}
+    {reviewStatements && !!pending.length && <Button variant="secondary" onClick={reviewStatements}>Review statements awaiting posting</Button>}
     <p className="small muted">Review this selected cycle for eligibility exceptions, approval, report versions, delivery evidence and payment confirmation.</p>
   </section>;
 }
@@ -507,7 +511,7 @@ function Action({
       <fieldset disabled={busy}>
         {children && <div className="payroll-form-body">{children}</div>}
         <div className="payroll-form-footer commission-action-bar">
-          <button
+          <Button
             type="submit"
             className={
               label.startsWith("Download")
@@ -519,7 +523,7 @@ function Action({
             disabled={disabled}
           >
             {busy ? "Working…" : label}
-          </button>
+          </Button>
           {secondaryAction}
           {disabled && disabledReason && <span className="small">{disabledReason}</span>}
           {saved && (
@@ -537,7 +541,7 @@ function Action({
     </form>
   );
 }
-function Input({
+function LabeledInput({
   label,
   value,
   set,
@@ -555,7 +559,7 @@ function Input({
   return (
     <label className="field">
       <span>{label}</span>
-      <input
+      <Input
         type={type}
         value={value}
         required={required}
@@ -597,14 +601,14 @@ function SettingsForm({
         recipient does not need to sign in or acknowledge the report in the CRM.
       </p>
       <div className="form-grid">
-        <Input
+        <LabeledInput
           label="HR report email"
           type="email"
           required={draft.enabled}
           value={draft.hrRecipient}
           set={(v) => update({ hrRecipient: v })}
         />
-        <Input
+        <LabeledInput
           label="Owner review & reminder email"
           type="email"
           required={draft.enabled}
@@ -613,7 +617,7 @@ function SettingsForm({
         />
       </div>
       <label className="payroll-check">
-        <input
+        <Input
           type="checkbox"
           checked={draft.enabled}
           disabled={environment !== "main"}
@@ -701,14 +705,14 @@ function CycleForm({
         waits for approval and the configured Owner receives a reminder.
       </p>
       {cycle?.cycleType !== "OFF_CYCLE" && (
-        <button
+        <Button
           type="button"
-          className="secondary"
+          variant="secondary"
           disabled={!draft.id}
           onClick={suggestDates}
         >
           Use standard Friday cutoff and Monday report
-        </button>
+        </Button>
       )}
       {dateError && <p role="alert">{dateError}</p>}
       <div className="form-grid">
@@ -722,7 +726,7 @@ function CycleForm({
             ["payDate", "Last regular pay date of month", "date"],
           ] as const
         ).map(([key, label, type]) => (
-          <Input
+          <LabeledInput
             key={key}
             label={label}
             type={
@@ -763,6 +767,10 @@ function CycleCard({
     [reference, setReference] = useState(""),
     [reason, setReason] = useState(""),
     [hrHeld, setHrHeld] = useState(false);
+  const [reviewedToken,setReviewedToken] = useState<string>();
+  useEffect(()=>{setConfirmed(false);setReviewedToken(undefined);},[c.preview?.token]);
+  const approvalConfirmed = confirmed && !!reviewedToken && reviewedToken === c.preview?.token;
+  useUnsavedChanges(c.status === 'OPEN' && confirmed);
   const paidCents = sum(
     workspace.batches
       .filter((b) => c.batchIds.includes(b.id))
@@ -888,7 +896,7 @@ function CycleCard({
           <ul>
             {reviewIssues.map((b) => {
               const issue=c.preview?.issues?.find(i=>i.message===b);
-              return <li key={b}>{b} {(issue?.target || b.startsWith("Selected off-cycle")) && <button className="secondary" onClick={()=>resolveIssue(b)}>{issue?.target?.tab === "statements" ? "Open statement to resolve" : issue?.target?.tab === "payroll" || b.startsWith("Selected off-cycle") ? "Review selected earnings" : "Open review item"}</button>}</li>;
+              return <li key={b}>{b} {(issue?.target || b.startsWith("Selected off-cycle")) && <Button variant="secondary" onClick={()=>resolveIssue(b)}>{issue?.target?.tab === "statements" ? "Open statement to resolve" : issue?.target?.tab === "payroll" || b.startsWith("Selected off-cycle") ? "Review selected earnings" : "Open review item"}</Button>}</li>;
             })}
           </ul>
         </div>
@@ -899,10 +907,10 @@ function CycleCard({
           only after checking that all carrier receipts have been reconciled.
         </p>
       )}
-      <div className="commission-action-bar"><button className="secondary" onClick={nextReview}>{nextLabel}</button></div>
+      <div className="commission-action-bar"><Button variant="secondary" onClick={nextReview}>{nextLabel}</Button></div>
       <p className="commission-notice">Next: {reviewIssues.length?'open and resolve the listed review items':cutoffWait?'review the payroll dates, or return on ' + approvalOpensOn(c.cutoff):c.status==='OPEN'?'review calculations and approve this cycle':c.status==='APPROVED'?'inspect approved reports, review delivery, then record actual employee payments':c.status==='PAID'?'review payment history':'select another cycle or prepare a replacement'}.</p>
       <div className="commission-scroll payroll-totals">
-        <table aria-label={"Employee totals for " + c.id}>
+        <Table aria-label={"Employee totals for " + c.id}>
           <thead>
             <tr>
               <th scope="col">Employee</th>
@@ -934,7 +942,7 @@ function CycleCard({
               </td>
             </tr>
           </tfoot>
-        </table>
+        </Table>
       </div>
       <EmployeeCalculations cycle={c} workspace={workspace} />
       <div className="payroll-cycle-actions">
@@ -947,24 +955,25 @@ function CycleCard({
           </Panel>
           <Action
             label="Approve payroll cycle"
-            disabled={!confirmed || !c.preview || !!issues.length}
-            disabledReason={reviewIssues.length ? 'Resolve ' + reviewIssues.length + ' review item' + (reviewIssues.length===1?'':'s') + ' before approval.' : cutoffWait ? 'Approval opens ' + approvalOpensOn(c.cutoff) + '. Review payroll dates above to make a correction.' : !confirmed ? 'Confirm the review above before approval.' : 'Refresh the payroll preview.'}
-            secondaryAction={canCancel && <button type="button" className="secondary payroll-danger-button" onClick={()=>setCancelOpen(true)}>Cancel cycle…</button>}
+            disabled={!approvalConfirmed || !c.preview || !!issues.length}
+            disabledReason={reviewIssues.length ? 'Resolve ' + reviewIssues.length + ' review item' + (reviewIssues.length===1?'':'s') + ' before approval.' : cutoffWait ? 'Approval opens ' + approvalOpensOn(c.cutoff) + '. Review payroll dates above to make a correction.' : !approvalConfirmed ? 'Confirm the review above before approval.' : 'Refresh the payroll preview.'}
+            secondaryAction={canCancel && <Button type="button" variant="danger" className="payroll--button" onClick={()=>setCancelOpen(true)}>Cancel cycle…</Button>}
             refresh={refresh}
-            action={() =>
-              commissionAction("approvePayrollCycle", {
+            action={() => {
+              if (!approvalConfirmed) throw new Error('Review and confirm the current payroll amounts before approval.');
+              return commissionAction("approvePayrollCycle", {
                 id: c.id,
                 version: c.version,
-                previewToken: c.preview?.token,
-                confirmed,
-              })
-            }
+                previewToken: reviewedToken,
+                confirmed: approvalConfirmed,
+              });
+            }}
           >
             <label className="payroll-check">
-              <input
+              <Input
                 type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
+                checked={approvalConfirmed}
+                onChange={(e) => {setConfirmed(e.target.checked);setReviewedToken(e.target.checked?c.preview?.token:undefined);}}
               />{" "}
               I reviewed carrier receipts, fees received, eligibility, employee totals, prior
               commission payments, and payroll dates.
@@ -972,12 +981,12 @@ function CycleCard({
           </Action>
         </>
       )}
-      {canCancel && c.status==='APPROVED' && <button className="secondary payroll-danger-button" onClick={()=>setCancelOpen(true)}>Cancel cycle…</button>}
+      {canCancel && c.status==='APPROVED' && <Button variant="danger" className="payroll--button" onClick={()=>setCancelOpen(true)}>Cancel cycle…</Button>}
       {cancelOpen && <Modal className="modal-form commission-cancel-modal" title="Cancel unpaid payroll cycle" onClose={()=>setCancelOpen(false)}>
         <Action label="Cancel payroll cycle" disabled={!cancelConfirmed || !reason.trim()} refresh={async()=>{setCancelOpen(false);await refresh();}} action={()=>commissionAction('cancelPayrollCycle',{id:c.id,version:c.version,reason})}>
           <p>This releases this unpaid cycle's reserved earnings. Approval and audit history remain available.</p>
-          <Input label="Cancellation reason" value={reason} set={setReason} />
-          <label className="payroll-check"><input type="checkbox" checked={cancelConfirmed} onChange={e=>setCancelConfirmed(e.target.checked)} />I confirm this cycle is unpaid and should be cancelled.</label>
+          <LabeledInput label="Cancellation reason" value={reason} set={setReason} />
+          <label className="payroll-check"><Input type="checkbox" checked={cancelConfirmed} onChange={e=>setCancelConfirmed(e.target.checked)} />I confirm this cycle is unpaid and should be cancelled.</label>
         </Action>
       </Modal>}
       </div>
@@ -1004,7 +1013,7 @@ function CycleCard({
             ))}
         </Panel>
       )}
-      {c.status === "APPROVED" && (
+      {c.status === "APPROVED" && (!c.reviewRequired || paidCents > 0) && (
         <>
           <Panel id={"payroll-payments-"+c.id} title="Record individual employee payments" open={guided}>
             <p>
@@ -1037,19 +1046,19 @@ function CycleCard({
                 })
               }
             >
-              <Input
+              <LabeledInput
                 label="Actual payment date"
                 type="date"
                 value={paidOn}
                 set={setPaidOn}
               />
-              <Input
+              <LabeledInput
                 label="Payroll confirmation reference"
                 value={reference}
                 set={setReference}
               />
               <label className="payroll-check">
-                <input
+                <Input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(e) => setConfirmed(e.target.checked)}
@@ -1105,13 +1114,13 @@ function CycleCard({
               the ledger after reopening, then review and approve the new
               revision.
             </p>
-            <Input
+            <LabeledInput
               label="Report correction reason"
               value={reason}
               set={setReason}
             />
             <label className="payroll-check">
-              <input
+              <Input
                 type="checkbox"
                 checked={hrHeld}
                 onChange={(e) => setHrHeld(e.target.checked)}
@@ -1187,24 +1196,24 @@ function EmployeePayment({
       }
     >
       {history}
-      <Input
+      <LabeledInput
         label={`Amount paid to ${batch.producerName} (USD)`}
         value={amount}
         set={setAmount}
       />
-      <Input
+      <LabeledInput
         label={`Payment date for ${batch.producerName}`}
         type="date"
         value={paidOn}
         set={setPaidOn}
       />
-      <Input
+      <LabeledInput
         label={`Payment reference for ${batch.producerName}`}
         value={reference}
         set={setReference}
       />
       <label className="payroll-check">
-        <input
+        <Input
           type="checkbox"
           checked={confirmed}
           onChange={(e) => setConfirmed(e.target.checked)}
@@ -1301,12 +1310,12 @@ function OffCycleForm({
         }
       }}
     >
-      {!changeSelection && <button type="button" className="secondary" onClick={() => setChangeSelection(true)}>Change employees or earnings</button>}
+      {!changeSelection && <Button type="button" variant="secondary" onClick={() => setChangeSelection(true)}>Change employees or earnings</Button>}
       {changeSelection && <><p>Choose employees, then include all available earnings or select specific receipts and adjustments. Earnings reserved by another approved cycle are excluded.</p>
       <div className="payroll-people">
         {producers.map((p) => (
           <label className="payroll-check payroll-person" key={p.id}>
-            <input
+            <Input
               type="checkbox"
               checked={producerIds.includes(p.id)}
               onChange={(e) => { const checked = e.target.checked; setProducers(ids => checked ? [...ids, p.id] : ids.filter(id => id !== p.id)); }}
@@ -1319,30 +1328,30 @@ function OffCycleForm({
         <p>No employees with commission policy records are available yet.</p>
       )}
       <label className="field">Earnings to include
-        <select value={selection === undefined ? 'all' : 'selected'} onChange={e => setSelection(e.target.value === 'all' ? undefined : [])}>
+        <Select value={selection === undefined ? 'all' : 'selected'} onChange={e => setSelection(e.target.value === 'all' ? undefined : [])}>
           <option value="all">All eligible earnings through the cutoff</option>
           <option value="selected">Choose specific earnings</option>
-        </select>
+        </Select>
       </label>
       </>}
       {!!producerIds.length && <div className="payroll-selection">
         <div className="commission-section-heading"><div><strong>{selected.length} earnings · {money(sum(selected.map(e => e.amountCents)))}</strong><p className="small muted">Current preview. Eligibility is checked again at approval.</p></div></div>
-        {selection !== undefined && <div className="commission-scroll"><table><thead><tr><th>Include</th><th>Employee / policy</th><th>Receipt / source</th><th>Amount</th></tr></thead><tbody>
-          {(changeSelection ? available : selected).map(e => <tr key={payrollRowKey(e)}><td><input type="checkbox" aria-label={'Include ' + e.producerName + ' ' + e.policyNumber + ' ' + e.receivedOn + ' ' + money(e.amountCents)}
+        {selection !== undefined && <div className="commission-scroll"><Table><thead><tr><th>Include</th><th>Employee / policy</th><th>Receipt / source</th><th>Amount</th></tr></thead><tbody>
+          {(changeSelection ? available : selected).map(e => <tr key={payrollRowKey(e)}><td><Input type="checkbox" aria-label={'Include ' + e.producerName + ' ' + e.policyNumber + ' ' + e.receivedOn + ' ' + money(e.amountCents)}
             checked={selection.includes(payrollRowKey(e))} onChange={event => { const checked = event.target.checked; setSelection(keys => checked ? [...(keys ?? []), payrollRowKey(e)] : (keys ?? []).filter(key => key !== payrollRowKey(e))); }} /></td>
             <td>{e.producerName}<div className="small muted">{e.accountName} · {e.policyNumber}</div></td><td>{e.receivedOn}<div className="small muted">{payrollSourceLabel(e)}</div></td><td>{money(e.amountCents)}</td></tr>)}
-        </tbody></table></div>}
+        </tbody></Table></div>}
         {!available.length && <p>No eligible, unallocated earnings through this cutoff.</p>}
         {stale && <p role="alert" className="error-text">The employee or cutoff selection changed. Choose specific earnings again before saving.</p>}
-        {stale && <button type="button" className="secondary" onClick={() => setSelection([])}>Clear unavailable selection</button>}
+        {stale && <Button type="button" variant="secondary" onClick={() => setSelection([])}>Clear unavailable selection</Button>}
       </div>}
       {cycle && draftState !== initialState.current && <p role="status" className="commission-notice">Changes are not saved yet. Choose Save off-cycle draft to update payroll readiness.</p>}
       <PayrollScheduleNotice cutoff={dates.cutoff} />
       {!!selection?.length && !stale && latestReceipt && latestReceipt !== dates.cutoff && latestReceipt < dates.reviewOn && <div className="payroll-selection">
-        <button type="button" className="secondary" onClick={() => setDates(d => ({ ...d, cutoff: latestReceipt }))}>Use selected receipts through {displayDate(latestReceipt)}</button>
+        <Button type="button" variant="secondary" onClick={() => setDates(d => ({ ...d, cutoff: latestReceipt }))}>Use selected receipts through {displayDate(latestReceipt)}</Button>
         <p className="small muted">Use the last selected receipt date as the cutoff. The selected earnings and other payroll dates stay as shown; review them before saving.</p>
       </div>}
-      <Input label="Off-cycle reason" value={reason} set={setReason} />
+      <LabeledInput label="Off-cycle reason" value={reason} set={setReason} />
       <div className="form-grid">
         {(
           [
@@ -1353,7 +1362,7 @@ function OffCycleForm({
             ["payDate", "Off-cycle pay date"],
           ] as const
         ).map(([key, label]) => (
-          <Input
+          <LabeledInput
             key={key}
             label={label}
             type="date"
@@ -1374,7 +1383,7 @@ function ReportHistory({ workspace }: { workspace: PayrollWorkspace }) {
         authorize another payment.
       </p>
       <label className="payroll-check">
-        <input
+        <Input
           type="checkbox"
           checked={confirmed}
           onChange={(e) => setConfirmed(e.target.checked)}
@@ -1469,17 +1478,17 @@ function AuditHistory() {
         </Panel>
       ))}
       {resource.data?.cursor && (
-        <button
-          className="secondary"
+        <Button
+          variant="secondary"
           onClick={() => setCursor(resource.data?.cursor)}
         >
           Older audit entries
-        </button>
+        </Button>
       )}
       {cursor && (
-        <button className="secondary" onClick={() => setCursor(undefined)}>
+        <Button variant="secondary" onClick={() => setCursor(undefined)}>
           Latest audit entries
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -1494,8 +1503,8 @@ function EmployeeCalculations({cycle,workspace}:{cycle:PayrollCycle;workspace:Pa
       {rows.filter(r=>r.producerId===id).map(r=>{
         const source=workspace.sourceLinks?.find(s=>s.policyId===r.policyId&&s.entryId===r.entryId);
         return <div className="commission-work-item" key={payrollRowKey(r)}><div><strong>{r.policyNumber} · {money(r.amountCents)}</strong><p>{r.receivedOn} · agency {money(r.agencyCents)} · {r.shareBps===undefined?'':(r.shareBps/100)+'% share × '}{r.producerBps/100}% saved rate{' · '+payrollSourceLabel(r)}</p></div>
-          <button className="secondary" onClick={()=>navigate(payrollRevenueKind(r) === 'IPFS_FEE' || isIpfsBrokerEntry(r.entryId) ? {tab:'ipfs',policyId:r.policyId} : source?{tab:'statements',...(source.intakeId?{intakeId:source.intakeId}:{statementId:source.statementId})}:{tab:'ledger',policyId:r.policyId})}>Open source</button>
-          {cycle.status==='OPEN' && <button className="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[payrollRowKey(r)],producerId:r.producerId})}>Prepare off-cycle payment</button>}
+          <Button variant="secondary" onClick={()=>navigate(payrollRevenueKind(r) === 'IPFS_FEE' || isIpfsBrokerEntry(r.entryId) ? {tab:'ipfs',policyId:r.policyId} : source?{tab:'statements',...(source.intakeId?{intakeId:source.intakeId}:{statementId:source.statementId})}:{tab:'ledger',policyId:r.policyId})}>Open source</Button>
+          {cycle.status==='OPEN' && <Button variant="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[payrollRowKey(r)],producerId:r.producerId})}>Prepare off-cycle payment</Button>}
         </div>;
       })}
     </details>)}

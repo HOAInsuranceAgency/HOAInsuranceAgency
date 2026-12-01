@@ -16,11 +16,12 @@ globalThis[Symbol.for('commission-payroll-test')] = state;
 const mockSources = {
   // Interop wrapper around the real installed PDF library, not a PDF mock.
   pdf: `import {createRequire} from 'node:module';const lib=createRequire(${JSON.stringify(import.meta.url)})(${JSON.stringify(pdfModulePath)});export const {PDFDocument,StandardFonts,rgb,degrees,PDFName,decodePDFRawStream}=lib;`,
-  store: `import {approvedPayrollIndexWrites,APPROVED_PAYROLL_KIND} from ${JSON.stringify(new URL('../amplify/functions/commissions/payroll-index.ts',import.meta.url).href)};const s=globalThis[Symbol.for('commission-payroll-test')];
+  store: `import {approvedPayrollIndexWrites,APPROVED_PAYROLL_KIND} from ${JSON.stringify(new URL('../amplify/functions/commissions/payroll-index.ts',import.meta.url).href)};import {statementIndexWrites} from ${JSON.stringify(new URL('../amplify/functions/commissions/statement-index.ts',import.meta.url).href)};const s=globalThis[Symbol.for('commission-payroll-test')];
     export const db={send:async c=>({Item:structuredClone(s.receipts.get(c.input.Key.pk))})};
     export const auditPage=async()=>({entries:[]});
     export const table=()=> 'private-ledger';
-    export const get=async(k,id)=>structuredClone(s.records.get(k+':'+id));
+    export const get=async(k,id)=>k==='INDEX_STATE'?{id,version:1}:structuredClone(s.records.get(k+':'+id));
+    export const page=async(k)=>({items:await list(k)});
     export const getMany=async(refs)=>refs.map(r=>structuredClone(s.records.get(r.kind+':'+r.id))).filter(Boolean);
     export const list=async(k,producer=false,recordKind)=>producer&&s.staleRefs?s.staleRefs:[...s.records].filter(([key,r])=>producer?r.producerId===k&&(!recordKind||key.startsWith(recordKind+':')):key.startsWith(k+':')).map(([key,r])=>structuredClone({...r,kind:key.split(':')[0]}));
     export const approvedPayrollCycles=async(minimumCutoff)=>{const refs=await list(APPROVED_PAYROLL_KIND);const cycles=await getMany(refs.map(r=>({kind:'PAYROLL_CYCLE',id:r.id})));return cycles.filter(c=>c.status==='APPROVED'&&(!minimumCutoff||c.cutoff>=minimumCutoff));};
@@ -29,8 +30,8 @@ const mockSources = {
       const fail=()=>{const e=new Error('Transaction conflict');e.name='TransactionCanceledException';throw e;};
       for(const c of conditions){const q=c.ConditionCheck;if(q.Key.userId){if(s.disabledOwners.has(q.Key.userId))fail();continue;} const old=s.records.get(q.Key.kind+':'+q.Key.id);if(q.ConditionExpression==='attribute_not_exists(id)'?!!old:old?.version!==q.ExpressionAttributeValues[':v'])fail();}
       for(const c of changes){const old=s.records.get(c.kind+':'+c.value.id);if(c.previous?old?.version!==c.previous.version:!!old)fail();}
+      for(const c of changes)for(const w of [...statementIndexWrites('private-ledger',c),...approvedPayrollIndexWrites('private-ledger',c)]){if(w.Put)s.records.set(w.Put.Item.kind+':'+w.Put.Item.id,structuredClone(w.Put.Item));if(w.Delete)s.records.delete(w.Delete.Key.kind+':'+w.Delete.Key.id);}
       for(const c of changes)s.records.set(c.kind+':'+c.value.id,structuredClone({...c.value,kind:c.kind,version:(c.previous?.version??0)+1}));
-      for(const c of changes)for(const w of approvedPayrollIndexWrites('private-ledger',c)){if(w.Put)s.records.set(w.Put.Item.kind+':'+w.Put.Item.id,structuredClone(w.Put.Item));if(w.Delete)s.records.delete(w.Delete.Key.kind+':'+w.Delete.Key.id);}
     }`,
   access: `export const tableName=m=>m;export class AccountAccess {async get(model,id){return structuredClone(globalThis[Symbol.for('commission-payroll-test')].roster.get(model+':'+id));}}`,
   policy: `export const object=v=>typeof v==='string'?JSON.parse(v):v??{};export class AccessDenied extends Error {constructor(){super('Not authorized');this.name='Unauthorized';}}`,
@@ -39,6 +40,7 @@ const mockSources = {
   // IPFS accounting has its own integration tests and uses a separate private store.
   ipfs: `export function registerLegacyIpfsCollection(){throw new Error('Unexpected IPFS registration in payroll tests');}
     export function ipfsBrokerReceiptWrites(){throw new Error('Unexpected IPFS remittance in payroll tests');}`,
+  liveWrite: `export const sendCrmWrite = write => write;`,
   signing: `export const downloadContentDisposition=()=>'';export const fileSigningOptions={};export const fileClient=()=>({send:async()=>({})});`,
   sdk: `export class GetCommand{constructor(input){this.input=input;}};export class QueryCommand{};export class PutObjectCommand{};export class GetObjectCommand{};export class HeadObjectCommand{};export const getSignedUrl=async()=>{throw new Error('Signing is not used by payroll tests');};`,
   cognito: `export class ListUsersInGroupCommand{constructor(input){this.input=input;}};export class CognitoIdentityProviderClient{async send(c){const s=globalThis[Symbol.for('commission-payroll-test')];if(c.input.GroupName!=='OWNER')throw new Error('Wrong group');return {Users:structuredClone(s.owners)};}}`,
@@ -58,6 +60,7 @@ const hook = registerHooks({
       if (!/\.[cm]?[jt]sx?$/.test(url.pathname) && existsSync(fileURLToPath(url) + '.ts')) url = new URL(url.href + '.ts');
       const substitutions = {
         '/commissions/ipfs-registration.ts': 'ipfs', '/broker-fees/ipfsRemittances.ts': 'ipfs',
+        '/functions/live-write.ts': 'liveWrite',
         '/commissions/store.ts': 'store', '/commissions/bind.ts': 'bind', '/crm-access/access.ts': 'access', '/crm-access/policy.ts': 'policy', '/crm-access/user-status.ts': 'status', '/crm-access/file-signing.ts': 'signing', '/transactional-mail/client.ts': 'mail', '/transactional-mail/contract.ts': 'contract' };
       for (const [suffix,name] of Object.entries(substitutions)) if (url.pathname.endsWith(suffix)) return { url: `mock:${name}`, shortCircuit: true };
       return next(url.href, context);
@@ -531,6 +534,39 @@ test('tampered archived PDF bytes and snapshot totals are rejected',async()=>{
   await assert.rejects(ownerAction('downloadPayrollCycle',{id:'2026-11'}));report.cycle.totalCents++;
   await assert.rejects(ownerAction('downloadPayrollCycle',{id:'2026-11'}),/integrity/);
 });
+test('replaces and pays a held payroll with its original earnings and the late IPFS fee exactly once', async () => {
+  seed();
+  const policy = () => state.records.get('POLICY:p');
+  assert.deepEqual(await ownerApi('saveIpfsFee', { policyId: 'p', version: policy().version, expectedCents: 10000, agreementRef: 'IPFS-TEST' }), { ok: true });
+  const original = await approve();
+  assert.equal(original.totalCents, 16000);
+  const fee = { policyId: 'p', version: policy().version, kind: 'RECEIPT', amountCents: 10000, receivedOn: original.cutoff, settlementRef: 'TEST-DEPOSIT', lineRef: 'TEST-FEE' };
+  assert.deepEqual(await ownerApi('postIpfsFee', fee), { ok: true });
+  const held = currentCycle();
+  assert.match(held.reviewRequired, /IPFS/);
+  await assert.rejects(ownerAction('downloadPayrollCycle', { id: held.id }), /IPFS/);
+  await assert.rejects(ownerAction('confirmPayrollCycle', { id: held.id, version: held.version, paidOn: '2026-11-20', paymentReference: 'TEST-PAY', confirmed: true }), /IPFS/);
+  await ownerAction('reopenPayrollCycle', { id: held.id, version: held.version, reason: 'Include late IPFS fee at cutoff' });
+  const { cycles } = await ownerAction('payrollWorkspace');
+  const replacement = cycles.find(c => c.id === held.id);
+  assert.equal(replacement.revision, 2);
+  assert.equal(replacement.preview.totalCents, 17600);
+  const expectedEarnings = [['CARRIER_COMMISSION', 16000], ['IPFS_FEE', 1600]];
+  const sources = rows => rows.map(l => [l.revenueKind ?? 'CARRIER_COMMISSION', l.amountCents]).sort(([a], [b]) => a.localeCompare(b));
+  assert.deepEqual(sources(replacement.preview.rows), expectedEarnings);
+  await ownerAction('approvePayrollCycle', { id: replacement.id, version: replacement.version, previewToken: replacement.preview.token, confirmed: true });
+  assert.deepEqual(sources(currentBatch().lines), expectedEarnings);
+  assert.equal(state.records.get('BATCH:' + original.batchIds[0]).status, 'CANCELLED');
+  const pay = { id: held.id, version: currentCycle().version, paidOn: '2026-11-20', paymentReference: 'TEST-PAY', confirmed: true };
+  await ownerAction('confirmPayrollCycle', pay);
+  await ownerAction('confirmPayrollCycle', pay);
+  assert.deepEqual(await ownerApi('postIpfsFee', fee), { ok: true });
+  assert.equal(currentCycle().status, 'PAID');
+  assert.equal(currentBatch().payments.length, 1);
+  assert.equal(batchPaidCents(currentBatch()), 17600);
+  assert.deepEqual((await ownerAction('payrollWorkspace')).availableEarnings, []);
+});
+
 test('sent report correction requires HR hold and retains old PDFs through a new approval',async()=>{
   seed();await approve();await runWorker(scheduleEvent());const old=(await ownerAction('downloadPayrollCycle',{id:'2026-11'})).files;
   const input={id:'2026-11',version:currentCycle().version,reason:'Late receipt correction'};

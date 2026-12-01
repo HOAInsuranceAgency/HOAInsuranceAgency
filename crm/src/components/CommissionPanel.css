@@ -60,7 +60,6 @@
 }
 
 .commission-action-bar { display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin:.75rem 0; }
-.commission-action-bar button,.intake-actions button,.payroll-form-footer button { min-height:38px;padding:.55rem .85rem;line-height:1.35; }
 .commission-work-queue { min-width:0; }
 .commission-work-item { display:flex;align-items:center;justify-content:space-between;gap:1rem;border-top:1px solid var(--border);padding:1rem 0; }
 .commission-work-item p { margin:.35rem 0; }

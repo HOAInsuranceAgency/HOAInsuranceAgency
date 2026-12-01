@@ -1,9 +1,12 @@
+import { saveReviewRecords, readReviewCalculations } from './settlement-review';
+import { activeIntakeWork, activeSettlementWork, intakeSettlements, requireStatementIndexes } from './statement-reads';
+import { STATEMENT_INDEX_STATE } from './statement-index';
 import { noSavedDeposit, depositKey, holdReceiptPayroll } from "./deposits";
 import { statementReceiptBalance, type CommissionDeposit } from "../../../../shared/commissionDeposits";
 import { createHash, randomUUID } from "node:crypto";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { AccountAccess } from "../crm-access/access";
-import { object } from "../crm-access/policy";
+import { object } from "../api-input";
 import { fileClient } from "../crm-access/file-signing";
 import {
   day,
@@ -97,7 +100,7 @@ async function getIntake(id: unknown) {
 async function children(intake: StatementIntake) {
   const [rows, settlements, policies] = await Promise.all([
     store.list<IntakeRow>(intakeRowsKind(intake.id)),
-    store.list<IntakeSettlement>("INTAKE_SETTLEMENT"),
+    intakeSettlements(intake.id),
     store.list<CommissionPolicy>("POLICY"),
   ]);
   return {
@@ -120,19 +123,21 @@ export async function intakeAction(
   input: store.Data,
 ) {
   if (operation === "intakeWorkspace") {
-    const [intakes, settlements, templates, deposits] = await Promise.all([
-      store.list<StatementIntake>("STATEMENT_INTAKE"),
-      store.list<IntakeSettlement>("INTAKE_SETTLEMENT"),
-      store.list<CarrierImportTemplate>("CARRIER_IMPORT_TEMPLATE"),
-      store.list<CommissionDeposit>("COMMISSION_DEPOSIT"),
+    await requireStatementIndexes();
+    const [active, pending, templates, deposits, history] = await Promise.all([
+      activeIntakeWork(true), activeSettlementWork(true), store.list<CarrierImportTemplate>('CARRIER_IMPORT_TEMPLATE'),
+      store.list<CommissionDeposit>('COMMISSION_DEPOSIT'),
+      input.history === true ? store.page<StatementIntake>('STATEMENT_INTAKE', input.cursor) : Promise.resolve({items: [] as StatementIntake[], cursor: undefined}),
     ]);
-    return {
-      ok: true,
-      intakes: intakes.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      settlements,
-      templates,
-      deposits,
-    };
+    const knownIntakes = new Set([...active,...history.items].map(s=>s.id));
+    const missingIntakes = [...new Set(pending.map(s=>s.intakeId))].filter(id=>!knownIntakes.has(id));
+    const pendingIntakes = await store.getMany<StatementIntake>(missingIntakes.map(id => ({kind:'STATEMENT_INTAKE',id})));
+    if (pendingIntakes.length !== missingIntakes.length) throw new Error('A pending receipt has a missing source statement. Review statement lookup records before proceeding.');
+    const intakes = [...new Map([...active, ...pendingIntakes, ...history.items].map(s => [s.id,s])).values()];
+    const pendingTotals = new Map<string,number>();
+    for (const s of pending) pendingTotals.set(s.intakeId,sum([pendingTotals.get(s.intakeId)??0,s.totalCents,-sum(s.allocations.filter(a=>s.postedRows.includes(a.rowId)).map(a=>a.amountCents))]));
+    const receiptTotals = Object.fromEntries(intakes.map(s=>[s.id,sum([s.postedCents,pendingTotals.get(s.id)??0])]));
+    return { ok: true, intakes: intakes.sort((a,b) => b.createdAt.localeCompare(a.createdAt)), settlements:pending, receiptTotals, templates, deposits, historyCursor: history.cursor };
   }
   if (operation === "policyIntakeContext") {
     const access = new AccountAccess(event.identity, undefined, event.request);
@@ -253,7 +258,7 @@ export async function intakeAction(
     if (
       old &&
       (old.totalCents !== totalCents || old.reference !== reference) &&
-      (await store.list<IntakeSettlement>("INTAKE_SETTLEMENT")).some(
+      (await intakeSettlements(id)).some(
         (s) => s.intakeId === id && s.postedRows.length > 0,
       )
     )
@@ -327,7 +332,9 @@ export async function intakeAction(
       createdBy: old?.createdBy ?? actor,
       status: "OPEN",
     };
+    await requireStatementIndexes();
     const changes = [change("STATEMENT_INTAKE", intake, old)];
+    if (!await store.get('INDEX_STATE', STATEMENT_INDEX_STATE)) changes.push(change('INDEX_STATE', {id:STATEMENT_INDEX_STATE}));
     if (!old)
       changes.push(
         change("INTAKE_FILE", {
@@ -415,7 +422,7 @@ export async function intakeAction(
           "Allocated source rows are locked. Use a separate correction after posting.",
         );
       const row = validateIntakeRow(raw, intake.id, old);
-      if (row.reviewStatus !== "PENDING" && input.confirmed !== true)
+      if ((row.reviewStatus !== "PENDING" || !!row.deleted !== !!old?.deleted) && input.confirmed !== true)
         throw new Error(
           "Confirm the policy matches and eligibility decisions before saving reviewed rows.",
         );
@@ -501,7 +508,7 @@ export async function intakeAction(
     if (input.depositId) {
       if (!deposit || deposit.status !== 'AWAITING_REMITTANCE' || input.depositVersion !== deposit.version) throw new Error('This deposit changed. Refresh and review it again.');
       if (deposit.carrierId && deposit.carrierId !== intake.carrierId) throw new Error('This statement is for a different carrier. Review the original deposit.');
-      const balance = statementReceiptBalance(intake, await store.list<IntakeSettlement>('INTAKE_SETTLEMENT'));
+      const balance = statementReceiptBalance(intake, await intakeSettlements(intake.id));
       if (balance === undefined || balance < deposit.totalCents) throw new Error('The deposit exceeds the unpaid statement balance, or the statement total is missing. Review the remittance before linking.');
       input = {...input, reference:deposit.reference, receivedOn:deposit.receivedOn, totalCents:deposit.totalCents, settlementType:'DEPOSIT', evidence:deposit.evidence};
     } else if (typeof input.reference === 'string' && await store.get('COMMISSION_DEPOSIT', depositKey(input.reference))) {
@@ -654,7 +661,12 @@ export async function intakeAction(
       status: "DRAFT",
       lines,
     };
-    const changes = await statementPostingChanges(statement, actor);
+    if (!settlement.review?.records) throw new Error('Review the remaining employee calculations before posting this settlement.');
+    const reviewed = await readReviewCalculations(settlement.review, batch.map(a=>a.rowId));
+    const expected = batch.flatMap((allocation,index) => reviewed.get(allocation.rowId)!.map(c=>({...c,lineRef:lines[index].lineRef})));
+    const changes = await statementPostingChanges(statement, actor, undefined, { policyVersions: settlement.review.policyVersions, calculations: expected });
+    const nextPolicyVersions = { ...settlement.review.policyVersions };
+    for (const c of changes) if (c.kind === 'POLICY') nextPolicyVersions[c.value.id] = Number(c.previous!.version) + 1;
     const guards: store.Transaction = [];
     for (const a of batch) {
       const row = rows.find((r) => r.id === a.rowId)!;
@@ -707,6 +719,7 @@ export async function intakeAction(
         {
           ...settlement,
           postedRows,
+          review: { ...settlement.review, policyVersions: nextPolicyVersions },
           statementIds: [...settlement.statementIds, statementId],
           status: complete ? "POSTED" : "POSTING",
         },
@@ -768,7 +781,7 @@ export async function intakeAction(
     return { ok: true };
   }
   if (operation === "allocateIntakeSettlement" || operation === "previewIntakeSettlement") {
-    if (settlement.status !== "RECORDED" || (operation === "allocateIntakeSettlement" && input.confirmed !== true))
+    if (!["RECORDED", "POSTING"].includes(settlement.status) || (operation === "allocateIntakeSettlement" && input.confirmed !== true))
       throw new Error(
         "Confirm reviewed source rows and payment allocation before posting.",
       );
@@ -792,6 +805,10 @@ export async function intakeAction(
       allocations,
       policies,
     );
+    if (settlement.status === 'POSTING' && (allocations.length !== settlement.allocations.length || allocations.some((a,i) => a.rowId !== settlement.allocations[i].rowId || a.amountCents !== settlement.allocations[i].amountCents)))
+      throw new Error('Keep the saved allocation while reviewing remaining employee calculations.');
+    const remainingAllocations = allocations.filter(a => !settlement.postedRows.includes(a.rowId));
+    const reviewedPolicies = policies.filter(p => remainingAllocations.some(a => rows.find(r => r.id === a.rowId)?.policyId === p.id));
     const financialPreview = assertStatementPostingPlan(
       {
         id: settlement.id,
@@ -804,7 +821,7 @@ export async function intakeAction(
         settlementType: settlement.settlementType,
         totalCents: settlement.totalCents,
         status: "DRAFT",
-        lines: allocations.map((a) => {
+        lines: remainingAllocations.map((a) => {
           const row = rows.find((r) => r.id === a.rowId)!;
           return {
             policyId: row.policyId,
@@ -820,7 +837,7 @@ export async function intakeAction(
         }),
       },
       policies,
-      await policyReceiptEarnings(policies.filter(p => allocations.some(a => rows.find(r => r.id === a.rowId)?.policyId === p.id))),
+      await policyReceiptEarnings(reviewedPolicies),
     );
     const sourceKeys = allocations.map((a) => ({
       rowId: a.rowId,
@@ -848,12 +865,16 @@ export async function intakeAction(
       throw new Error(
         "A carrier transaction is already associated with another source row or earlier reconciliation.",
       );
-    if (operation === "previewIntakeSettlement") return { ok: true, ...financialPreview };
+    const policyVersions = Object.fromEntries(reviewedPolicies.map(p => [p.id, p.version]).sort(([a], [b]) => String(a).localeCompare(String(b))));
+    const token = hash(JSON.stringify([intake.version, settlement.version, allocations, rows.map(r => [r.id, r.version]).sort(), policyVersions, financialPreview]));
+    if (operation === "previewIntakeSettlement") return { ok: true, ...financialPreview, token };
+    if (input.previewToken !== token) throw new Error('The reviewed employee calculations or commission terms changed. Refresh the financial review and confirm again.');
+    const records = await saveReviewRecords(token, remainingAllocations.map(a=>({rowId:a.rowId,calculations:financialPreview.calculations.filter(c=>c.lineRef===rows.find(r=>r.id===a.rowId)!.lineRef)})),actor);
     await store.commit(
       [
         change(
           "INTAKE_SETTLEMENT",
-          { ...settlement, allocations, status: "POSTING" },
+          { ...settlement, allocations, status: "POSTING", review: { token, policyVersions, records, approvedAt: new Date().toISOString(), approvedBy: actor } },
           settlement,
         ),
         change("STATEMENT_INTAKE", intake, intake),

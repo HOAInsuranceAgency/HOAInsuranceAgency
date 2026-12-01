@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   markClean: vi.fn(),
   dirty: vi.fn(),
 }));
-vi.mock("../lib/commissions", () => ({ commissionAction: h.action }));
+vi.mock("../lib/commissions", () => ({ commissionWorkflowAction: h.action }));
 vi.mock("../lib/commissionStatementAttachment", () => ({
   attachCommissionStatement: h.attach,
 }));
@@ -199,7 +199,7 @@ it("confirms allocation and posts the verified settlement in one reviewed action
   h.action.mockImplementation(async(op,input)=>{
     if(op==="intakeWorkspace")return{intakes:[source],settlements:[settlement],templates:[]};
     if(op==="getStatementIntake")return{intake:source,rows:[{...row,reviewStatus:"ELIGIBLE"}],settlements:[settlement]};
-    if(op==="previewIntakeSettlement")return{calculations:[],employeeCents:1000};
+    if(op==="previewIntakeSettlement")return{token:"reviewed-token",calculations:[],employeeCents:1000};
     if(op==="allocateIntakeSettlement"){settlement={...settlement,status:"POSTING",version:2,allocations:input.allocations};return{ok:true}}
     if(op==="postIntakeSettlement")return{complete:true,postedRows:1,totalRows:1};
     return{draft:null};
@@ -223,7 +223,7 @@ it("retains a resumable allocation when posting is interrupted instead of alloca
   h.action.mockImplementation(async(op,input)=>{
     if(op==="intakeWorkspace")return{intakes:[source],settlements:[settlement],templates:[]};
     if(op==="getStatementIntake")return{intake:source,rows:[{...row,reviewStatus:"ELIGIBLE"}],settlements:[settlement]};
-    if(op==="previewIntakeSettlement")return{calculations:[],employeeCents:1000};
+    if(op==="previewIntakeSettlement")return{token:"reviewed-token",calculations:[],employeeCents:1000};
     if(op==="allocateIntakeSettlement"){settlement={...settlement,status:"POSTING",version:2,allocations:input.allocations};return{ok:true}}
     if(op==="postIntakeSettlement"){if(interrupted){interrupted=false;throw new Error("Connection lost")}return{complete:true,postedRows:1,totalRows:1}}
     return{draft:null};
@@ -235,9 +235,15 @@ it("retains a resumable allocation when posting is interrupted instead of alloca
   fireEvent.click(screen.getByRole("button",{name:"Confirm allocation & post earnings"}));
   await screen.findByText(/Allocation saved. Posting stopped/);
   fireEvent.click(screen.getByRole("button",{name:"Refresh statement"}));
-  fireEvent.click(await screen.findByRole("button",{name:"Post verified settlement"}));
+  const resume=await screen.findByRole('button',{name:'Confirm remaining calculations & resume posting'});
+  expect(resume).toBeDisabled();
+  await screen.findByText(/Employee earnings to post/);
+  fireEvent.click(screen.getByLabelText(/I reviewed the source matches/));
+  fireEvent.click(resume);
   await waitFor(()=>expect(h.action.mock.calls.filter(([op])=>op==="postIntakeSettlement")).toHaveLength(2));
-  expect(h.action.mock.calls.filter(([op])=>op==="allocateIntakeSettlement")).toHaveLength(1);
+  expect(h.action.mock.calls.filter(([op])=>op==="allocateIntakeSettlement")).toHaveLength(2);
+  expect(h.action).toHaveBeenLastCalledWith(expect.any(String),expect.anything());
+  expect(h.action.mock.calls.filter(([op])=>op==='allocateIntakeSettlement').every(([,input])=>input.previewToken==='reviewed-token')).toBe(true);
 });
 
 
@@ -454,4 +460,52 @@ it.each(['intakeWorkspace','getStatementIntake'])('forwards %s access denial to 
   if(deniedOp==='getStatementIntake')fireEvent.click(await screen.findByRole('button',{name:'Open'}));
   await waitFor(()=>expect(denied).toHaveBeenCalledWith(error));
   expect(screen.queryByText('TEST-SOURCE')).toBeNull();
+});
+
+it("keeps suggested summaries until explicit exclusion and confirmed save", async () => {
+  const summary = {...row,id:'summary',policyId:'',policyNumber:'',lineRef:'',summaryLabel:'YEAR TO DATE COMMISSION',agencyCents:90000};
+  h.action.mockImplementation(async op => op === 'intakeWorkspace' ? {intakes:[intake],settlements:[],templates:[]}
+    : op === 'getStatementIntake' ? {...detail,rows:[row,summary]} : {ok:true});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const suggestion = await screen.findByRole('region',{name:'Possible statement summaries'});
+  expect(within(suggestion).getByText(/YEAR TO DATE COMMISSION/)).toBeInTheDocument();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(within(suggestion).getByRole('button',{name:'Exclude these summary rows'}));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  await screen.findByText('Confirm the changed source values and eligibility decisions before saving reviewed rows.');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(screen.getByLabelText(/I checked changed source values/));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,rows:[expect.objectContaining({id:'summary',deleted:true,note:expect.stringContaining('YEAR TO DATE COMMISSION')})]
+  })));
+});
+it("lets existing imports exclude selected non-transaction rows with an explanation", async () => {
+  const summary = {...row,id:'old-summary',policyId:'',policyNumber:'',lineRef:'',agencyCents:90000};
+  h.action.mockImplementation(async op => op === 'intakeWorkspace' ? {intakes:[intake],settlements:[],templates:[]}
+    : op === 'getStatementIntake' ? {...detail,rows:[row,summary]} : {ok:true});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByLabelText('Select source row old-summary'));
+  const exclude=screen.getByRole('button',{name:'Exclude selected non-transaction rows'});
+  expect(exclude).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reason for excluding selected non-transaction rows'),{target:{value:'Statement total, not another receipt'}});
+  fireEvent.click(exclude);
+  fireEvent.click(screen.getByLabelText(/I checked changed source values/));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,rows:[expect.objectContaining({id:'old-summary',deleted:true,note:'Statement total, not another receipt'})]
+  })));
+});
+it('returns to the monthly review without a separate posting step', async () => {
+  const navigate = vi.fn();
+  const receipt = {id:'receipt',version:1,intakeId:'inbox',reference:'BANK-1',receivedOn:'2026-10-03',totalCents:10000,status:'RECORDED',allocations:[],postedRows:[],statementIds:[],evidence:'Bank record'};
+  h.action.mockImplementation(async op => op === 'intakeWorkspace' ? {intakes:[intake],settlements:[receipt],templates:[]} : op === 'getStatementIntake' ? {intake:{...intake,needsReview:0},rows:[{...row,reviewStatus:'ELIGIBLE'}],settlements:[receipt]} : {ok:true});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox',cycleId:'2026-10'},navigate}}><CommissionIntake monthly data={data} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/></CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Review monthly payroll'}));
+  expect(navigate).toHaveBeenCalledWith({tab:'payroll',cycleId:'2026-10'});
+  expect(screen.queryByRole('button',{name:'Confirm allocation & post earnings'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Source rows'})).toBeInTheDocument();
+  expect(h.action.mock.calls.some(([op])=>['allocateIntakeSettlement','postIntakeSettlement','approveCommissionRun'].includes(op))).toBe(false);
 });

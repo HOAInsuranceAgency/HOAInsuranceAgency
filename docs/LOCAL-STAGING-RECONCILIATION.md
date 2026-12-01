@@ -1,5 +1,30 @@
 # Local and staging reconciliation — November 13, 2026
 
+## December 1 monthly commission integration
+
+The staging baseline is `6dacd31069208365c1de19b50056268263ed4b91`.
+The commission release is carried from draft PR #197 at
+`272e1e0440704ed08eb0f51d1ec742bf73c1ae21` in an isolated worktree.
+Keep staging's retained backend, account-list worker, access controls, login
+allowlist, deployment guards and schedule contract. This is a selective
+commission integration, not a replacement of the staging branch with main.
+
+The monthly workspace combines source review, receipt allocation and payroll
+approval, then separately records actual submission and employee payment.
+Existing statement posting and historical corrections remain available.
+The staging shell uses user-scoped bounded refresh while its retained API has
+no live-notification fields. No unsupported notification mutation is sent.
+
+Deploy the index-writing handlers before running the statement-history lookup
+backfill. Use a dry run first against the verified staging ledger, then apply
+only its derived references and readiness marker. Check approved-payroll lookup
+readiness separately. These tasks do not alter financial source records.
+
+Publication is staging-only. Keep PR #197 in draft, production unchanged,
+`PAYROLL_SETTINGS/payroll.enabled` false and the payroll schedule disabled.
+Only fictional fixtures belong in Git; historical replay inputs and outputs
+remain outside the repository. The original working copy is preserved.
+
 ## Source baseline
 
 The reconciliation starts from `codex-hoa-staging-migration` at

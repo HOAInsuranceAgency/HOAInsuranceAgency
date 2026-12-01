@@ -1,23 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { decimal, type CommissionPlan, type CommissionPlanDefinition } from '../../../shared/commissions';
+import CommissionReferenceField from './CommissionReferenceField';
+import { useLiveUpdateBlock } from '../lib/useLiveUpdates';
+import { useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
+import { decimal,type CommissionPlan,type CommissionPlanDefinition } from '../../../shared/commissions';
+import { isAuthorizationError } from '../../../shared/authorizationError';
+import { useCommissionUnsavedChanges as useUnsavedChanges } from '../lib/commissionEditProtection';
+import { commissionWorkflowAction as commissionAction } from '../lib/commissions';
 import type { TeamEligibility } from '../lib/communications';
-import { commissionAction } from '../lib/commissions';
-import { isAuthorizationError } from '../lib/authorizationError';
 import CommissionPanel from './CommissionPanel';
-import { useUnsavedChanges } from '../lib/editProtection';
+import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { Select } from './ui/Select';
+import { Table } from './ui/Table';
 
 type Actions = { refresh: () => Promise<void>; denied: (error: unknown) => void; dirty?: (dirty: boolean) => void };
 function Form({ children, label, save, refresh, denied }: Actions & { children: ReactNode; label: string; save: () => Promise<unknown> }) {
   const lock = useRef(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  useLiveUpdateBlock(busy, 'write');
   async function submit(e: FormEvent) {
     e.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError('');
     try { await save(); await refresh(); } catch (error) { setError(error instanceof Error ? error.message : 'Could not save commission settings.'); if (isAuthorizationError(error)) denied(error); }
     finally { lock.current = false; setBusy(false); }
   }
-  return <form className="commission-setting-form" onSubmit={e => void submit(e)}><fieldset disabled={busy}><div className="commission-form-body">{children}</div><div className="form-actions"><button className="primary" type="submit">{busy ? 'Saving...' : label}</button></div></fieldset>{error && <p className="error-text" role="alert">{error}</p>}</form>;
+  return <form className="commission-setting-form" onSubmit={e => void submit(e)}><fieldset disabled={busy}><div className="commission-form-body">{children}</div><div className="form-actions"><Button variant="primary" type="submit">{busy ? 'Saving...' : label}</Button></div></fieldset>{error && <p className="error-text" role="alert">{error}</p>}</form>;
 }
-function Input({ label, value, set, type = 'text', required = true }: { label: string; value: string; set: (value: string) => void; type?: string; required?: boolean }) {
-  return <label className="field">{label}<input type={type} required={required} value={value} onChange={e => set(e.target.value)} /></label>;
+function LabeledInput({ label, value, set, type = 'text', required = true }: { label: string; value: string; set: (value: string) => void; type?: string; required?: boolean }) {
+  return <label className="field">{label}<Input type={type} required={required} value={value} onChange={e => set(e.target.value)} /></label>;
 }
 const dateSpan = (from: string, to?: string) => from + (to ? ' – ' + to : ' onward');
 const effectiveToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -31,27 +38,27 @@ export default function CommissionPlanSettings({ definitions, plans, team, ...ac
   const now = effectiveToday();
   return <section className="commission-plan-settings" aria-label="Commission plans and assignments">
     <section className="card commission-setting-section">
-      <div className="commission-section-heading"><div><h2>Commission plans</h2><p>Rates apply to agency commission received. Create a plan only when the rates differ.</p></div><button type="button" className="secondary" onClick={() => editPlan('')}>Add plan</button></div>
-      {definitions.length ? <div className="commission-scroll"><table aria-label="Saved commission plans"><thead><tr><th>Plan</th><th>New / renewal</th><th>GIM new / renewal</th><th>Reference</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
-        {definitions.map(d => <tr key={d.id}><td><strong>{d.name}</strong><span className="commission-row-note">Version {d.version}{d.archived ? ' · Archived' : ''}</span></td><td>{d.newBps / 100}% / {d.renewalBps / 100}%</td><td>{d.gim ? d.gim.newBps / 100 + '% / ' + d.gim.renewalBps / 100 + '%' : 'Not configured'}</td><td><Reference value={d.agreement} /></td><td><button className="secondary" type="button" aria-label={'Edit plan ' + d.name} onClick={() => editPlan(d.id)}>Edit</button></td></tr>)}
-      </tbody></table></div> : <p className="commission-compact-empty">No plans saved. Add one before assigning an employee.</p>}
-      {definition !== null && <div className="commission-inline-editor"><div className="commission-section-heading"><h3>{chosen ? 'Edit ' + chosen.name : 'New commission plan'}</h3><button type="button" className="secondary" onClick={() => editPlan(null)}>Close plan editor</button></div>
+      <div className="commission-section-heading"><div><h2>Commission plans</h2><p>Rates apply to agency commission received. Create a plan only when the rates differ.</p></div><Button type="button" variant="secondary" onClick={() => editPlan('')}>Add plan</Button></div>
+      {definitions.length ? <div className="commission-scroll"><Table aria-label="Saved commission plans"><thead><tr><th>Plan</th><th>New / renewal</th><th>GIM new / renewal</th><th>Reference</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
+        {definitions.map(d => <tr key={d.id}><td><strong>{d.name}</strong><span className="commission-row-note">Version {d.version}{d.archived ? ' · Archived' : ''}</span></td><td>{d.newBps / 100}% / {d.renewalBps / 100}%</td><td>{d.gim ? d.gim.newBps / 100 + '% / ' + d.gim.renewalBps / 100 + '%' : 'Not configured'}</td><td><Reference value={d.agreement} /></td><td><Button variant="secondary" type="button" aria-label={'Edit plan ' + d.name} onClick={() => editPlan(d.id)}>Edit</Button></td></tr>)}
+      </tbody></Table></div> : <p className="commission-compact-empty">No plans saved. Add one before assigning an employee.</p>}
+      {definition !== null && <div className="commission-inline-editor"><div className="commission-section-heading"><h3>{chosen ? 'Edit ' + chosen.name : 'New commission plan'}</h3><Button type="button" variant="secondary" onClick={() => editPlan(null)}>Close plan editor</Button></div>
         <p className="small muted">Changes create a new plan version. Existing assignments keep their saved rates.</p>
         <DefinitionForm key={definition + ':' + (chosen?.version ?? 0)} definition={chosen} {...actions} dirty={setDefinitionDirty} selected={setDefinition} />
       </div>}
     </section>
     <section className="card commission-setting-section" id="commission-plan-assignments">
       <div className="commission-section-heading"><div><h2>Employee assignments</h2><p>Assign only employees who earn commission. Dates below show every saved assignment.</p></div><a className="commission-management-link" href="/settings?tab=team">Manage team</a></div>
-      <div className="commission-scroll"><table aria-label="Saved employee assignments"><thead><tr><th>Employee</th><th>Plan / rates</th><th>Effective dates</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
+      <div className="commission-scroll"><Table aria-label="Saved employee assignments"><thead><tr><th>Employee</th><th>Plan / rates</th><th>Effective dates</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
         {people.map(person => {
           const record = plans.find(p => p.producerId === person.userId);
           const member = team.find(t => t.userId === person.userId);
           const canAssign = member?.salesperson !== false && member?.enabled !== false;
-          return <tr key={person.userId}><td><strong>{person.name}</strong></td><td>{record?.terms.length ? record.terms.map((t, i) => <div className="commission-summary-period" key={t.assignment?.id ?? i}><strong>{t.assignment?.planName ?? 'Individual agreement'}</strong><span className="commission-row-note">{t.newBps / 100}% new · {t.renewalBps / 100}% renewal{t.gim ? ' · GIM ' + t.gim.newBps / 100 + '% / ' + t.gim.renewalBps / 100 + '%' : ''}</span><Reference value={t.agreement} /></div>) : <span className="muted">No plan assigned</span>}</td><td>{record?.terms.map((t, i) => <div className="commission-summary-period" key={i}><span>{dateSpan(t.from, t.to)}</span><span className="commission-row-note">{t.from > now ? 'Upcoming' : t.to && t.to < now ? 'Ended' : 'Current'}{(t.accountBoundFrom ?? record.accountBoundFrom) ? ' · First bind from ' + (t.accountBoundFrom ?? record.accountBoundFrom) : ''}{(t.receiptsFrom ?? record.receiptsFrom) ? ' · Receipts from ' + (t.receiptsFrom ?? record.receiptsFrom) : ''}</span></div>) ?? '—'}</td><td><button className="secondary" type="button" aria-label={(record ? 'Edit assignment for ' : 'Assign plan to ') + person.name} disabled={!canAssign} title={canAssign ? undefined : 'An active Producer role is required for commission assignments.'} onClick={() => editEmployee(person.userId)}>{record ? 'Edit' : 'Assign plan'}</button>{!canAssign && <span className="commission-row-note">Active Producer role required</span>}</td></tr>;
+          return <tr key={person.userId}><td><strong>{person.name}</strong></td><td>{record?.terms.length ? record.terms.map((t, i) => <div className="commission-summary-period" key={t.assignment?.id ?? i}><strong>{t.assignment?.planName ?? 'Individual agreement'}</strong><span className="commission-row-note">{t.newBps / 100}% new · {t.renewalBps / 100}% renewal{t.gim ? ' · GIM ' + t.gim.newBps / 100 + '% / ' + t.gim.renewalBps / 100 + '%' : ''}</span><Reference value={t.agreement} /></div>) : <span className="muted">No plan assigned</span>}</td><td>{record?.terms.map((t, i) => <div className="commission-summary-period" key={i}><span>{dateSpan(t.from, t.to)}</span><span className="commission-row-note">{t.from > now ? 'Upcoming' : t.to && t.to < now ? 'Ended' : 'Current'}{(t.accountBoundFrom ?? record.accountBoundFrom) ? ' · First bind from ' + (t.accountBoundFrom ?? record.accountBoundFrom) : ''}{(t.receiptsFrom ?? record.receiptsFrom) ? ' · Receipts from ' + (t.receiptsFrom ?? record.receiptsFrom) : ''}</span></div>) ?? '—'}</td><td><Button variant="secondary" type="button" aria-label={(record ? 'Edit assignment for ' : 'Assign plan to ') + person.name} disabled={!canAssign} title={canAssign ? undefined : 'An active Producer role is required for commission assignments.'} onClick={() => editEmployee(person.userId)}>{record ? 'Edit' : 'Assign plan'}</Button>{!canAssign && <span className="commission-row-note">Active Producer role required</span>}</td></tr>;
         })}
-      </tbody></table></div>
+      </tbody></Table></div>
       {!people.length && <p className="commission-compact-empty">Add the employee in Team, then refresh this page.</p>}
-      {producer !== null && <div className="commission-inline-editor"><div className="commission-section-heading"><h3>{people.find(t => t.userId === producer)?.name ?? producer} · assignments</h3><button className="secondary" type="button" onClick={() => editEmployee(null)}>Close assignment editor</button></div>
+      {producer !== null && <div className="commission-inline-editor"><div className="commission-section-heading"><h3>{people.find(t => t.userId === producer)?.name ?? producer} · assignments</h3><Button variant="secondary" type="button" onClick={() => editEmployee(null)}>Close assignment editor</Button></div>
         <AssignmentForm key={producer + ':' + (assigned?.version ?? 0)} plan={assigned} producerId={producer} name={people.find(t => t.userId === producer)?.name ?? producer} definitions={definitions} {...actions} dirty={setAssignmentDirty} />
       </div>}
     </section>
@@ -72,13 +79,13 @@ function DefinitionForm({ definition: d, selected, ...actions }: Actions & { def
     const result = await commissionAction<{ id: string }>('saveCommissionPlan', { id, version: d?.version ?? 0, name: draft.name, newBps: decimal(draft.newRate), renewalBps: decimal(draft.renewalRate), agreement: draft.agreement, archived: draft.archived, ...(draft.gim ? { gim: { newBps: decimal(draft.gimNew), renewalBps: decimal(draft.gimRenewal), agreement: draft.gimAgreement } } : {}) });
     setSaved(true); selected(result.id);
   }}>
-    <Input label="Plan name" value={draft.name} set={name => update({ name })} />
-    <div className="form-grid"><Input label="Plan new business %" value={draft.newRate} set={newRate => update({ newRate })} /><Input label="Plan renewal %" value={draft.renewalRate} set={renewalRate => update({ renewalRate })} /></div>
-    <Input label="Plan document reference" value={draft.agreement} set={agreement => update({ agreement })} />
-    <label className="commission-check"><input type="checkbox" checked={draft.gim} onChange={e => update({ gim: e.target.checked })} /> Include GIM house-account rates</label>
-    {draft.gim && <div className="form-grid"><Input label="Plan GIM new business %" value={draft.gimNew} set={gimNew => update({ gimNew })} /><Input label="Plan GIM renewal %" value={draft.gimRenewal} set={gimRenewal => update({ gimRenewal })} /><Input label="GIM plan document reference" value={draft.gimAgreement} set={gimAgreement => update({ gimAgreement })} /></div>}
+    <LabeledInput label="Plan name" value={draft.name} set={name => update({ name })} />
+    <div className="form-grid"><LabeledInput label="Plan new business %" value={draft.newRate} set={newRate => update({ newRate })} /><LabeledInput label="Plan renewal %" value={draft.renewalRate} set={renewalRate => update({ renewalRate })} /></div>
+    <CommissionReferenceField label="Plan document reference" value={draft.agreement} change={agreement => update({ agreement })} references={[d?.agreement,d?.gim?.agreement]} />
+    <label className="commission-check"><Input type="checkbox" checked={draft.gim} onChange={e => update({ gim: e.target.checked })} /> Include GIM house-account rates</label>
+    {draft.gim && <div className="form-grid"><LabeledInput label="Plan GIM new business %" value={draft.gimNew} set={gimNew => update({ gimNew })} /><LabeledInput label="Plan GIM renewal %" value={draft.gimRenewal} set={gimRenewal => update({ gimRenewal })} /><CommissionReferenceField label="GIM plan document reference" value={draft.gimAgreement} change={gimAgreement => update({ gimAgreement })} references={[draft.agreement,d?.gim?.agreement]} /></div>}
     <p className="small muted">Rates apply to agency commission received. Explicit 0% is allowed; blank is not zero. A plan without GIM rates cannot be used to bind a GIM account.</p>
-    {d && <label className="commission-check"><input type="checkbox" checked={draft.archived} onChange={e => update({ archived: e.target.checked })} /> Archive plan for new assignments (existing assignments remain valid)</label>}
+    {d && <label className="commission-check"><Input type="checkbox" checked={draft.archived} onChange={e => update({ archived: e.target.checked })} /> Archive plan for new assignments (existing assignments remain valid)</label>}
   </Form>;
 }
 function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Actions & { plan?: CommissionPlan; producerId: string; name: string; definitions: CommissionPlanDefinition[] }) {
@@ -95,20 +102,20 @@ function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Act
       const choices = definitions.filter(d => !d.archived).map(d => ({ key: `${d.id}:${d.version}`, id: d.id, version: d.version, name: `${d.name} - v${d.version} (${d.newBps / 100}% new / ${d.renewalBps / 100}% renewal)` }));
       if (prior?.assignment && !choices.some(c => c.id === prior.assignment!.planId && c.version === prior.assignment!.planVersion)) choices.push({ key: `${prior.assignment.planId}:${prior.assignment.planVersion}`, id: prior.assignment.planId, version: prior.assignment.planVersion, name: `${prior.assignment.planName} - v${prior.assignment.planVersion} (assigned version)` });
       return <section className="commission-period" key={row.id}><h3>Assignment {i + 1}</h3>
-        <label className="field">Commission plan {i + 1}<select required={!prior || !!prior.assignment} value={row.planId ? `${row.planId}:${row.planVersion}` : ''} onChange={e => { const option = choices.find(c => c.key === e.target.value); const next = definitions.find(d => d.id === option?.id); const old = definitions.find(d => d.id === row.planId); update(i, { planId: option?.id ?? '', planVersion: option?.version ?? 0, ...(!row.agreement || row.agreement === old?.agreement ? { agreement: next?.agreement ?? '' } : {}) }); }}><option value="">{prior && !prior.assignment ? `Existing individual agreement (${prior.newBps / 100}% / ${prior.renewalBps / 100}%)` : 'Choose a plan'}</option>{choices.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}</select></label>
-        <Input label={`Assignment starts ${i + 1}`} type="date" value={row.from} set={from => update(i, { from })} />
-        <Input label={`Employee agreement reference ${i + 1}`} value={row.agreement} set={agreement => update(i, { agreement })} />
+        <label className="field">Commission plan {i + 1}<Select required={!prior || !!prior.assignment} value={row.planId ? `${row.planId}:${row.planVersion}` : ''} onChange={e => { const option = choices.find(c => c.key === e.target.value); const next = definitions.find(d => d.id === option?.id); const old = definitions.find(d => d.id === row.planId); update(i, { planId: option?.id ?? '', planVersion: option?.version ?? 0, ...(!row.agreement || row.agreement === old?.agreement ? { agreement: next?.agreement ?? '' } : {}) }); }}><option value="">{prior && !prior.assignment ? `Existing individual agreement (${prior.newBps / 100}% / ${prior.renewalBps / 100}%)` : 'Choose a plan'}</option>{choices.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}</Select></label>
+        <LabeledInput label={`Assignment starts ${i + 1}`} type="date" value={row.from} set={from => update(i, { from })} />
+        <CommissionReferenceField label={`Employee agreement reference ${i + 1}`} value={row.agreement} change={agreement => update(i, { agreement })} references={[prior?.agreement,...definitions.filter(d => d.id === row.planId).map(d => d.agreement)]} />
         <p className="small muted">The selected plan supplies its reference. Replace it above if the employee has a separate signed agreement.</p>
         <CommissionPanel title="Eligibility limits and end date (optional)" open={!!(row.to || row.accountBoundFrom || row.receiptsFrom || row.notes)}>
         <p className="small muted">Leave these blank unless the employee agreement limits eligible accounts or receipts.</p>
-        <Input label={`Assignment ends ${i + 1} (optional)`} type="date" required={false} value={row.to} set={to => update(i, { to })} />
-        <div className="form-grid"><Input label={`Account first-bind cutoff ${i + 1} (optional)`} type="date" required={false} value={row.accountBoundFrom} set={accountBoundFrom => update(i, { accountBoundFrom })} /><Input label={`Receipt eligibility begins ${i + 1} (optional)`} type="date" required={false} value={row.receiptsFrom} set={receiptsFrom => update(i, { receiptsFrom })} /></div>
-        {!!row.planId && <Input label={`Assignment notes ${i + 1} (optional)`} required={false} value={row.notes} set={notes => update(i, { notes })} />}
+        <LabeledInput label={`Assignment ends ${i + 1} (optional)`} type="date" required={false} value={row.to} set={to => update(i, { to })} />
+        <div className="form-grid"><LabeledInput label={`Account first-bind cutoff ${i + 1} (optional)`} type="date" required={false} value={row.accountBoundFrom} set={accountBoundFrom => update(i, { accountBoundFrom })} /><LabeledInput label={`Receipt eligibility begins ${i + 1} (optional)`} type="date" required={false} value={row.receiptsFrom} set={receiptsFrom => update(i, { receiptsFrom })} /></div>
+        {!!row.planId && <LabeledInput label={`Assignment notes ${i + 1} (optional)`} required={false} value={row.notes} set={notes => update(i, { notes })} />}
         </CommissionPanel>
-        <button type="button" className="secondary" disabled={rows.length === 1} onClick={() => { setSaved(false); setRows(all => all.filter((_, j) => j !== i)); }}>Remove assignment {i + 1}</button>
+        <Button type="button" variant="secondary" disabled={rows.length === 1} onClick={() => { setSaved(false); setRows(all => all.filter((_, j) => j !== i)); }}>Remove assignment {i + 1}</Button>
       </section>;
     })}
-    <button type="button" className="secondary" disabled={rows.length >= 100} onClick={() => { setSaved(false); setRows(all => [...all, blank()]); }}>Add dated assignment</button>
+    <Button type="button" variant="secondary" disabled={rows.length >= 100} onClick={() => { setSaved(false); setRows(all => [...all, blank()]); }}>Add dated assignment</Button>
     <p className="small muted">Dates include both endpoints. A first-bind cutoff excludes accounts originally bound before that date, including later renewals. Settings are frozen with each policy and never rewrite prior earnings.</p>
   </Form>;
 }

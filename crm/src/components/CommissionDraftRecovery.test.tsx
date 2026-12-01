@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { StatementIntake } from "../../../shared/commissionIntake";
 const h = vi.hoisted(() => ({ action: vi.fn() }));
-vi.mock("../lib/commissions", () => ({ commissionAction: h.action }));
+vi.mock("../lib/commissions", () => ({ commissionWorkflowAction: h.action }));
 import CommissionDraftRecovery from "./CommissionDraftRecovery";
 const intake = { id: "inbox", version: 3 } as StatementIntake;
 beforeEach(() => { vi.resetAllMocks(); });

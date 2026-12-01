@@ -1,8 +1,9 @@
 import { formatUsdCents } from "../../../shared/money";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { commissionAction } from "../lib/commissions";
+import { useEffect,useRef,useState,type ReactNode } from "react";
+import type { IntakeWorkingDraft,StatementIntake } from "../../../shared/commissionIntake";
+import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
 import { useAsyncResource } from "../lib/useAsyncResource";
-import type { IntakeWorkingDraft, StatementIntake } from "../../../shared/commissionIntake";
+import { Button } from './ui/Button';
 
 function SavedValues({ value }: { value: unknown }): ReactNode {
   if (value === null || value === undefined || value === "") return <span className="muted">Not entered</span>;
@@ -66,20 +67,20 @@ export default function CommissionDraftRecovery<T extends object>({
     <details open={compact ? undefined : true}><summary>Saved working copy{stale ? " · earlier version available" : recoveryPending ? " · available to restore" : error || resource.error ? " · needs attention" : " · automatic recovery"}</summary>
     <p role="status" className="small"><strong>{busy ? 'Saving…' : error || resource.error ? 'Needs retry' : stale ? 'Compare saved draft' : recoveryPending ? 'Saved draft available' : state}</strong> · Changes save privately after you pause. Review confirmations are never saved.</p>
     <div className="intake-actions">
-      <button type="button" className="secondary" disabled={disabled || busy || resource.loading || !!resource.error}
-        onClick={() => void save(value)}>Save working draft</button>
+      <Button type="button" variant="secondary" disabled={disabled || busy || resource.loading || !!resource.error}
+        onClick={() => void save(value)}>Save working draft</Button>
       {draft?.data && <>
-        <button type="button" className="secondary" disabled={disabled || busy || resource.loading || stale} onClick={() => {
+        <Button type="button" variant="secondary" disabled={disabled || busy || resource.loading || stale} onClick={() => {
           accepted.current = true; handled.current = JSON.stringify(draft.data); restore(draft.data!); setState("Saved"); setMessage("Working draft restored for review. Save the section when ready.");
-        }}>Restore saved draft</button>
-        <button type="button" className="secondary" disabled={disabled || busy || resource.loading} onClick={() => void save(null)}>Discard saved draft</button>
+        }}>Restore saved draft</Button>
+        <Button type="button" variant="secondary" disabled={disabled || busy || resource.loading} onClick={() => void save(null)}>Discard saved draft</Button>
         <span className="small muted">Saved {new Date(draft.savedAt).toLocaleString()}</span>
       </>}
     </div>
     {stale && <p role="alert">The statement changed after this draft was saved. Compare the saved values before entering changes again.</p>}
     {draft?.data && <details><summary>View saved working values</summary><div className="intake-source-text">{renderSaved ? renderSaved(draft.data) : <SavedValues value={draft.data} />}</div></details>}
     {(error || resource.error) && <p role="alert" className="error-text">{error || resource.error}</p>}
-    {(error || resource.error) && <button type="button" className="secondary" disabled={busy || resource.loading} onClick={() => { handled.current = current; accepted.current = false; setError(""); setState("Ready"); void resource.refetch(); }}>Reload saved draft</button>}
+    {(error || resource.error) && <Button type="button" variant="secondary" disabled={busy || resource.loading} onClick={() => { handled.current = current; accepted.current = false; setError(""); setState("Ready"); void resource.refetch(); }}>Reload saved draft</Button>}
     {message && <p role="status" className="small">{message}</p>}
     </details>
     {compact && (error || resource.error) && <p role="alert" className="error-text">Your working copy could not be saved. Open Saved working copy for details and retry.</p>}

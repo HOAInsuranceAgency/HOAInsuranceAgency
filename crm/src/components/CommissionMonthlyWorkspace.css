@@ -1,0 +1,11 @@
+.monthly-commissions{max-width:1280px;margin:auto;color:var(--text-primary,#142d4e)}
+.monthly-commissions fieldset{border:0;padding:0;min-width:0}.monthly-commissions .card{margin:20px 0;padding:22px}
+.monthly-heading,.monthly-coverage,.monthly-source{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.monthly-heading h2{margin:5px 0}.monthly-heading p{margin:6px 0}.monthly-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0}
+.monthly-actions .field{min-width:240px}.monthly-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;list-style-position:inside;padding:0;margin:24px 0}
+.monthly-steps li{padding:18px;border:1px solid #d5dfeb;border-radius:8px;background:#f8fafc}.monthly-steps [aria-current]{border-color:#267fc1;background:#edf6fd;font-weight:600}
+.monthly-totals{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid #d5dfeb;border-radius:8px;background:white}.monthly-totals>div{padding:18px;min-width:0;border-right:1px solid #d5dfeb}.monthly-totals span{font-size:13px;display:block;color:#5c6c80}.monthly-totals strong{font-size:23px;display:block;margin-top:8px}
+.monthly-source{padding:12px 0;border-bottom:1px solid #e1e7ef}.monthly-source p{flex:1;min-width:180px;overflow-wrap:anywhere}.monthly-change{border-left:4px solid #dca846}.monthly-carried{background:#eef7f3;border:1px solid #cfe5da;padding:14px;border-radius:6px;overflow-wrap:anywhere}
+.monthly-confirm{display:flex;align-items:flex-start;gap:10px;padding:16px;background:#f3f6fb;border:1px solid #d5dfeb;border-radius:6px;margin:16px 0}.monthly-confirm input{width:auto;flex:none}.monthly-approval{border:1px solid #267fc1}.monthly-next{padding:16px 0;font-weight:600}
+.monthly-modal{width:min(1280px,96vw)!important;max-width:1280px!important}.monthly-commissions td{overflow-wrap:anywhere}.monthly-commissions .commission-scroll{max-width:100%;overflow:auto}.monthly-decision h4{font-size:17px;margin:0 0 8px}
+@media(max-width:700px){.monthly-totals{grid-template-columns:repeat(2,1fr)}.monthly-steps{grid-template-columns:1fr}.monthly-steps li{padding:12px}.monthly-actions .field{min-width:0;width:100%}.monthly-commissions .card{padding:15px}.monthly-source{align-items:flex-start}.monthly-totals strong{font-size:20px}.monthly-modal{width:98vw!important}}

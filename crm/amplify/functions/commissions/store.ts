@@ -1,12 +1,15 @@
 import type { PayrollCycle } from '../../../../shared/commissionPayroll';
 import { APPROVED_PAYROLL_KIND, APPROVED_PAYROLL_INDEX_STATE, approvedPayrollIndexWrites } from './payroll-index';
+import { statementIndexWrites } from './statement-index';
 import { randomUUID } from 'node:crypto';
-import { setTimeout } from 'node:timers/promises';
+import { sendCommissionWrite } from '../live-write';
+import { batchGetComplete } from '../storage/batchGet';
+import { collectCompletePages } from '../storage/pages';
+import { assertTransactionEnvelope } from '../storage/transactions';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
   DynamoDBDocumentClient,
   GetCommand,
-  BatchGetCommand,
   QueryCommand,
   TransactWriteCommand,
   type TransactWriteCommandInput,
@@ -38,32 +41,12 @@ export async function getMany<T>(refs: { kind: string; id: string }[]): Promise<
     ).values(),
   ];
   if (keys.length > 5000) throw new Error('Too many commission records for one request.');
-  const name = table(),
-    rows: T[] = [];
-  for (let start = 0; start < keys.length; start += 100) {
-    let pending: Data[] = keys.slice(start, start + 100);
-    for (let attempt = 0; pending.length && attempt < 5; attempt++) {
-      if (attempt) await setTimeout(25 * 2 ** (attempt - 1));
-      const response = await db.send(
-        new BatchGetCommand({
-          RequestItems: { [name]: { Keys: pending, ConsistentRead: true } },
-        }),
-      );
-      rows.push(...((response.Responses?.[name] as T[]) ?? []));
-      pending = response.UnprocessedKeys?.[name]?.Keys ?? [];
-    }
-    if (pending.length)
-      throw new Error(
-        'Commission records could not be completely loaded. Retry before proceeding.',
-      );
-  }
-  return rows;
+  return batchGetComplete<T>({ send: command => db.send(command), table: table(), keys, maxKeys: 5000, attempts: 5,
+    read: { ConsistentRead: true }, sizeError: () => new Error('Too many commission records for one request.'),
+    incompleteError: () => new Error('Commission records could not be completely loaded. Retry before proceeding.') });
 }
 export async function list<T>(kind: string, producer = false, recordKind?: string): Promise<T[]> {
-  let cursor: Data | undefined;
-  const result: T[] = [],
-    seen = new Set<string>();
-  for (let page = 0; page < 100; page++) {
+  return collectCompletePages<T>(async cursor => {
     const response = await db.send(
       new QueryCommand({
         TableName: table(),
@@ -82,20 +65,10 @@ export async function list<T>(kind: string, producer = false, recordKind?: strin
         Limit: 100,
       }),
     );
-    result.push(...((response.Items as T[]) ?? []));
-    if (result.length > 5000)
-      throw new Error(
-        'Commission history exceeds this view’s limit. Narrow or archive the reporting scope before proceeding.',
-      );
-    cursor = response.LastEvaluatedKey;
-    if (!cursor) return result;
-    const token = JSON.stringify(cursor);
-    if (seen.has(token)) break;
-    seen.add(token);
-  }
-  throw new Error(
-    'Commission history could not be completely loaded. No partial totals are available.',
-  );
+    return { items: (response.Items ?? []) as T[], next: response.LastEvaluatedKey };
+  }, { maxPages: 100, maxRows: 5000,
+    sizeError: () => new Error('Commission history exceeds this view’s limit. Narrow or archive the reporting scope before proceeding.'),
+    error: () => new Error('Commission history could not be completely loaded. No partial totals are available.') });
 }
 /**
  * Before the active lookup is ready, stream matching approvals from the authoritative
@@ -104,44 +77,43 @@ export async function list<T>(kind: string, producer = false, recordKind?: strin
  */
 export async function approvedPayrollCycles(minimumCutoff?: string): Promise<PayrollCycle[]> {
   const indexed = !!await get('INDEX_STATE', APPROVED_PAYROLL_INDEX_STATE);
-  const cycles: PayrollCycle[] = [];
-  const ids: string[] = [];
-  let cursor: Data | undefined;
-  const seen = new Set<string>();
-  for (let page = 0; page < 100; page++) {
+  const incomplete = () => new Error(indexed
+    ? 'Approved payroll cycles could not be completely loaded. Retry before proceeding.'
+    : 'Complete the approved payroll lookup backfill and retry.');
+  const readRows = <T>() => collectCompletePages<T>(async cursor => {
     const result = await db.send(new QueryCommand({
-      TableName: table(), ConsistentRead: true, Limit: 100, ExclusiveStartKey: cursor,
+      TableName: table(),
+      ConsistentRead: true,
+      Limit: 100,
+      ExclusiveStartKey: cursor,
       KeyConditionExpression: '#kind = :kind' + (minimumCutoff ? ' AND #id >= :month' : ''),
       ExpressionAttributeNames: {
-        '#kind': 'kind', ...(minimumCutoff || indexed ? {'#id': 'id'} : {}),
-        ...(!indexed ? {'#status': 'status', ...(minimumCutoff ? {'#cutoff': 'cutoff'} : {})} : {}),
+        '#kind': 'kind',
+        ...(minimumCutoff || indexed ? { '#id': 'id' } : {}),
+        ...(!indexed ? { '#status': 'status' } : {}),
+        ...(!indexed && minimumCutoff ? { '#cutoff': 'cutoff' } : {}),
       },
       ExpressionAttributeValues: {
         ':kind': indexed ? APPROVED_PAYROLL_KIND : 'PAYROLL_CYCLE',
-        ...(minimumCutoff ? {':month': minimumCutoff.slice(0, 7)} : {}),
-        ...(!indexed ? {':approved': 'APPROVED', ...(minimumCutoff ? {':date': minimumCutoff} : {})} : {}),
+        ...(minimumCutoff ? { ':month': minimumCutoff.slice(0, 7) } : {}),
+        ...(!indexed ? { ':approved': 'APPROVED' } : {}),
+        ...(!indexed && minimumCutoff ? { ':date': minimumCutoff } : {}),
       },
-      ...(indexed ? {ProjectionExpression: '#id'} : {
+      ...(indexed ? { ProjectionExpression: '#id' } : {
         FilterExpression: '#status = :approved' + (minimumCutoff ? ' AND #cutoff >= :date' : ''),
       }),
     }));
-    for (const row of result.Items ?? []) {
-      if (indexed) ids.push(row.id as string);
-      else cycles.push(row as PayrollCycle);
-    }
-    if (ids.length + cycles.length > 5000) throw new Error('Too many active payroll approvals. Review outstanding cycles before proceeding.');
-    cursor = result.LastEvaluatedKey;
-    if (!cursor || !Object.keys(cursor).length) break;
-    const token = JSON.stringify(cursor);
-    if (seen.has(token) || page === 99) throw new Error(indexed
-      ? 'Approved payroll cycles could not be completely loaded. Retry before proceeding.'
-      : 'Complete the approved payroll lookup backfill and retry.');
-    seen.add(token);
-  }
-  if (!indexed) return cycles;
-  if (!ids.length) return [];
-  const current = await getMany<PayrollCycle>(ids.map(id => ({kind: 'PAYROLL_CYCLE', id})));
-  if (current.length !== ids.length) throw new Error('An approved payroll cycle is missing. Review its source record before proceeding.');
+    return { items: (result.Items ?? []) as T[], next: result.LastEvaluatedKey };
+  }, {
+    maxPages: 100,
+    maxRows: 5000,
+    error: incomplete,
+    sizeError: () => new Error('Too many active payroll approvals. Review outstanding cycles before proceeding.'),
+  });
+  if (!indexed) return readRows<PayrollCycle>();
+  const refs = await readRows<Pick<PayrollCycle, 'id'>>();
+  const current = await getMany<PayrollCycle>(refs.map(({id}) => ({kind: 'PAYROLL_CYCLE', id})));
+  if (current.length !== refs.length) throw new Error('An approved payroll cycle is missing. Review its source record before proceeding.');
   return current.filter(c => c.status === 'APPROVED' && (!minimumCutoff || c.cutoff >= minimumCutoff));
 }
 export async function commit(changes: Change[], actor: string, extras: Transaction = []) {
@@ -195,15 +167,14 @@ export async function commit(changes: Change[], actor: string, extras: Transacti
       },
     },
     ...extras,
+    ...changes.flatMap(c => statementIndexWrites(table(), c)),
     ...changes.flatMap(c => approvedPayrollIndexWrites(table(), c)),
   );
-  if (
-    items.length > 100 ||
-    JSON.stringify(items).length > 3_500_000 ||
-    items.some((item) => Buffer.byteLength(JSON.stringify(item), 'utf8') > 300_000)
-  )
-    throw new Error('This operation is too large. Use a smaller statement or payroll batch.');
-  await db.send(new TransactWriteCommand({ TransactItems: items }));
+  assertTransactionEnvelope(items, { maxBytes: 3_500_000, maxItemBytes: 300_000, keyFields: name => name === table() ? ['kind', 'id'] : undefined,
+    error: () => new Error('This operation is too large. Use a smaller statement or payroll batch.') });
+  const producers = changes.flatMap(change => [change.value.producerId, change.previous?.producerId])
+    .filter((id): id is string => typeof id === 'string' && !!id);
+  await sendCommissionWrite(db.send(new TransactWriteCommand({ TransactItems: items })), producers);
 }
 export async function auditPage(token?: unknown) {
   let cursor: Data | undefined;
@@ -221,4 +192,17 @@ export async function auditPage(token?: unknown) {
     ExpressionAttributeValues: { ':kind': 'AUDIT', ...(!legacy ? { ':prefix': 'audit#' } : {}) }, ScanIndexForward: false, Limit: 25, ExclusiveStartKey: cursor }));
   const next = result.LastEvaluatedKey ? { phase: legacy ? 'legacy' : 'current', key: result.LastEvaluatedKey } : legacy ? undefined : { phase: 'legacy' };
   return { entries: (result.Items ?? []).filter(row => !legacy || !String(row.id).startsWith('audit#')), legacy, cursor: next ? Buffer.from(JSON.stringify(next)).toString('base64url') : undefined };
+}
+
+/** One scoped history page. The cursor cannot choose another partition or index. */
+export async function page<T>(kind: string, token?: unknown, limit = 25): Promise<{items: T[]; cursor?: string}> {
+  let key: Data | undefined;
+  if (token !== undefined) {
+    if (typeof token !== 'string' || token.length > 1000) throw new Error('Invalid statement history page.');
+    try { key = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')); } catch { throw new Error('Invalid statement history page.'); }
+    if (!key || key.kind !== kind || typeof key.id !== 'string' || Object.keys(key).length !== 2) throw new Error('Invalid statement history page.');
+  }
+  const response = await db.send(new QueryCommand({ TableName: table(), ConsistentRead: true, KeyConditionExpression: '#kind = :kind',
+    ExpressionAttributeNames: { '#kind': 'kind' }, ExpressionAttributeValues: { ':kind': kind }, ExclusiveStartKey: key, Limit: limit }));
+  return { items: (response.Items ?? []) as T[], ...(response.LastEvaluatedKey ? { cursor: Buffer.from(JSON.stringify(response.LastEvaluatedKey)).toString('base64url') } : {}) };
 }

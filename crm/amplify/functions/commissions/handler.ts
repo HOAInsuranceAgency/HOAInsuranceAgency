@@ -1,11 +1,16 @@
+import { sendCrmWrite } from '../live-write';
+import { runOperations, commissionRunAction } from './run';
 import { registerLegacyIpfsCollection } from './ipfs-registration';
 import { ipfsBrokerReceiptWrites } from '../broker-fees/ipfsRemittances';
 import { policyReceiptEarnings, workspaceEarnings } from "./earnings";
+import { agencyDay } from '../../../../shared/agencyTime';
 import { payrollRevenueKind } from '../../../../shared/commissionPayroll';
 import { feeReceiptEligible, receiptEarnings, type CommissionEarning } from '../../../../shared/commissionExceptions';
 import { exceptionAction, exceptionOperations } from './exceptions';
 import { assertPreviewRead } from "../migration-readonly";
+import { apiFailure } from '../../../../shared/apiResponse';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { collectCompletePages } from '../storage/pages';
 import { bindDay, firstBindDate } from './account-history';
 import { createHash, randomUUID } from 'node:crypto';
 import { PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
@@ -13,7 +18,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { activeRole, type RoleRequest } from '../crm-access/active-role';
 import { assertUserSession } from '../crm-access/user-status';
 import { AccountAccess, tableName } from '../crm-access/access';
-import { type Identity, object } from '../crm-access/policy';
+import { type Identity } from '../crm-access/policy';
+import { object } from '../api-input';
 import {
   appendEntry,
   ratio,
@@ -61,12 +67,7 @@ import { intakeAction, intakeOperations } from './intake';
 import { depositAction, depositOperations, holdReceiptPayroll, noSavedDeposit } from './deposits';
 
 const agencyToday = () =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  agencyDay(new Date());
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const s3 = fileClient();
 const data = (value: unknown) => value as store.Data & { id: string };
@@ -211,6 +212,7 @@ export async function handler(event: Event) {
       };
     }
     const operation = required(args.operation, 'an operation');
+    if (runOperations.has(operation)) return await commissionRunAction(event, actor, role === 'OWNER', operation, input);
     if (depositOperations.has(operation)) return await depositAction(actor, operation, input);
     if (intakeOperations.has(operation)) return await intakeAction(event, actor, operation, input);
     if (exceptionOperations.has(operation)) return await exceptionAction(actor, operation, input);
@@ -368,11 +370,9 @@ export async function handler(event: Event) {
         throw new Error('Configure the original producer agreement and carrier terms first.');
       const rateDate = input.transaction === 'RENEWAL' ? effectiveDate : boundOn;
       const commissionAccount = await store.get<CommissionAccount>('ACCOUNT', String(account.id));
-      let cursor: store.Data | undefined;
       let earliestKnown: string | undefined;
       if (commissionAccount?.firstBoundOn) {
-        for (let page = 0; ; page++) {
-          if (page === 100) throw new Error('Could not finish checking account policy history.');
+        await collectCompletePages<never>(async cursor => {
           const found = await store.db.send(
             new QueryCommand({
               TableName: tableName('Policy'),
@@ -386,9 +386,8 @@ export async function handler(event: Event) {
             const bound = bindDay(priorPolicy.datePolicyBound);
             if (bound && (!earliestKnown || bound < earliestKnown)) earliestKnown = bound;
           }
-          cursor = found.LastEvaluatedKey;
-          if (!cursor) break;
-        }
+          return { items: [], next: found.LastEvaluatedKey };
+        }, { maxPages: 100, error: () => new Error('Could not finish checking account policy history.') });
       }
       const accountFirstBoundOn = firstBindDate(commissionAccount, boundOn, true, earliestKnown);
       const selectedTerms = selectCommissionTerms(
@@ -415,7 +414,12 @@ export async function handler(event: Event) {
         1_000_000,
         'agency rate',
       );
-      const selectedCarrierTerms = selectCarrierPaymentTerms(carrierTerms, {
+      if (input.actualReceiptsOnly === true && input.confirmed !== true)
+        throw new Error('Confirm actual-receipt tracking for this historical policy before saving.');
+      // Historical receipt reconciliation need not replace the carrier's forecast defaults.
+      const selectedCarrierTerms = input.actualReceiptsOnly === true
+        ? receiptOnlyCarrierTerms(carrierTerms)
+        : selectCarrierPaymentTerms(carrierTerms, {
         effectiveDate,
         lines: Array.isArray(policy.lines) ? policy.lines.filter((line): line is string => typeof line === 'string') : undefined,
         billType: policy.billType as 'AGENCY' | 'DIRECT' | undefined,
@@ -448,7 +452,8 @@ export async function handler(event: Event) {
         [
           change('POLICY', {
             ...snapshot,
-            migrationEvidence: input.evidence,
+            migrationEvidence: String(input.evidence) + (input.actualReceiptsOnly === true
+              ? ' Owner confirmed actual-receipt tracking for this policy only; carrier defaults unchanged.' : ''),
             originalTermDates: {
               effectiveDate: policy.effectiveDate ?? null,
               expirationDate: policy.expirationDate ?? null,
@@ -509,7 +514,7 @@ export async function handler(event: Event) {
       return { ok: true };
     }
     if (operation === 'registerLegacyIpfsCollection') {
-      await registerLegacyIpfsCollection(input, actor);
+      await sendCrmWrite(registerLegacyIpfsCollection(input, actor));
       return { ok: true };
     }
     if (operation === 'saveIpfsFee' || operation === 'postIpfsFee') {
@@ -586,7 +591,7 @@ export async function handler(event: Event) {
       const shared = entry.allocationId ? receiptEarnings(next, entry, await policyReceiptEarnings([policy])) : [];
       const reconciliation = await store.get<{ id: string; version: number }>('PAYROLL_STATE', 'reconciliation');
       const holds = await holdReceiptPayroll([{ policy: next, entry, earnings: shared }]);
-      await store.commit([
+      const posting = store.commit([
         ...holds,
         ...shared.map(earning => change('EARNING', earning)),
         change('PAYROLL_STATE', { id: 'reconciliation' }, reconciliation),
@@ -594,6 +599,7 @@ export async function handler(event: Event) {
         change('IPFS_SETTLEMENT', { id: settlementId, receivedOn, totalCents: settlementTotalCents, allocatedCents }, settlement),
         change('POLICY', next, policy),
       ], actor, feeWrites);
+      await (feeWrites.length ? sendCrmWrite(posting) : posting);
       return { ok: true };
     }
     if (operation === 'saveReceiptForecast') {
@@ -684,14 +690,17 @@ export async function handler(event: Event) {
       const filename = source.Metadata?.filename
         ? decodeURIComponent(source.Metadata.filename)
         : 'carrier-statement';
+      const previewable = input.preview === true && ['application/pdf', 'image/png', 'image/jpeg'].includes(source.ContentType ?? '');
       return {
         ok: true,
+        previewable,
         url: await getSignedUrl(
           s3,
           new GetObjectCommand({
             Bucket,
             Key: key,
-            ResponseContentDisposition: downloadContentDisposition(filename),
+            ResponseContentDisposition: downloadContentDisposition(filename, previewable ? 'inline' : 'attachment'),
+            ...(previewable ? { ResponseContentType: source.ContentType } : {}),
           }),
           fileSigningOptions,
         ),
@@ -872,16 +881,18 @@ export async function handler(event: Event) {
     }
     throw new Error('Unknown commission action.');
   } catch (error) {
+    if (error instanceof Error && error.name === 'Unauthorized') return apiFailure({
+      message: 'Unauthorized: these commission records are no longer available to your account.', errorType: 'Unauthorized',
+    }, 'Commission operation failed.');
     const conflict = ['TransactionCanceledException', 'ConditionalCheckFailedException'].includes(
       (error as Error).name,
     );
-    return {
-      ok: false,
-      error: conflict
+    return apiFailure({
+      message: conflict
         ? 'The record changed or this statement, settlement, or carrier transaction was already posted. Refresh and check the ledger before retrying.'
         : error instanceof Error
           ? error.message
           : 'Commission operation failed.',
-    };
+    }, 'Commission operation failed.');
   }
 }

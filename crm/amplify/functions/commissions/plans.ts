@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { day, required, validatePlan, validatePlanDefinition, type CommissionPlan, type CommissionPlanDefinition } from '../../../../shared/commissions';
 import { AccountAccess } from '../crm-access/access';
-import { object } from '../crm-access/policy';
+import { object } from '../api-input';
 import type { Event } from './handler';
 import { change, condition } from './payroll';
 import * as store from './store';

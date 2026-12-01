@@ -211,10 +211,6 @@
   width: 100%;
   min-width: 0;
 }
-.payroll-workspace .field input[readonly] {
-  background: var(--bg);
-  color: var(--muted);
-}
 .payroll-workspace .form-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
@@ -243,7 +239,6 @@
 .payroll-workspace .payroll-check input[type="checkbox"] {
   flex: 0 0 16px;
   width: 16px;
-  height: 16px;
   margin: 2px 0 0;
   accent-color: var(--accent);
 }
@@ -262,9 +257,6 @@
 .payroll-workspace .payroll-person:has(input:checked) {
   border-color: var(--accent);
   background: var(--blue-bg);
-}
-.payroll-workspace .payroll-danger-button {
-  color: var(--red);
 }
 .payroll-workspace .payroll-history {
   margin: 28px 0 20px;
@@ -314,15 +306,10 @@
   max-height: 420px;
   overflow: auto;
 }
-.payroll-workspace :is(button, summary, input):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
 .payroll-workspace button {
   max-width: 100%;
 }
 .payroll-workspace button:disabled {
-  opacity: 0.55;
   cursor: default;
 }
 @media (max-width: 1000px) {
@@ -395,7 +382,7 @@
 @media(max-width:600px){.payroll-readiness-grid{grid-template-columns:1fr;}}
 
 .payroll-workspace .payroll-cycle-picker { display:grid;gap:.5rem;margin:0 0 1rem;max-width:560px; }
-.payroll-cycle-picker select { width:100%;padding:.65rem;border:1px solid var(--border);border-radius:6px;font:inherit;background:var(--card,#fff);color:inherit; }
+.payroll-cycle-picker select { width:100%; }
 .payroll-cycle-actions { display:flex;flex-wrap:wrap;align-items:start;gap:1rem; }
 .payroll-cycle-actions > .payroll-action { flex:1 1 480px;margin:0; }
 .payroll-cycle-actions > .commission-panel { flex:0 1 270px;margin:0; }

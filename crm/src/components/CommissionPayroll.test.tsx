@@ -1,3 +1,4 @@
+import { payrollRevenueKind } from "../../../shared/commissionPayroll";
 import { CommissionWorkflowContext } from '../lib/commissionWorkflow';
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@testing-library/react";
 import type { PayrollWorkspace } from "../../../shared/commissionPayroll";
 const h = vi.hoisted(() => ({ action: vi.fn(), team: vi.fn() }));
-vi.mock("../lib/commissions", () => ({ commissionAction: h.action }));
+vi.mock("../lib/commissions", () => ({ commissionWorkflowAction: h.action }));
 vi.mock("../lib/communications", () => ({ communicationRequest: h.team }));
 vi.mock("../lib/client", () => ({
   friendlyError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
@@ -79,7 +80,8 @@ it("requires explicit approval and submits the exact preview token", async () =>
   fireEvent.click(
     screen.getByRole("checkbox", { name: /I reviewed carrier receipts/ }),
   );
-  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Approve payroll cycle" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Approve payroll cycle" }));
   await waitFor(() =>
     expect(h.action).toHaveBeenCalledWith("approvePayrollCycle", {
       id: "2026-11",
@@ -223,6 +225,15 @@ it("disables payroll export when a new issue requires fresh approval", async () 
     "A policy review was added after approval.",
   );
 });
+it("preserves recorded payroll sources and identifies older fee rows by their permanent receipt IDs", () => {
+  const hash = "a".repeat(64);
+  expect(payrollRevenueKind({ entryId: "ipfs:" + hash })).toBe("IPFS_FEE");
+  expect(payrollRevenueKind({ entryId: "fee-receipt:" + hash })).toBe("BROKER_FEE");
+  expect(payrollRevenueKind({ entryId: "fee-refund:" + hash })).toBe("BROKER_FEE");
+  expect(payrollRevenueKind({ entryId: "fee-receipt:unverified" })).toBeUndefined();
+  expect(payrollRevenueKind({ entryId: "ipfs:" + hash, revenueKind: "CARRIER_COMMISSION" })).toBe("CARRIER_COMMISSION");
+});
+
 it("opens the IPFS fee reconciliation from a paid employee calculation", async () => {
   workspace.cycles[0] = { ...workspace.cycles[0], status: 'PAID', batchIds: ['batch'], totalCents: 16000 };
   const item = { policyId: 'policy', entryId: 'fee', accountName: 'Cedar HOA', policyNumber: 'POL-1',
@@ -238,6 +249,18 @@ it("opens the IPFS fee reconciliation from a paid employee calculation", async (
   fireEvent.click(within(row).getByRole('button', {name:'Open source'}));
   expect(navigate).toHaveBeenCalledWith({tab:'ipfs',policyId:'policy'});
 });
+it.each([0, 6000])("holds only wholly unpaid confirmations after a new reconciliation (%s cents paid)", async paidCents => {
+  workspace.cycles[0] = { ...workspace.cycles[0], status: "APPROVED", batchIds: ["batch"], reviewRequired: "Review the late fee receipt." };
+  workspace.batches = [{ id: "batch", version: 1, producerId: "p", producerName: "Avery", status: "APPROVED",
+    cutoff: "2026-11-16", payDate: "2026-11-27", totalCents: 16000, paidCents, lines: [] }];
+  render(<CommissionPayroll owner refreshLedger={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Review the late fee receipt.");
+  const individual = screen.queryByLabelText("Amount paid to Avery (USD)");
+  const full = screen.queryByText("Confirm full cycle paid");
+  if (paidCents) { expect(individual).toBeInTheDocument(); expect(full).toBeInTheDocument(); }
+  else { expect(individual).toBeNull(); expect(full).toBeNull(); }
+});
+
 it("records the actual partial dollar amount with a stable payment identity", async () => {
   workspace.cycles[0] = {
     ...workspace.cycles[0],
@@ -564,4 +587,17 @@ it("opens stale off-cycle selection in its editor instead of navigating in a loo
   expect(screen.getByText("Edit off-cycle dates and earnings").closest("details")).toHaveAttribute("open");
   expect(navigate).not.toHaveBeenCalled();
   expect(h.action.mock.calls.every(([op])=>op==="payrollWorkspace")).toBe(true);
+});
+
+it('invalidates a checked review when the preview changes without a cycle version change',async()=>{
+ render(<CommissionPayroll owner refreshLedger={vi.fn()}/>);
+ const button=await screen.findByRole('button',{name:'Approve payroll cycle'});
+ fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed carrier receipts/}));expect(button).toBeEnabled();
+ workspace.cycles[0].preview={...workspace.cycles[0].preview!,token:'changed-preview',totalCents:20000};
+ fireEvent.click(screen.getByRole('button',{name:'Refresh payroll'}));
+ await waitFor(()=>expect(button).toBeDisabled());
+ expect(screen.getByRole('checkbox',{name:/I reviewed carrier receipts/})).not.toBeChecked();
+ expect(h.action.mock.calls.some(([op])=>op==='approvePayrollCycle')).toBe(false);
+ fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed carrier receipts/}));fireEvent.click(button);
+ await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approvePayrollCycle',expect.objectContaining({previewToken:'changed-preview',confirmed:true})));
 });

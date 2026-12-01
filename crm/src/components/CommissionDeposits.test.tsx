@@ -5,7 +5,7 @@ import { CommissionWorkflowContext } from '../lib/commissionWorkflow';
 import type { IntakeWorkspace, StatementIntake } from '../../../shared/commissionIntake';
 import type { CommissionDeposit } from '../../../shared/commissionDeposits';
 const h=vi.hoisted(()=>({action:vi.fn(),clean:vi.fn()}));
-vi.mock('../lib/commissions',()=>({commissionAction:h.action}));
+vi.mock('../lib/commissions',()=>({commissionWorkflowAction:h.action}));
 vi.mock('../lib/editProtection',()=>({useEditProtection:()=>({requestLeave:(fn:()=>void)=>fn()}),useUnsavedChanges:()=>({markClean:h.clean})}));
 const d:CommissionDeposit={id:'d',version:1,payor:'TEST Carrier',reference:'BANK-01',receivedOn:'2026-10-21',totalCents:150000,evidence:'TEST bank trace',status:'AWAITING_REMITTANCE',createdAt:'2026-10-21T12:00:00Z',createdBy:'owner'};
 const s={id:'s',version:3,reference:'TEST-STMT',carrierId:'c',carrierName:'TEST Carrier',status:'OPEN',documentReceivedOn:'2026-10-23',totalCents:150000} as StatementIntake;

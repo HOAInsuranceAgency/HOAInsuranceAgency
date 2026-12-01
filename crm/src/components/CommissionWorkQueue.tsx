@@ -1,13 +1,14 @@
 import { formatUsdCents } from "../../../shared/money";
-import { allWithAuthorizationPriority } from '../lib/allWithAuthorizationPriority';
-import { commissionAction } from '../lib/commissions';
-import { useAsyncResource } from '../lib/useAsyncResource';
-import { isAuthorizationError } from '../lib/authorizationError';
-import { useCommissionWorkflow, type CommissionDestination } from '../lib/commissionWorkflow';
-import { batchPaidCents, type CommissionOverview } from '../../../shared/commissions';
 import type { IntakeWorkspace } from '../../../shared/commissionIntake';
-import { payrollApprovalIssues, payrollCutoffIssue, type PayrollWorkspace } from '../../../shared/commissionPayroll';
+import { payrollApprovalIssues,payrollCutoffIssue,type PayrollWorkspace } from '../../../shared/commissionPayroll';
+import { batchPaidCents,type CommissionOverview } from '../../../shared/commissions';
+import { allWithAuthorizationPriority } from '../lib/allWithAuthorizationPriority';
+import { isAuthorizationError } from '../../../shared/authorizationError';
+import { commissionWorkflowAction as commissionAction } from '../lib/commissions';
+import { useCommissionWorkflow,type CommissionDestination } from '../lib/commissionWorkflow';
+import { useAsyncResource } from '../lib/useAsyncResource';
 import type { CommissionExceptionWorkspace } from './CommissionExceptions';
+import { Button } from './ui/Button';
 
 export default function CommissionWorkQueue({ data, onAccessDenied }: { data: CommissionOverview; onAccessDenied: (error: unknown) => void }) {
   const { navigate } = useCommissionWorkflow();
@@ -21,8 +22,8 @@ export default function CommissionWorkQueue({ data, onAccessDenied }: { data: Co
       if (![inbox.intakes,inbox.settlements,payroll.cycles,reviews.departures,reviews.adjustments,reviews.earnings].every(Array.isArray)) throw new Error('Commission work is unavailable. Refresh to load the complete queue.');
       return { inbox, payroll, reviews };
     } catch (error) { if (isAuthorizationError(error)) onAccessDenied(error); throw error; }
-  }, [], { clearDataOnError: () => true });
-  if (!resource.data) return <section className="card"><h2>Work queue</h2><p role={resource.error ? 'alert' : 'status'}>{resource.error || 'Loading current work…'}</p>{resource.error && <button onClick={() => void resource.refetch()}>Retry work queue</button>}</section>;
+  }, [], { clearDataOnError: () => true, live: { topics: ['OWNER'], protectEdits: true } });
+  if (!resource.data) return <section className="card"><h2>Work queue</h2><p role={resource.error ? 'alert' : 'status'}>{resource.error || 'Loading current work…'}</p>{resource.error && <Button onClick={() => void resource.refetch()}>Retry work queue</Button>}</section>;
   const { inbox, payroll, reviews } = resource.data;
   const cycles = payroll.cycles.filter(c => c.status === 'OPEN').sort((a,b) => a.cutoff.localeCompare(b.cutoff));
   type Work = { id: string; priority: number; due: string; title: string; detail: string; action: string; target: CommissionDestination };
@@ -59,9 +60,9 @@ export default function CommissionWorkQueue({ data, onAccessDenied }: { data: Co
   for (const e of reviews.earnings.filter(e => e.status === 'REVIEW')) items.push({id:'earning:'+e.id,priority:2,due:e.receivedOn,title:e.producerName+' · '+e.policyNumber,detail:'Review carrier adjustment or recovery evidence',action:'Resolve earnings review',target:{tab:'exceptions',earningId:e.id}});
   items.sort((a,b) => a.priority-b.priority || a.due.localeCompare(b.due) || a.id.localeCompare(b.id));
   return <section className="commission-work-queue">
-    <div className="commission-section-heading"><div><h2>Work queue</h2><p>Start with received money affecting payroll, then the nearest cutoff and review decisions.</p></div><button className="secondary" onClick={() => void resource.refetch()}>Refresh work queue</button></div>
-    <div className="commission-action-bar"><button className="primary" onClick={() => navigate({tab:'statements'})}>Log or review a statement</button><button className="secondary" onClick={() => navigate({tab:"statements",depositId:"new",intakeId:""})}>Log carrier deposit</button><button className="secondary" onClick={() => navigate({tab:'exceptions'})}>Shared commissions, departures & adjustments</button></div>
+    <div className="commission-section-heading"><div><h2>Work queue</h2><p>Start with received money affecting payroll, then the nearest cutoff and review decisions.</p></div><Button variant="secondary" onClick={() => void resource.refetch()}>Refresh work queue</Button></div>
+    <div className="commission-action-bar"><Button variant="primary" onClick={() => navigate({tab:'statements'})}>Log or review a statement</Button><Button variant="secondary" onClick={() => navigate({tab:"statements",depositId:"new",intakeId:""})}>Log carrier deposit</Button><Button variant="secondary" onClick={() => navigate({tab:'exceptions'})}>Shared commissions, departures & adjustments</Button></div>
     {!items.length && <p>No unfinished commission work.</p>}
-    {items.map(item => <div className="commission-work-item" key={item.id}><div><strong>{item.title}</strong><p>{item.detail}</p><small>{item.priority === 4 ? 'Arrived ' : 'Date / cutoff '}{item.due}</small></div><button className="secondary" onClick={() => navigate(item.target)}>{item.action}</button></div>)}
+    {items.map(item => <div className="commission-work-item" key={item.id}><div><strong>{item.title}</strong><p>{item.detail}</p><small>{item.priority === 4 ? 'Arrived ' : 'Date / cutoff '}{item.due}</small></div><Button variant="secondary" onClick={() => navigate(item.target)}>{item.action}</Button></div>)}
   </section>;
 }

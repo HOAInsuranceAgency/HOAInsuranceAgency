@@ -11,6 +11,10 @@ export interface PayrollSettings {
   employees?: PayrollEmployee[];
 }
 export interface PayrollCycle {
+  heldItems?: import('./commissionRun').RunHold[];
+  /** Explicit Owner closure of today's receipt scope; later receipts invalidate approval. */
+  cutoffClosedAt?: string;
+  submittedOn?: string; submissionReference?: string; submissionReportHash?: string;
   cycleType?: 'MONTHLY' | 'OFF_CYCLE'; reason?: string; producerIds?: string[];
   /** Absent means all eligible earnings; explicit keys freeze the off-cycle selection. */
   selectedEarningKeys?: string[];
@@ -25,8 +29,8 @@ export interface PayrollCycle {
   preview?: { rows?: ReturnType<typeof payrollPreview>; issues?: PayrollReviewIssue[]; token: string; totalCents: number; entryCount: number; employees: { producerId: string; name: string; amountCents: number }[]; blockers: string[] };
 }
 export interface PayrollReviewIssue { message: string; target?: { tab: string; depositId?: string; intakeId?: string; statementId?: string; policyId?: string; departureId?: string; adjustmentId?: string; cycleId?: string } }
-export const payrollCutoffIssue = (cycle: Pick<PayrollCycle, 'cutoff'>, asOf = payrollDay()) =>
-  asOf <= cycle.cutoff ? 'Approve after the inclusive receipt cutoff has ended.' : '';
+export const payrollCutoffIssue = (cycle: Pick<PayrollCycle, 'cutoff' | 'cutoffClosedAt'>, asOf = payrollDay()) =>
+  asOf < cycle.cutoff || (asOf === cycle.cutoff && (!cycle.cutoffClosedAt || payrollDay(new Date(cycle.cutoffClosedAt)) !== asOf)) ? 'Approve after the inclusive receipt cutoff has ended, or explicitly close today’s reviewed receipt scope.' : '';
 export function payrollApprovalIssues(cycle: PayrollCycle, asOf = payrollDay()) {
   return [...new Set([...(cycle.preview?.blockers ?? []), ...(cycle.status === 'OPEN' && payrollCutoffIssue(cycle, asOf) ? [payrollCutoffIssue(cycle, asOf)] : []), ...(cycle.reviewRequired ? [cycle.reviewRequired] : [])])];
 }
@@ -94,11 +98,11 @@ export function validatePayrollCycle(input: PayrollCycle): PayrollCycle {
 }
 type PayrollSource = Pick<CommissionBatch['lines'][number], 'source' | 'entryId' | 'revenueKind'>;
 
-/** Early IPFS payroll records have only the immutable, server-generated receipt ID. */
+/** Earlier payroll snapshots retained the server-generated entry ID before storing its revenue source. */
 export function payrollRevenueKind(row: PayrollSource) {
   if (row.revenueKind) return row.revenueKind;
   if (/^ipfs:[0-9a-f]{64}$/.test(row.entryId)) return 'IPFS_FEE';
-  if (isIpfsBrokerEntry(row.entryId)) return 'BROKER_FEE';
+  if (isIpfsBrokerEntry(row.entryId) || /^fee-(receipt|refund):[0-9a-f]{64}$/.test(row.entryId)) return 'BROKER_FEE';
 }
 
 export function payrollSourceLabel(row: PayrollSource): string {

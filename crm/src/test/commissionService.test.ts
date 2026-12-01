@@ -1,12 +1,10 @@
 import { departureWorklist, type CommissionDeparture, type CommissionEarning } from '../../../shared/commissionExceptions';
-import { buildPayrollApproval, defaultPayrollSettings, payrollPreview, suggestPayrollDates, validatePayrollCycle, type PayrollCycle } from '../../../shared/commissionPayroll';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildPayrollApproval, defaultPayrollSettings, payrollPreview, payrollRowKey, validatePayrollCycle, type PayrollCycle } from '../../../shared/commissionPayroll';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { commissionPolicy, commissionAccount, line, statement } from './commissionFixtures';
 import {
   appendEntry,
-  ipfsFeeBalances,
-  carrierReconciliationBalances,
-  policyTotals,
+  ipfsFeeBalances, carrierReconciliationBalances, policyTotals,
   receiptOnlyCarrierTerms,
   type CarrierPaymentArrangement,
   type CommissionPolicy,
@@ -20,6 +18,7 @@ const h = vi.hoisted(() => ({
   session: vi.fn(),
   bind: vi.fn(),
   s3: vi.fn(),
+  sign: vi.fn(),
   db: vi.fn(),
   sources: new Map<string, Record<string, unknown>>(),
 }));
@@ -51,6 +50,7 @@ vi.mock('../../amplify/functions/crm-access/access', () => ({
     }
   },
 }));
+vi.mock('@aws-sdk/s3-request-presigner', () => ({getSignedUrl:h.sign}));
 vi.mock('@aws-sdk/client-s3', async (original) => ({
   ...(await original<typeof import('@aws-sdk/client-s3')>()),
   S3Client: class {
@@ -173,6 +173,13 @@ it('rejects disabled and revoked sessions even for an Owner', async () => {
   });
   expect(h.get).not.toHaveBeenCalled();
 });
+it('preserves the access-denial type for live commission refreshes after revocation', async () => {
+  h.session.mockRejectedValue(Object.assign(new Error('Your access is inactive.'), { name: 'Unauthorized' }));
+  expect(await handler(request('postStatement', { id: 's' }))).toMatchObject({
+    ok: false, errorType: 'Unauthorized', error: expect.stringContaining('Unauthorized:'),
+  });
+  expect(h.get).not.toHaveBeenCalled(); expect(h.commit).not.toHaveBeenCalled();
+});
 it('keeps monthly payroll operations within existing Owner access', async () => {
   for (const operation of ['payrollWorkspace', 'downloadPayrollCycle', 'confirmPayrollCycle', 'approvePayrollCycle', 'savePayrollSettings']) {
     const event = request(operation, {}, 'STAFF');
@@ -191,20 +198,14 @@ it('posts a statement atomically with source deduplication and safely retries', 
   const s = { ...statement(), lines: [line()] };
   records.set('STATEMENT:s', s);
   records.set('POLICY:p', commissionPolicy());
-  const approved = { ...suggestPayrollDates('2026-10'), id: 'approved', version: 1,
-    status: 'APPROVED', revision: 1, batchIds: [], totalCents: 2000, producerIds: ['producer'] };
-  records.set('PAYROLL_CYCLE:approved', approved);
-  records.set('PAYROLL_CYCLE:other', { ...approved, id: 'other', producerIds: ['different'] });
   expect(await handler(request('postStatement', { id: 's', version: 1, confirmed: true }))).toEqual(
     { ok: true },
   );
   expect((records.get('POLICY:p') as CommissionPolicy).entries[0].producerCents).toBe(16000);
   const changes = h.commit.mock.calls[0][0];
   expect(changes.map((c: { kind: string }) => c.kind)).toEqual(
-    expect.arrayContaining(['CARRIER_TRANSACTION', 'SETTLEMENT', 'STATEMENT', 'POLICY', 'PAYROLL_STATE', 'PAYROLL_CYCLE']),
+    expect.arrayContaining(['CARRIER_TRANSACTION', 'SETTLEMENT', 'STATEMENT', 'POLICY']),
   );
-  expect(records.get('PAYROLL_CYCLE:approved')).toMatchObject({ version: 2, totalCents: 2000, reviewRequired: expect.any(String) });
-  expect(records.get('PAYROLL_CYCLE:other')).toMatchObject({ version: 1 });
   expect(await handler(request('postStatement', { id: 's', version: 1, confirmed: true }))).toEqual(
     { ok: true },
   );
@@ -369,7 +370,6 @@ it.each([
 it('retains carrier-reported comparison values and refuses an unbalanced settlement', async () => {
   records.set('CARRIER:c', commissionPolicy().carrierTerms);
   records.set('POLICY:p', commissionPolicy());
-  records.set('PAYROLL_CYCLE:approved', { id: 'approved', version: 1, status: 'APPROVED', batchIds: [], cutoff: '2026-10-01' });
   const input = {
     version: 0,
     carrierId: 'c',
@@ -382,7 +382,6 @@ it('retains carrier-reported comparison values and refuses an unbalanced settlem
     lines: [line({ reportedPremiumCents: 1000000, reportedRateUnits: 100000 })],
   };
   expect(await handler(request('saveStatement', input))).toEqual({ ok: true });
-  expect(records.get('PAYROLL_CYCLE:approved')).toMatchObject({ version: 2, reviewRequired: expect.stringMatching(/carrier/i) });
   const saved = [...records.values()].find(
     (v) => (v as { reference?: string }).reference === 'STATEMENT-7',
   );
@@ -899,6 +898,51 @@ it('adopts a historical policy with receipt-only tracking and preserves its elig
     carrierTerms: { version: 4, receiptOnly: true, basis: 'UNSPECIFIED' }, entries: [] });
 });
 
+function historicalReceiptSetup() {
+  h.sources.set('Account:a', {id:'a',name:'Cedar HOA'});
+  h.sources.set('Policy:old', {id:'old',accountId:'a',carrierId:'c',updatedAt:'before',lines:['Property'],billType:'DIRECT'});
+  records.set('ACCOUNT:a', {...commissionAccount(),firstBoundOn:'2026-01-01'});
+  records.set('PLAN:producer', {id:'producer',producerId:'producer',name:'Producer',version:3,
+    terms:[{from:'2020-01-01',newBps:2000,renewalBps:1000,agreement:'Signed agreement'}]});
+  const carrier = {...commissionPolicy().carrierTerms,version:7,
+    arrangements:[paymentArrangement({from:'2027-01-01'})]};
+  records.set('CARRIER:c', carrier);
+  records.set('POLICY:p', commissionPolicy());
+  const input = {policyId:'old',producerId:'producer',transaction:'NEW',boundOn:'2026-01-01',
+    effectiveDate:'2026-01-01',expirationDate:'2027-01-01',premium:'10000',agencyRate:'10',
+    evidence:'Original binder and agency agreement',policyUpdatedAt:'before'};
+  return {input,carrier};
+}
+it('requires explicit confirmation to adopt actual receipts without replacing carrier forecasts', async () => {
+  const {input,carrier} = historicalReceiptSetup();
+  expect(await handler(request('adoptPolicy', input))).toMatchObject({ok:false,error:expect.stringMatching(/Configure carrier payment terms/)});
+  expect(await handler(request('adoptPolicy', {...input,actualReceiptsOnly:'true',confirmed:true}))).toMatchObject({ok:false});
+  expect(await handler(request('adoptPolicy', {...input,actualReceiptsOnly:true}))).toMatchObject({ok:false,error:expect.stringMatching(/Confirm actual-receipt/)});
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(await handler(request('adoptPolicy', {...input,actualReceiptsOnly:true,confirmed:true}))).toEqual({ok:true});
+  expect(records.get('POLICY:old')).toMatchObject({producerBps:2000,planVersion:3,entries:[],
+    carrierTerms:receiptOnlyCarrierTerms(carrier),migrationEvidence:expect.stringContaining('for this policy only')});
+  expect(records.get('CARRIER:c')).toEqual(carrier);
+  expect(records.get('POLICY:p')).toEqual(commissionPolicy());
+  expect(h.commit.mock.calls[0][0].map((c:{kind:string})=>c.kind)).toEqual(['POLICY']);
+  for (const [kind,id,version] of [['CARRIER','c',7],['ACCOUNT','a',2],['PLAN','producer',3]]) {
+    expect(h.commit.mock.calls[0][2]).toContainEqual({ConditionCheck:{
+      TableName:'private-ledger',Key:{kind,id},ConditionExpression:'#v = :v',
+      ExpressionAttributeNames:{'#v':'version'},ExpressionAttributeValues:{':v':version},
+    }});
+  }
+});
+it.each(['account history','employee plan','stale policy','owner access'])('preserves %s checks for per-policy receipt tracking', async check => {
+  const {input} = historicalReceiptSetup();
+  if (check === 'account history') records.set('ACCOUNT:a', {...commissionAccount(),neverBound:true});
+  if (check === 'employee plan') records.delete('PLAN:producer');
+  const result = await handler(request('adoptPolicy', {...input,actualReceiptsOnly:true,confirmed:true,
+    ...(check === 'stale policy' ? {policyUpdatedAt:'stale'} : {})},check === 'owner access' ? 'PRODUCER' : 'OWNER'));
+  expect(result).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(records.has('POLICY:old')).toBe(false);
+});
+
 it('voids only a reviewed draft and retains its evidence without creating earnings', async () => {
   const original = { ...statement(), lines: [line()] };
   records.set('STATEMENT:s', original);
@@ -978,6 +1022,15 @@ it('isolates IPFS adjustments and enforces frozen receipt eligibility and valid 
   expect(updated.entries[1]).toMatchObject({ producerCents: 0, eligible: false, revenueKind: 'IPFS_FEE' });
   const carrierReversal = line({ kind: 'REVERSAL', agencyCents: -100, originalId: updated.entries[1].id });
   expect(() => appendEntry(updated, carrierReversal, statement(), 'carrier-reversal')).toThrow(/original/);
+  records.set('CARRIER:c', policy.carrierTerms);
+  const rejectedStatement = {
+    ...statement(), version: 0, source: 'statements/00000000-0000-0000-0000-000000000000',
+    totalCents: -100, lines: [carrierReversal],
+  };
+  expect(await handler(request('saveStatement', rejectedStatement))).toMatchObject({ ok: false, error: expect.stringMatching(/original/) });
+  records.set('STATEMENT:s', { ...rejectedStatement, version: 1 });
+  expect(await handler(request('postStatement', { id: 's', version: 1, confirmed: true }))).toMatchObject({ ok: false, error: expect.stringMatching(/original/) });
+  expect(records.get('POLICY:p')).toEqual(updated);
 });
 
 it('serializes concurrent allocations of one IPFS remittance across different policy terms and accounts', async () => {
@@ -1009,16 +1062,8 @@ it('posts IPFS fee cash once and applies each participant’s frozen share throu
       ] }],
   };
   records.set('POLICY:p', policy);
-  const splitCycle = { ...suggestPayrollDates('2026-10'), version: 1, revision: 1, status: 'APPROVED',
-    batchIds: [], totalCents: 0, cycleType: 'OFF_CYCLE' };
-  records.set('PAYROLL_CYCLE:one', { ...splitCycle, id: 'one', producerIds: ['one'] });
-  records.set('PAYROLL_CYCLE:bound', { ...splitCycle, id: 'bound', producerIds: [policy.producerId] });
   const fee = { policyId: 'p', version: 1, kind: 'RECEIPT', amountCents: 10000, receivedOn: '2026-10-01', lineRef: 'A-1', settlementRef: 'D-1' };
   expect(await handler(request('postIpfsFee', fee))).toEqual({ ok: true });
-  expect(h.getMany).toHaveBeenCalledWith([{kind: 'DEPARTURE', id: 'one'}, {kind: 'DEPARTURE', id: 'two'}]);
-  expect(h.list).not.toHaveBeenCalledWith('DEPARTURE');
-  expect(records.get('PAYROLL_CYCLE:one')).toMatchObject({version: 2, reviewRequired: expect.stringMatching(/IPFS/i)});
-  expect(records.get('PAYROLL_CYCLE:bound')).toMatchObject({version: 1});
   const current = () => records.get('POLICY:p') as CommissionPolicy;
   expect(current().entries).toMatchObject([{ revenueKind: 'IPFS_FEE', agencyCents: 10000, producerCents: 0, allocationId: 'split' }]);
   const earnings = () => [...records].filter(([key]) => key.startsWith('EARNING:')).map(([,value]) => value as CommissionEarning);
@@ -1048,120 +1093,103 @@ it('posts IPFS fee cash once and applies each participant’s frozen share throu
   expect(earnings().filter(e => e.status === 'REVIEW').map(e => e.amountCents)).toEqual([-600, -200]);
   expect(earnings()).toHaveLength(4);
   expect(records.get('PAYROLL_STATE:reconciliation')).toMatchObject({ version: 2 });
+  const restore = { ...refund, version: 3, kind: 'RESTORATION', originalId: current().entries.at(-1)!.id, lineRef: 'Restore', settlementRef: 'D-3' };
+  expect(await handler(request('postIpfsFee', restore))).toEqual({ ok: true });
+  expect(await handler(request('postIpfsFee', restore))).toEqual({ ok: true });
+  expect(earnings().filter(e => e.entryId === current().entries.at(-1)!.id).map(e => [e.status, e.amountCents, e.revenueKind]))
+    .toEqual([['REVIEW', 600, 'IPFS_FEE'], ['REVIEW', 200, 'IPFS_FEE']]);
+  expect(payrollPreview([current()], '2026-10-23', undefined, earnings())).toEqual([]);
 });
 
-describe('late IPFS remittances and approved payroll', () => {
-  const input = { policyId: 'p', version: 1, kind: 'RECEIPT', amountCents: 10000,
-    receivedOn: '2026-10-23', lineRef: 'late-allocation', settlementRef: 'late-remittance' };
-  function cycle(id: string, patch: Partial<PayrollCycle> = {}) {
-    const value: PayrollCycle = { ...suggestPayrollDates('2026-10'), id, version: 1, revision: 1,
-      status: 'APPROVED', batchIds: [], totalCents: 0, cutoff: '2026-10-23', ...patch };
-    records.set('PAYROLL_CYCLE:' + id, value);
-    return () => records.get('PAYROLL_CYCLE:' + id) as PayrollCycle;
-  }
-  const post = (overrides = {}) => handler(request('postIpfsFee', { ...input, ...overrides }));
-  beforeEach(() => {
-    records.set('POLICY:p', { ...commissionPolicy(), ipfsFeeCents: 20000, ipfsAgreementRef: 'IPFS-test' });
-  });
+const feeCutoff = '2026-10-23';
+const feeReceipt = { policyId: 'p', version: 1, kind: 'RECEIPT', amountCents: 10000,
+  receivedOn: feeCutoff, settlementRef: 'IPFS-D1', lineRef: 'IPFS-L1' };
 
-  it('holds only approved payroll that would include this receipt, in the posting transaction, once', async () => {
-    const monthly = cycle('2026-10');
-    const other = cycle('2026-10-OFF-aaaa1111', { cycleType: 'OFF_CYCLE', producerIds: ['other'] });
-    const selected = cycle('2026-10-OFF-aaaa2222', { cycleType: 'OFF_CYCLE', producerIds: ['producer'], selectedEarningKeys: ['existing-selection'] });
-    const before = cycle('2026-09', { cutoff: '2026-10-22' });
-    const paid = cycle('2026-08', { status: 'PAID' });
-    const open = cycle('2026-11', { status: 'OPEN' });
-    const existing = cycle('2026-10-OFF-aaaa3333', { reviewRequired: 'Review the original report.' });
-    expect(await post()).toEqual({ ok: true });
-    expect(monthly().reviewRequired).toMatch(/IPFS/i);
-    expect([other, selected, before, paid, open].map(read => read().reviewRequired)).toEqual(Array(5).fill(undefined));
-    expect(existing().reviewRequired).toBe('Review the original report.');
-    const changes = h.commit.mock.calls.at(-1)![0];
-    expect(changes).toEqual(expect.arrayContaining([
-      expect.objectContaining({kind: 'PAYROLL_CYCLE', previous: expect.objectContaining({id: '2026-10', version: 1})}),
-      ...['IPFS_TRANSACTION', 'IPFS_SETTLEMENT', 'POLICY', 'PAYROLL_STATE'].map(kind => expect.objectContaining({kind})),
-    ]));
-    expect(await post()).toEqual({ ok: true });
-    expect(monthly().version).toBe(2);
-    expect(h.commit).toHaveBeenCalledTimes(1);
+function seedFeePayroll() {
+  const policy = appendEntry({ ...commissionPolicy(), ipfsFeeCents: 10000, ipfsAgreementRef: 'Fee agreement' }, line(), statement(), 'carrier');
+  const cycle = validatePayrollCycle({
+    id: '2026-10', version: 0, revision: 1, cutoff: feeCutoff, reviewOn: '2026-10-24',
+    hrDueOn: '2026-10-26', processingOn: '2026-10-26', payDate: '2026-10-30', status: 'OPEN', batchIds: [], totalCents: 0,
   });
+  const approval = buildPayrollApproval(cycle, [policy], [], defaultPayrollSettings(), 'owner', '2026-10-24T12:00:00Z');
+  const approved = { ...approval.cycle, version: 1 }, batch = { ...approval.batches[0], version: 1 };
+  records.set('POLICY:p', approval.policies[0]);
+  records.set('PAYROLL_CYCLE:' + cycle.id, approved);
+  records.set('BATCH:' + batch.id, batch);
+  records.set('PAYROLL_STATE:reconciliation', { id: 'reconciliation', version: 1 });
+  return { approved, batch };
+}
 
-  it('holds a selected original receipt for material refunds and restorations without changing approved amounts', async () => {
-    expect(await post()).toEqual({ ok: true });
-    const policy = () => records.get('POLICY:p') as CommissionPolicy;
-    const originalId = policy().entries[0].id;
-    const selected = { cycleType: 'OFF_CYCLE' as const, producerIds: ['producer'],
-      selectedEarningKeys: [JSON.stringify(['receipt', 'p', originalId])], totalCents: 1600 };
-    const originalCycle = cycle('2026-10-OFF-1111aaaa', selected);
-    const other = cycle('2026-10-OFF-2222aaaa', { ...selected, selectedEarningKeys: ['unrelated'] });
-    for (const [kind, version] of [['REVERSAL', 2], ['RESTORATION', 3]] as const) {
-      if (kind === 'RESTORATION') cycle('2026-10-OFF-1111aaaa', { ...selected, version: 3 });
-      const adjustment = { kind, version, originalId: policy().entries.at(-1)!.id, amountCents: 5000, lineRef: kind, settlementRef: kind };
-      expect(await post(adjustment)).toEqual({ ok: true });
-      expect(originalCycle()).toMatchObject({ reviewRequired: expect.stringMatching(/IPFS/i), totalCents: 1600 });
-      expect(other().reviewRequired).toBeUndefined();
-      const heldVersion = originalCycle().version;
-      expect(await post(adjustment)).toEqual({ ok: true });
-      expect(originalCycle().version).toBe(heldVersion);
+it('holds an approved unpaid payroll for a newly posted fee at its exact cutoff, and rejects new payment confirmations', async () => {
+  const { approved, batch } = seedFeePayroll();
+  const otherCycles: Record<string, Partial<PayrollCycle>> = {
+    earlier: { cutoff: '2026-10-22' }, paid: { status: 'PAID' }, cancelled: { status: 'CANCELLED' },
+    open: { status: 'OPEN' }, other: { producerIds: ['other'] }, chosen: { selectedEarningKeys: [payrollRowKey({ policyId: 'p', entryId: 'carrier' })] },
+    held: { reviewRequired: 'Existing payroll review' },
+  };
+  for (const [id, patch] of Object.entries(otherCycles)) records.set('PAYROLL_CYCLE:' + id, { ...approved, id, ...patch });
+  expect(await handler(request('postIpfsFee', feeReceipt))).toEqual({ ok: true });
+  const cycle = records.get('PAYROLL_CYCLE:' + approved.id) as PayrollCycle;
+  expect(cycle).toMatchObject({ version: 2, status: 'APPROVED', totalCents: batch.totalCents, reviewRequired: expect.stringMatching(/IPFS/) });
+  for (const [id, patch] of Object.entries(otherCycles)) expect(records.get('PAYROLL_CYCLE:' + id)).toMatchObject({ version: 1, ...patch });
+  const payment = { id: approved.id, version: cycle.version, paidOn: '2026-10-30', paymentReference: 'pay', confirmed: true };
+  expect(await handler(request('confirmPayrollCycle', payment))).toMatchObject({ ok: false, error: cycle.reviewRequired });
+  expect(await handler(request('confirmPayrollEmployee', { ...payment, batchId: batch.id }))).toMatchObject({ ok: false, error: cycle.reviewRequired });
+  expect(await handler(request('postIpfsFee', feeReceipt))).toEqual({ ok: true });
+  expect(h.commit).toHaveBeenCalledTimes(1);
+  expect(records.get('BATCH:' + batch.id)).toEqual(batch);
+});
+
+it('preserves a partial payment and leaves a late fee available for supplemental payroll', async () => {
+  const { approved, batch } = seedFeePayroll();
+  const payment = { id: approved.id, version: approved.version, batchId: batch.id, paymentId: 'part-1',
+    amountCents: 1000, paidOn: '2026-10-30', paymentReference: 'pay', confirmed: true };
+  expect(await handler(request('confirmPayrollEmployee', payment))).toEqual({ ok: true });
+  expect(await handler(request('postIpfsFee', feeReceipt))).toEqual({ ok: true });
+  const cycle = records.get('PAYROLL_CYCLE:' + approved.id) as PayrollCycle;
+  expect(cycle.reviewRequired).toBeUndefined();
+  expect(await handler(request('confirmPayrollEmployee', payment))).toEqual({ ok: true });
+  expect(await handler(request('confirmPayrollCycle', { ...payment, version: cycle.version }))).toEqual({ ok: true });
+  expect(records.get('BATCH:' + batch.id)).toMatchObject({ status: 'PAID', totalCents: 16000, payments: [{ amountCents: 1000 }, { amountCents: 15000 }] });
+  expect(payrollPreview([records.get('POLICY:p') as CommissionPolicy], feeCutoff)).toMatchObject([{ revenueKind: 'IPFS_FEE', amountCents: 1600 }]);
+});
+
+it('retries without any fee postings when approval wins the race after the cycle lookup', async () => {
+  const { approved } = seedFeePayroll();
+  records.delete('PAYROLL_CYCLE:' + approved.id);
+  const list = h.approvedCycles.getMockImplementation()!;
+  h.approvedCycles.mockImplementation(async (...args) => {
+    const result = await list(...args);
+    if (!records.has('PAYROLL_CYCLE:' + approved.id)) {
+      records.set('PAYROLL_CYCLE:' + approved.id, approved);
+      records.set('PAYROLL_STATE:reconciliation', { id: 'reconciliation', version: 2 });
     }
-    expect(policy().entries.map(entry => entry.producerCents)).toEqual([1600, -800, 800]);
+    return result;
   });
+  expect(await handler(request('postIpfsFee', feeReceipt))).toMatchObject({ ok: false });
+  expect((records.get('POLICY:p') as CommissionPolicy).entries).toHaveLength(1);
+  expect([...records.keys()].some(k => k.startsWith('IPFS_'))).toBe(false);
+  expect(await handler(request('postIpfsFee', feeReceipt))).toEqual({ ok: true });
+  expect(records.get('PAYROLL_CYCLE:' + approved.id)).toMatchObject({ version: 2, reviewRequired: expect.stringMatching(/IPFS/) });
+});
 
-  it('leaves approved payroll open for unrelated agency-only receipts', async () => {
-    const approved = cycle('2026-10');
-    records.set('POLICY:p', { ...commissionPolicy(), receiptsFrom: '2026-11-01',
-      ipfsFeeCents: 20000, ipfsAgreementRef: 'IPFS-test' });
-    expect(await post()).toEqual({ ok: true });
-    expect((records.get('POLICY:p') as CommissionPolicy).entries).toMatchObject([{ agencyCents: 10000, producerCents: 0 }]);
-    expect(approved().version).toBe(1);
-  });
-
-  it.each([0, 100])('keeps confirmed payroll immutable when %i cents were previously paid', async paid => {
-    const readCycle = cycle('2026-10', { batchIds: ['approved-batch'], totalCents: 1000 });
-    const batch = { id: 'approved-batch', version: 1, cycleId: '2026-10', cycleRevision: 1,
-      producerId: 'producer', producerName: 'Avery', cutoff: readCycle().cutoff, payDate: readCycle().payDate,
-      status: 'APPROVED', totalCents: 1000, lines: [{ policyId: 'older', entryId: 'old', amountCents: 1000 }],
-      payments: paid ? [{id: 'prior', paidOn: '2026-10-26', amountCents: paid, reference: 'prior'}] : [] };
-    records.set('BATCH:approved-batch', batch);
-    expect(await post()).toEqual({ ok: true });
-    expect(records.get('BATCH:approved-batch')).toEqual(batch);
-    expect(readCycle().totalCents).toBe(1000);
-    const payment = { id: '2026-10', version: readCycle().version, confirmed: true,
-      paidOn: '2026-10-27', paymentReference: 'confirmed', batchId: batch.id };
-    if (paid) {
-      expect(readCycle().reviewRequired).toBeUndefined();
-      const pending = payrollPreview([records.get('POLICY:p') as CommissionPolicy], readCycle().cutoff);
-      expect(pending).toMatchObject([{amountCents: 1600, revenueKind: 'IPFS_FEE'}]);
-      expect(await handler(request('confirmPayrollCycle', payment))).toEqual({ok: true});
-      expect(await handler(request('confirmPayrollCycle', payment))).toEqual({ok: true});
-      expect(records.get('BATCH:approved-batch')).toMatchObject({ status: 'PAID', totalCents: 1000,
-        payments: [{amountCents: 100}, {amountCents: 900}] });
-    } else {
-      expect(readCycle().reviewRequired).toMatch(/IPFS/i);
-      for (const action of ['confirmPayrollEmployee', 'confirmPayrollCycle'])
-        expect(await handler(request(action, payment))).toMatchObject({ok: false, error: expect.stringMatching(/IPFS/i)});
-      expect(records.get('BATCH:approved-batch')).toEqual(batch);
-    }
-  });
-
-  it('rejects a racing payroll approval without saving money or earnings and re-evaluates the cycle on retry', async () => {
-    const list = h.approvedCycles.getMockImplementation()!;
-    let racing = true;
-    h.approvedCycles.mockImplementation(async (...args) => {
-      const found = await list(...args);
-      if (racing) {
-        racing = false;
-        cycle('2026-10');
-        records.set('PAYROLL_STATE:reconciliation', {id: 'reconciliation', version: 1});
-      }
-      return found;
-    });
-    expect(await post()).toMatchObject({ ok: false });
-    expect([...records.keys()].some(key => /^IPFS_(TRANSACTION|SETTLEMENT):|^EARNING:/.test(key))).toBe(false);
-    expect((records.get('POLICY:p') as CommissionPolicy).entries).toHaveLength(0);
-    expect(await post()).toEqual({ ok: true });
-    expect(records.get('PAYROLL_CYCLE:2026-10')).toMatchObject({version: 2, reviewRequired: expect.stringMatching(/IPFS/i)});
-  });
+it('holds a selected original fee for linked reversals and restorations, without creating new payable earnings', async () => {
+  const { approved } = seedFeePayroll();
+  records.delete('PAYROLL_CYCLE:' + approved.id);
+  const current = () => records.get('POLICY:p') as CommissionPolicy;
+  expect(await handler(request('postIpfsFee', { ...feeReceipt, receivedOn: '2026-10-01' }))).toEqual({ ok: true });
+  const receipt = current().entries.at(-1)!;
+  const cycle = { ...approved, selectedEarningKeys: [payrollRowKey({ policyId: 'p', entryId: receipt.id })] };
+  records.set('PAYROLL_CYCLE:' + approved.id, cycle);
+  const refund = { ...feeReceipt, version: current().version, amountCents: 5000, kind: 'REVERSAL', originalId: receipt.id, lineRef: 'refund' };
+  expect(await handler(request('postIpfsFee', refund))).toEqual({ ok: true });
+  expect(records.get('PAYROLL_CYCLE:' + approved.id)).toMatchObject({ reviewRequired: expect.stringMatching(/IPFS/) });
+  records.set('PAYROLL_CYCLE:' + approved.id, { ...cycle, version: 3, revision: 2 });
+  const restore = { ...refund, version: current().version, kind: 'RESTORATION', originalId: current().entries.at(-1)!.id, lineRef: 'restored' };
+  expect(await handler(request('postIpfsFee', restore))).toEqual({ ok: true });
+  expect(records.get('PAYROLL_CYCLE:' + approved.id)).toMatchObject({ version: 4, reviewRequired: expect.stringMatching(/IPFS/) });
+  expect(await handler(request('postIpfsFee', restore))).toEqual({ ok: true });
+  expect(policyTotals(current())).toMatchObject({ earned: 17600, proposedRecovery: 0 });
 });
 
 it('keeps fee cash separate from a departing employee’s pending carrier balance and its resolution', () => {
@@ -1178,4 +1206,23 @@ it('keeps fee cash separate from a departing employee’s pending carrier balanc
   expect(pending(fee)).toEqual([]);
   const carrier = appendEntry(fee, line({ agencyCents: 1000 }), statement(), 'carrier');
   expect(pending(carrier)).toMatchObject([{ expectedAgencyCents: 10000, receivedAgencyCents: 1000 }]);
+});
+
+it.each([
+  [true,'application/pdf',true], [true,'image/png',true], [true,'text/html',false],
+  [false,'application/pdf',false], ['true','application/pdf',false],
+])('uses inline statement links only for an explicit supported preview (%s, %s)',async(preview,contentType,expected)=>{
+  const originalBucket = process.env.COMMISSION_BUCKET;
+  process.env.COMMISSION_BUCKET = 'fictional-private-statements';
+  try {
+    h.s3.mockResolvedValue({ContentType:contentType,Metadata:{filename:'statement.pdf'}});
+    h.sign.mockResolvedValue('https://example.test/signed');
+    expect(await handler(request('file',{key:'statements/00000000-0000-0000-0000-000000000001',preview}))).toMatchObject({ok:true,previewable:expected});
+    expect(h.sign.mock.calls[0][1].input.ResponseContentDisposition).toBe((expected?'inline':'attachment')+'; filename="statement.pdf"');
+    expect(h.sign.mock.calls[0][1].input.ResponseContentType).toBe(expected?contentType:undefined);
+    expect(h.commit).not.toHaveBeenCalled();
+  } finally {
+    if (originalBucket === undefined) delete process.env.COMMISSION_BUCKET;
+    else process.env.COMMISSION_BUCKET = originalBucket;
+  }
 });

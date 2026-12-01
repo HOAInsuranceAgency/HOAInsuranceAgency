@@ -1,29 +1,33 @@
+import CommissionReferenceField from './CommissionReferenceField';
 import { formatUsdCents as money } from "../../../shared/money";
-import { CommissionTarget, useCommissionWorkflow } from '../lib/commissionWorkflow';
-import { payrollRowKey } from '../../../shared/commissionPayroll';
 import {
-  useContext,
-  useRef,
-  useState,
-  createContext,
-  type ReactNode,
-  type FormEvent,
+createContext,
+useContext,
+useRef,
+useState,
+type FormEvent,
+type ReactNode,
 } from "react";
-import { commissionAction } from "../lib/commissions";
-import { useAsyncResource } from "../lib/useAsyncResource";
-import { useUnsavedChanges } from "../lib/editProtection";
-import { isAuthorizationError } from "../lib/authorizationError";
-import { decimal, type CommissionPolicy } from "../../../shared/commissions";
-import { payrollDay } from "../../../shared/commissionPayroll";
 import type {
-  CommissionAdjustment,
-  CommissionDeparture,
-  CommissionEarning,
-  departureWorklist,
+CommissionAdjustment,
+CommissionDeparture,
+CommissionEarning,
+departureWorklist,
 } from "../../../shared/commissionExceptions";
-import { ReportDownload } from "./ReportDownload";
-import "./CommissionPayroll.css";
+import { payrollDay,payrollRowKey } from '../../../shared/commissionPayroll';
+import { decimal,type CommissionPolicy } from "../../../shared/commissions";
+import { isAuthorizationError } from "../../../shared/authorizationError";
+import { useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
+import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
+import { CommissionTarget,useCommissionWorkflow } from '../lib/commissionWorkflow';
+import { useAsyncResource } from "../lib/useAsyncResource";
 import CommissionPanel from "./CommissionPanel";
+import "./CommissionPayroll.css";
+import { ReportDownload } from "./ReportDownload";
+import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { Select } from './ui/Select';
+import { Table } from './ui/Table';
 
 type Departure = CommissionDeparture & {
   worklist: ReturnType<typeof departureWorklist>;
@@ -35,7 +39,7 @@ export type CommissionExceptionWorkspace = {
   departures: Departure[];
   adjustments: CommissionAdjustment[];
   carrierAdjustments?: { policyId: string; policyNumber: string; accountName: string; unpaidAdjustment: number; paidRecovery: number; partialAdjustment?: number }[];
-  producers: { id: string; name: string }[];
+  producers: { id: string; name: string; agreementReferences?: string[] }[];
 };
 
 const Access = createContext<(error: unknown) => void>(() => {});
@@ -58,7 +62,7 @@ function Field({
   return (
     <label className="field">
       <span>{label}</span>
-      <input
+      <Input
         type={type}
         value={value}
         required={!optional}
@@ -67,7 +71,7 @@ function Field({
     </label>
   );
 }
-function Select({
+function LabeledSelect({
   label,
   value,
   set,
@@ -81,14 +85,14 @@ function Select({
   return (
     <label className="field">
       <span>{label}</span>
-      <select value={value} required onChange={(e) => set(e.target.value)}>
+      <Select value={value} required onChange={(e) => set(e.target.value)}>
         <option value="">Choose…</option>
         {options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }
@@ -131,9 +135,9 @@ function Form({
       <fieldset disabled={busy}>
         <div className="payroll-form-body">{children}</div>
         <div className="payroll-form-footer commission-action-bar">
-          <button className="primary" disabled={disabled}>
+          <Button variant="primary" disabled={disabled}>
             {busy ? "Saving…" : label}
-          </button>
+          </Button>
         </div>
       </fieldset>
       {error && (
@@ -155,7 +159,7 @@ function Confirm({
 }) {
   return (
     <label className="payroll-check">
-      <input
+      <Input
         type="checkbox"
         checked={value}
         onChange={(e) => set(e.target.checked)}
@@ -182,7 +186,7 @@ export default function CommissionExceptions({
       }
     },
     [],
-    { clearDataOnError: () => true },
+    { clearDataOnError: () => true, live: { topics: ['OWNER'], protectEdits: true } },
   );
   const refresh = async () => {
     await resource.refetch();
@@ -201,17 +205,17 @@ export default function CommissionExceptions({
           <div>
             <h2>Shared commissions & employee changes</h2>
             <p className="muted">
-              Approve policy shares, review departure earnings, and document
-              compensation corrections.
+              Normal policy earnings use the saved producer and plan automatically.
+              Use this page only for shared-production splits, employee changes or corrections.
             </p>
           </div>
-          <button
-            className="secondary"
+          <Button
+            variant="secondary"
             disabled={resource.loading}
             onClick={() => void resource.refetch()}
           >
             Refresh exceptions
-          </button>
+          </Button>
         </div>
         {resource.error && (
           <p role="alert" className="error-text">
@@ -221,8 +225,8 @@ export default function CommissionExceptions({
         {!data && !resource.error && <p>Loading commission cases…</p>}
         {data && (
           <>
-            <div className="commission-action-bar"><button className="secondary" onClick={()=>navigate({tab:'queue'})}>Back to work queue</button>{(target.policyId||target.producerId||target.adjustmentId||target.departureId) && <button className="secondary" onClick={()=>navigate({tab:'exceptions'})}>Show all reviews</button>}</div>
-            <Panel title="Approve a policy commission allocation">
+            <div className="commission-action-bar"><Button variant="secondary" onClick={()=>navigate({tab:'queue'})}>Back to work queue</Button>{(target.policyId||target.producerId||target.adjustmentId||target.departureId) && <Button variant="secondary" onClick={()=>navigate({tab:'exceptions'})}>Show all reviews</Button>}</div>
+            <Panel title="Shared-production split (optional)">
               <AllocationForm data={data} refresh={refresh} />
             </Panel>
             <Panel title="Create a departure review">
@@ -234,11 +238,11 @@ export default function CommissionExceptions({
             {!!data.carrierAdjustments?.length && <section className="card">
               <h3>Carrier adjustments to review</h3>
               <p className="small muted">Reversals and restorations are proposed adjustments. They do not automatically reduce earnings or create payroll deductions. Review the source receipt in Ledger, then record any agreed compensation correction.</p>
-              <div className="commission-scroll"><table><thead><tr><th>Account / policy</th><th>Unpaid earnings review</th><th>Partially paid review</th><th>Paid recovery review</th></tr></thead><tbody>
+              <div className="commission-scroll"><Table><thead><tr><th>Account / policy</th><th>Unpaid earnings review</th><th>Partially paid review</th><th>Paid recovery review</th></tr></thead><tbody>
                 {data.carrierAdjustments.map(r => <tr key={r.policyId}><td>{r.accountName}<div className="small muted">{r.policyNumber}</div></td><td>{money(r.unpaidAdjustment)}</td><td>{money(r.partialAdjustment??0)}</td><td>{money(r.paidRecovery)}</td></tr>)}
-              </tbody></table></div>
+              </tbody></Table></div>
             </section>}
-            <h3>Approved policy allocations</h3>
+            <h3>Approved shared-production splits</h3>
             {!data.policies.some((p) => p.allocations?.length) && (
               <div className="payroll-empty">
                 No shared allocations yet. Existing policies retain their
@@ -262,12 +266,13 @@ export default function CommissionExceptions({
                         {a.approvedBy}
                       </p>
                       <div className="commission-scroll">
-                        <table>
+                        <Table>
                           <thead>
                             <tr>
                               <th>Employee</th>
                               <th>Policy share</th>
                               <th>Plan rate</th>
+                              <th>Effective share of agency receipts</th>
                               <th>Agreement</th>
                             </tr>
                           </thead>
@@ -277,6 +282,7 @@ export default function CommissionExceptions({
                                 <td>{p.producerName}</td>
                                 <td>{p.shareBps / 100}%</td>
                                 <td>{p.producerBps / 100}%</td>
+                                <td>{p.eligible === false ? 0 : p.shareBps * p.producerBps / 1_000_000}%</td>
                                 <td>
                                   {p.agreement} · plan version {p.planVersion}
                                 </td>
@@ -286,11 +292,11 @@ export default function CommissionExceptions({
                               <tr>
                                 <td>Retained house share</td>
                                 <td>{a.houseBps / 100}%</td>
-                                <td colSpan={2}>No employee earnings</td>
+                                <td colSpan={3}>No employee earnings</td>
                               </tr>
                             )}
                           </tbody>
-                        </table>
+                        </Table>
                       </div>
                     </div>
                   ))}
@@ -361,8 +367,11 @@ function AllocationForm({
     [agreement, setAgreement] = useState(""),
     [house, setHouse] = useState("0"),
     [shares, setShares] = useState<Record<string, string>>({}),
-    [confirmed, setConfirmed] = useState(false);
-  useUnsavedChanges(!!policyId || !!agreement || !!Object.keys(shares).length);
+    [confirmed, setConfirmed] = useState(false),
+    [splitNeeded, setSplitNeeded] = useState(false);
+  const baseline = useRef(JSON.stringify({policyId,from,agreement,house,shares,confirmed,splitNeeded}));
+  useUnsavedChanges(JSON.stringify({policyId,from,agreement,house,shares,confirmed,splitNeeded}) !== baseline.current);
+  const deny = useContext(Access);
   const policy = data.policies.find((p) => p.id === policyId);
   const update = (id: string, value: string) => {
     setConfirmed(false);
@@ -371,9 +380,10 @@ function AllocationForm({
   return (
     <Form
       label="Approve policy allocation"
-      disabled={!confirmed || !policy}
+      disabled={!splitNeeded || !confirmed || !policy}
       refresh={refresh}
       action={async () => {
+        if (!splitNeeded) throw new Error("Use normal policy earnings unless a documented production split is needed.");
         await commissionAction("approvePolicyAllocation", {
           id: policyId,
           version: policy?.version,
@@ -388,13 +398,24 @@ function AllocationForm({
             })),
           confirmed,
         });
+        baseline.current = JSON.stringify({policyId:"",from:"",agreement:"",house:"0",shares:{},confirmed:false,splitNeeded:false});
         setPolicy("");
         setAgreement("");
         setFrom("");
+        setHouse("0");
         setShares({});
         setConfirmed(false);
+        setSplitNeeded(false);
       }}
     >
+      <div className="commission-notice">
+        <strong>A single producer normally needs no allocation here.</strong>
+        <p>The policy already supplies the employee's commission rate. Policy share means production credit, not the employee rate or the agency's remaining profit.</p>
+        <p>Example: 100% policy share at a 20% plan rate earns $20 from a $100 agency receipt. Entering 20% as the policy share earns only $4.</p>
+      </div>
+      <Confirm value={splitNeeded} set={value => {setSplitNeeded(value);setConfirmed(false);}}>
+        This policy needs a documented shared-production split or an intentional house share before employee rates apply.
+      </Confirm>
       <p>
         Employee earnings = eligible agency commission × policy share × the
         employee’s frozen plan rate. Shares, including any retained house share,
@@ -402,11 +423,12 @@ function AllocationForm({
         corrections use an adjustment.
       </p>
       <div className="form-grid">
-        <Select
+        <LabeledSelect
           label="Allocation policy"
           value={policyId}
           set={(v) => {
             setPolicy(v);
+            setAgreement("");
             setConfirmed(false);
           }}
           options={data.policies.map((p) => ({
@@ -443,10 +465,14 @@ function AllocationForm({
           />
         ))}
       </div>
-      <Field
+      <CommissionReferenceField
+        key={policyId}
         label="Shared-production agreement reference"
         value={agreement}
-        set={(v) => {
+        references={policy?.allocations?.map(allocation => allocation.agreement)}
+        scope={policy ? {entityType:"ACCOUNT",entityId:policy.accountId,policyId:policy.id,quoteId:policy.quoteId} : undefined}
+        onError={error => {if (isAuthorizationError(error)) deny(error);}}
+        change={(v) => {
           setAgreement(v);
           setConfirmed(false);
         }}
@@ -516,7 +542,7 @@ function DepartureForm({
         login or automatically forfeit commissions.
       </p>
       <div className="form-grid">
-        <Select
+        <LabeledSelect
           label="Departing employee"
           value={draft.producerId}
           set={set("producerId")}
@@ -560,7 +586,7 @@ function DepartureForm({
         />
       </div>
       <div className="form-grid">
-        <Select
+        <LabeledSelect
           label="Receipts after employment ends"
           value={draft.laterReceipts}
           set={set("laterReceipts")}
@@ -569,7 +595,7 @@ function DepartureForm({
             { id: "CONTINUE", name: "Continue the approved policy terms" },
           ]}
         />
-        <Select
+        <LabeledSelect
           label="Renewal receipts after employment ends"
           value={draft.renewals}
           set={set("renewals")}
@@ -579,10 +605,11 @@ function DepartureForm({
           ]}
         />
       </div>
-      <Field
+      <CommissionReferenceField
         label="Departure agreement reference"
         value={draft.agreement}
-        set={set("agreement")}
+        references={[value?.agreement,...(data.producers.find(p => p.id === draft.producerId)?.agreementReferences ?? [])]}
+        change={set("agreement")}
       />
       <Field
         label="Departure supporting evidence"
@@ -730,7 +757,7 @@ function DepartureCard({
       ) : (
         <>
           <div className="commission-scroll">
-            <table>
+            <Table>
               <thead>
                 <tr>
                   <th>Policy / receipt</th>
@@ -760,7 +787,7 @@ function DepartureCard({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           {c.worklist.rows
             .filter(
@@ -876,7 +903,7 @@ function DepartureDecision({
           })
         }
       >
-        <Select
+        <LabeledSelect
           label="Departure earnings decision"
           value={outcome}
           set={setOutcome}
@@ -1001,7 +1028,7 @@ function AdjustmentForm({
         employee’s payroll automatically.
       </p>
       <div className="form-grid">
-        <Select
+        <LabeledSelect
           label="Adjustment policy"
           value={draft.policyId}
           set={set("policyId")}
@@ -1010,13 +1037,13 @@ function AdjustmentForm({
             name: p.accountName + " · " + p.policyNumber,
           }))}
         />
-        <Select
+        <LabeledSelect
           label="Adjustment employee"
           value={draft.producerId}
           set={set("producerId")}
           options={data.producers}
         />
-        <Select
+        <LabeledSelect
           label="Adjustment type"
           value={draft.kind}
           set={set("kind")}
@@ -1027,7 +1054,7 @@ function AdjustmentForm({
           ]}
         />
         {draft.kind !== "ADDITIONAL" && (
-          <Select
+          <LabeledSelect
             label="Original employee earning"
             value={draft.target}
             set={set("target")}
@@ -1103,8 +1130,8 @@ function AdjustmentCard({
       </div>
       <p>{a.reason}</p>
       <details><summary>Source evidence & decision history</summary><p>{a.evidence}</p><p>Source entry: {a.targetEntryId ?? a.targetEarningId ?? 'Additional earnings'} · {a.status.toLowerCase()}</p>{a.approvedAt&&<p>Approved {a.approvedAt} by {a.approvedBy}</p>}</details>
-      <div className="commission-action-bar"><button className="secondary" onClick={()=>navigate({tab:'ledger',policyId:a.policyId})}>Review original policy earnings</button>
-      {earning && <button className="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[payrollRowKey(earning)],producerId:earning.producerId})}>Prepare off-cycle payment</button>}</div>
+      <div className="commission-action-bar"><Button variant="secondary" onClick={()=>navigate({tab:'ledger',policyId:a.policyId})}>Review original policy earnings</Button>
+      {earning && <Button variant="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[payrollRowKey(earning)],producerId:earning.producerId})}>Prepare off-cycle payment</Button>}</div>
       {a.adjustmentType === "PAID_RECOVERY" && (
         <p className="payroll-notice">
           Proposed recovery only. No automatic payroll deduction.
@@ -1215,7 +1242,7 @@ function EarningReview({
       }
     >
       <p>{e.receivedOn} · {e.source.toLowerCase()} · {e.status.toLowerCase()} · affected employee amount {money(e.amountCents)}</p>
-      <button className="secondary" onClick={()=>navigate({tab:'ledger',policyId:e.policyId})}>Review source receipt</button>
+      <Button variant="secondary" onClick={()=>navigate({tab:'ledger',policyId:e.policyId})}>Review source receipt</Button>
       <details><summary>Resolution history</summary>{history.length?history.map(r=><p key={r.id}>{r.reason} · {r.at} · {r.by} · {money(r.amountCents)}</p>):<p>No resolution recorded.</p>}</details>
       {e.status==='REVIEW' && <Form
         label="Record review resolution"

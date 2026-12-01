@@ -1,6 +1,7 @@
+import { activeIntakeWork, activeSettlementWork, statementSourceLinks } from './statement-reads';
 import { workspaceEarnings } from "./earnings";
 import { depositPayrollStatements, type CommissionDeposit } from '../../../../shared/commissionDeposits';
-import { intakePayrollStatements, type IntakeSettlement, type StatementIntake } from '../../../../shared/commissionIntake';
+import { intakePayrollStatements } from '../../../../shared/commissionIntake';
 import type { CommissionEarning, CommissionDeparture, CommissionAdjustment } from '../../../../shared/commissionExceptions';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildPayrollApproval, COMMISSION_START_MONTH, cycleBatches, defaultPayrollSettings, payrollBlockers, payrollCutoffIssue, payrollDay, payrollPreview, cyclePayrollRows, payrollRowKey, suggestPayrollDates, validatePayrollCycle, validatePayrollSettings, type PayrollCycle, type PayrollDelivery, type PayrollSettings, type PayrollWorkspace } from '../../../../shared/commissionPayroll';
@@ -35,6 +36,7 @@ function preview(cycle: PayrollCycle, policies: CommissionPolicy[], settings: Pa
 function assertPaymentReady(cycle: PayrollCycle, batches: CommissionBatch[]) {
   if (cycle.reviewRequired && !batches.some(b => batchPaidCents(b) > 0)) throw new Error(cycle.reviewRequired);
 }
+
 export async function payrollAction(_event: Event, actor: string, owner: boolean, operation: string, input: store.Data) {
   if (!owner) throw new Error('Not authorized: only the active Owner can manage commission payroll.');
   const settings = await payrollSettings();
@@ -56,7 +58,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const [cycles, deliveries, batches] = await Promise.all([store.list<PayrollCycle>('PAYROLL_CYCLE'), store.list<PayrollDelivery>('PAYROLL_DELIVERY'), store.list<CommissionBatch>('BATCH')]);
     const [policies, statements, departures, adjustments] = await Promise.all([store.list<CommissionPolicy>('POLICY'), store.list<CommissionStatement>('STATEMENT'),store.list<CommissionDeparture>('DEPARTURE'),store.list<CommissionAdjustment>('ADJUSTMENT')]);
     const earnings = await workspaceEarnings(policies, adjustments);
-    const [intakes, intakeSettlements] = await Promise.all([store.list<StatementIntake>('STATEMENT_INTAKE'), store.list<IntakeSettlement>('INTAKE_SETTLEMENT')]);
+    const [intakes, intakeSettlements] = await Promise.all([activeIntakeWork(), activeSettlementWork()]);
     const deposits = await store.list<CommissionDeposit>('COMMISSION_DEPOSIT');
     statements.push(...intakePayrollStatements(intakeSettlements), ...depositPayrollStatements(deposits));
     validateAllocationSnapshot(policies, batches, earnings);
@@ -83,8 +85,8 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     workspace.producers = [...new Map([...policies.map(p => [p.producerId, { id: p.producerId, name: p.producerName }] as const),...earnings.map(e => [e.producerId,{id:e.producerId,name:e.producerName}] as const)]).values()].sort((a,b) => a.name.localeCompare(b.name));
     const activeIntakes = intakes.filter(s => s.status === 'OPEN' && (!s.rowCount || s.completedRows !== s.rowCount));
     workspace.statementReadiness = { activeStatements: activeIntakes.length, statementsNeedingReview: activeIntakes.filter(s => !s.rowCount || s.needsReview > 0 || s.totalCents === undefined || s.totalCents !== s.rowTotalCents).length, unmatchedRows: activeIntakes.reduce((n, s) => n + s.unmatched, 0), pendingSettlements: statements.filter(s => s.status === 'DRAFT').map(s => ({ id: s.id, reference: s.reference, receivedOn: s.receivedOn, status: 'Needs posting' })) };
-    workspace.sourceLinks = policies.flatMap(p => p.entries.map(e => ({ policyId: p.id, entryId: e.id, statementId: e.statementId,
-      ...(intakeSettlements.find(s => s.statementIds.includes(e.statementId)) ? { intakeId: intakeSettlements.find(s => s.statementIds.includes(e.statementId))!.intakeId } : {}) })));
+    const links = new Map((await statementSourceLinks(policies.flatMap(p => p.entries.map(e => e.statementId)))).map(link => [link.id,link.intakeId]));
+    workspace.sourceLinks = policies.flatMap(p => p.entries.map(e => ({ policyId:p.id, entryId:e.id, statementId:e.statementId, ...(links.has(e.statementId) ? {intakeId:links.get(e.statementId)!} : {}) })));
     workspace.availableEarnings = payrollPreview(policies, payrollDay(), undefined, earnings, departures);
     return { ok: true, ...workspace };
   }
@@ -109,6 +111,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
   const id = required(input.id, 'a payroll month');
   const cycle = await store.get<PayrollCycle>('PAYROLL_CYCLE', id);
   if (operation === 'savePayrollCycle') {
+    if (input.cutoffClosedAt !== undefined) throw new Error('Close today’s receipt scope through the reviewed monthly workspace.');
     version(input, cycle);
     if (cycle && !['OPEN', 'CANCELLED'].includes(cycle.status)) throw new Error('Approved payroll dates are frozen.');
     if (cycle?.status === 'OPEN' && (await store.get('PAYROLL_DELIVERY', `${id}:${cycle.revision}:REVIEW`))) throw new Error('A review notice already exists. Keep these dates or cancel this cycle.');
@@ -160,8 +163,8 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
       if (!input.paymentId && input.amountCents === undefined && batch.actualPaidOn === paidOn && batch.reference === reference) return { ok: true };
       throw new Error('This employee payment was already recorded.');
     }
-    version(input, cycle);
     assertPaymentReady(cycle, batches);
+    version(input, cycle);
     const balance = batch.totalCents - batchPaidCents(batch);
     const amountCents = input.amountCents === undefined ? balance : integer(input.amountCents, 1, balance, 'payment amount within the unpaid balance');
     if (amountCents < balance && !input.paymentId) throw new Error('A partial payment needs a unique payment ID.');
@@ -179,7 +182,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const reconciliation = await store.get<{ id: string; version: number }>('PAYROLL_STATE', 'reconciliation');
     const [policies, batches, statements, departures, adjustments] = await Promise.all([store.list<CommissionPolicy>('POLICY'), store.list<CommissionBatch>('BATCH'), store.list<CommissionStatement>('STATEMENT'),store.list<CommissionDeparture>('DEPARTURE'),store.list<CommissionAdjustment>('ADJUSTMENT')]);
     const earnings = await workspaceEarnings(policies, adjustments);
-    statements.push(...intakePayrollStatements(await store.list<IntakeSettlement>('INTAKE_SETTLEMENT')), ...depositPayrollStatements(await store.list<CommissionDeposit>('COMMISSION_DEPOSIT')));
+    statements.push(...intakePayrollStatements(await activeSettlementWork()), ...depositPayrollStatements(await store.list<CommissionDeposit>('COMMISSION_DEPOSIT')));
     const current = preview(cycle, policies, settings, statements, earnings, departures, adjustments);
     if (current.blockers.length) throw new Error(current.blockers.join(' '));
     if (input.previewToken !== current.token) throw new Error('The reviewed payroll amounts or employee settings changed. Refresh and review before approval.');
@@ -204,6 +207,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     return { ok: true };
   }
   if (operation === 'cancelPayrollCycle' || operation === 'reopenPayrollCycle') {
+    if (cycle.submittedOn) throw new Error('This report was submitted. Keep its history and create a supplemental run.');
     const reopen = operation === 'reopenPayrollCycle';
     if (reopen && cycle.status !== 'APPROVED') throw new Error('Only an approved, unpaid cycle can be revised.');
     if (!['OPEN', 'APPROVED'].includes(cycle.status)) throw new Error('This cycle cannot be cancelled.');

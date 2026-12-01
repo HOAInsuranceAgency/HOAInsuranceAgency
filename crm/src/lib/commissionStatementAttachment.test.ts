@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ action: vi.fn(), upload: vi.fn() }));
-vi.mock('./commissions', () => ({ commissionAction: h.action }));
+vi.mock('./commissions', () => ({ commissionWorkflowAction: h.action }));
 import { attachCommissionStatement } from './commissionStatementAttachment';
 beforeEach(() => { vi.resetAllMocks(); vi.stubGlobal('fetch', h.upload); });
 afterEach(() => vi.unstubAllGlobals());

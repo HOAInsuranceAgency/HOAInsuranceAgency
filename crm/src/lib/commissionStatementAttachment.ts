@@ -1,4 +1,4 @@
-import { commissionAction } from './commissions';
+import { commissionWorkflowAction as commissionAction } from './commissions';
 
 export type StatementAttachment = { key: string; uploaded: boolean };
 

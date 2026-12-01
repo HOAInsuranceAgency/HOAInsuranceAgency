@@ -1,3 +1,4 @@
+import { invalidateLiveUpdates } from "../test/liveUpdates";
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { appendEntry } from '../../../shared/commissions';
@@ -18,7 +19,8 @@ vi.mock('../components/CommissionWorkQueue',()=>({default:()=> <div>Work queue c
 vi.mock('../lib/auth', () => ({ useIsOwner: () => h.owner }));
 vi.mock('../lib/commissions', () => ({
   readCommissions: h.read,
-  commissionAction: (op: string, input: unknown) => op === 'intakeWorkspace' ? Promise.resolve({intakes:[],settlements:[],templates:[]}) : h.action(op,input),
+  commissionAction: h.action,
+  commissionWorkflowAction: (op: string, input: unknown) => op === 'commissionRunWorkspace' ? Promise.resolve({payroll:{owner:true,cycles:[],batches:[],deliveries:[],environment:'local'},sources:[],deposits:[],groups:[],events:[]}) : op === 'intakeWorkspace' ? Promise.resolve({intakes:[],settlements:[],templates:[]}) : h.action(op,input),
 }));
 vi.mock('../lib/client', () => ({
   client: {
@@ -33,7 +35,7 @@ vi.mock('../lib/communications', () => ({
   communicationRequest: h.communications,
 }));
 vi.mock('../lib/editProtection', () => ({ useUnsavedChanges: vi.fn(() => ({markClean: vi.fn()})), useEditProtection: () => ({ requestLeave: (next: () => void) => next() }) }));
-vi.mock('../components/ReportDownload', () => ({ ReportDownload: ({ report }: { report: unknown }) => { h.report(report); return null; } }));
+vi.mock('../components/ReportDownload', async () => ({ ReportContext: (await import('react')).createContext({disabled:false}), ReportDownload: ({ report }: { report: unknown }) => { h.report(report); return null; } }));
 import Commissions from './Commissions';
 const snapshot = () => ({
   plans: [],
@@ -61,7 +63,7 @@ beforeEach(() => {
 it('shows producer earnings without any reconciliation or payroll controls', async () => {
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  expect(screen.queryByRole('tab', { name: 'Guided workflow' })).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'Statements & history' })).toBeNull();
   expect(screen.queryByRole('tab', { name: 'Payroll' })).toBeNull();
   expect(screen.queryByRole('tab', { name: 'IPFS fees' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'New reconciliation' })).toBeNull();
@@ -71,7 +73,7 @@ it('allows the Owner to review and post only after explicit settlement confirmat
   h.owner = true;
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  fireEvent.click(screen.getByRole('tab', { name: 'Guided workflow' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Statements & history' }));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   expect(screen.getByRole('button', { name: 'Post reconciled statement' })).toBeDisabled();
   expect(h.action).not.toHaveBeenCalled();
@@ -90,7 +92,7 @@ it('unmounts owner forms and clears old data immediately when switching roles', 
   h.owner = true;
   const view = render(<Commissions />);
   await screen.findByText('Producer earned');
-  fireEvent.click(screen.getByRole('tab', { name: 'Guided workflow' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Statements & history' }));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   expect(screen.getByText('OCT-1')).toBeVisible();
   let finish!: (v: unknown) => void;
@@ -110,8 +112,8 @@ it('unmounts owner forms and clears old data immediately when switching roles', 
 it('clears all financial data after a failed refresh', async () => {
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  h.read.mockRejectedValueOnce(new Error('Access inactive'));
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh commissions' }));
+  h.read.mockRejectedValueOnce(Object.assign(new Error('Access inactive'), { name: 'Unauthorized' }));
+  await invalidateLiveUpdates();
   await screen.findByRole('alert');
   expect(screen.queryByText('Producer earned')).toBeNull();
 });
@@ -122,7 +124,7 @@ it('cannot post pending eligibility even after settlement confirmation', async (
   h.read.mockResolvedValue(data);
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  fireEvent.click(screen.getByRole('tab', { name: 'Guided workflow' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Statements & history' }));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   fireEvent.click(screen.getByLabelText(/I verified settlement evidence/));
   expect(screen.getByRole('button', { name: 'Post reconciled statement' })).toBeDisabled();
@@ -132,7 +134,7 @@ it('clears the parent commission view when a source-file request loses authoriza
   h.owner = true;
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  fireEvent.click(screen.getByRole('tab', { name: 'Guided workflow' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Statements & history' }));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   h.action.mockRejectedValue(new Error('Not authorized'));
   fireEvent.click(screen.getByRole('button', { name: 'Download original statement' }));
@@ -146,7 +148,7 @@ it('clears the parent commission view when the payroll workspace loses authoriza
   render(<Commissions />);
   await screen.findByText('Producer earned');
   h.action.mockRejectedValue(new Error('Not authorized'));
-  fireEvent.click(screen.getByRole('tab', { name: 'Guided workflow' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Statements & history' }));
   fireEvent.click(screen.getByRole('button', { name: 'All payroll cycles & history' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Not authorized');
   expect(screen.queryByText('Individual payroll batches (manual exceptions)')).toBeNull();
@@ -264,6 +266,20 @@ it('lets the Owner confirm missing historical dates before adopting a policy', a
       }),
     ),
   );
+  await screen.findByText('Saved.');
+  expect(screen.getByLabelText('Existing policy')).toHaveValue('');
+  expect(h.read).toHaveBeenCalledTimes(2);
+  h.read.mockResolvedValue({
+    ...snapshot(),
+    plans: [{ id: 'producer', producerId: 'producer', name: 'Updated historical producer', terms: [] }],
+  });
+  await invalidateLiveUpdates(['OWNER']);
+  expect(within(screen.getByLabelText('Original producer')).getByRole('option', {
+    name: 'Updated historical producer',
+  })).toBeVisible();
+  expect(screen.getByLabelText('Existing policy')).toHaveValue('');
+  expect(h.read).toHaveBeenCalledTimes(3);
+  expect(h.action).toHaveBeenCalledTimes(1);
 });
 
 it('configures a reusable plan before assigning it to a producer', async () => {
@@ -612,6 +628,34 @@ it('shows the safe producer receipt summary without private carrier terms or for
   expect(h.action).not.toHaveBeenCalled();
 });
 
+it('defers live plan updates through a dirty draft and failed save without repeating a write', async () => {
+  h.owner = true;
+  const definition = {id:'standard',version:1,name:'Standard',newBps:2000,renewalBps:1000,agreement:'Signed schedule'};
+  h.read.mockResolvedValue({...snapshot(),planDefinitions:[definition]});
+  render(<Commissions />);
+  await screen.findByText('Producer earned');
+  fireEvent.click(screen.getByRole('tab',{name:'Setup'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit plan Standard'}));
+  fireEvent.change(screen.getByLabelText('Plan new business %'),{target:{value:'21'}});
+  h.read.mockResolvedValue({...snapshot(),planDefinitions:[{...definition,version:2,newBps:3000}]});
+  await invalidateLiveUpdates(['OWNER']);
+  expect(h.read).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('Plan new business %')).toHaveValue('21');
+  h.action.mockRejectedValueOnce(new Error('Plan save unavailable'));
+  fireEvent.click(screen.getByRole('button',{name:'Save commission plan'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Plan save unavailable');
+  await invalidateLiveUpdates(['OWNER']);
+  expect(h.action).toHaveBeenCalledTimes(1);
+  expect(h.read).toHaveBeenCalledTimes(1);
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button',{name:'Close plan editor'}));
+  await waitFor(()=>expect(h.read).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole('button',{name:'Edit plan Standard'}));
+  expect(screen.getByLabelText('Plan new business %')).toHaveValue('30');
+  expect(h.action).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
+});
+
 it('shows the paid IPFS share on the producer ledger and exports the agency receipt once', async () => {
   const source=snapshot();
   source.policies[0].entries[0].producerCents=0;
@@ -795,7 +839,7 @@ it('requires a reason and explicit confirmation before voiding a draft', async (
   h.owner=true;
   render(<Commissions />);
   await screen.findByText('Producer earned');
-  fireEvent.click(screen.getByRole('tab',{name:'Guided workflow'}));
+  fireEvent.click(screen.getByRole('tab',{name:'Statements & history'}));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   fireEvent.click(screen.getByText('Void draft · OCT-1'));
   const button=screen.getByRole('button',{name:'Void draft'});
@@ -817,6 +861,14 @@ it('pages earnings history without truncating the ledger totals or downloads',as
   fireEvent.click(screen.getByRole('button',{name:'Next earnings'}));
   expect(screen.getByText('History 50')).toBeVisible();expect(screen.queryByText('History 0')).toBeNull();
   expect(screen.getByText('Producer earned').parentElement?.textContent).toBe(before);
+});
+
+it('restores the selected IPFS policy for an owner', async () => {
+  h.owner = true;
+  localStorage.setItem('hoa-commission-navigation:test-owner:owner:location', JSON.stringify({tab: 'ipfs', policyId: 'p'}));
+  render(<Commissions />);
+  expect(await screen.findByLabelText('Policy term to record or reconcile')).toHaveValue('p');
+  expect(screen.getByRole('tab', { name: 'IPFS fees' })).toHaveAttribute('aria-selected', 'true');
 });
 
 it('allows an Owner to record the fee entered in IPFS and match its settlement independently of a carrier statement', async () => {

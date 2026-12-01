@@ -1,4 +1,4 @@
-import { cycleBatches, payrollSourceLabel, type PayrollCycle } from '../../../../shared/commissionPayroll';
+import { cycleBatches, payrollRevenueKind, payrollSourceLabel, type PayrollCycle } from '../../../../shared/commissionPayroll';
 import type { CommissionBatch } from '../../../../shared/commissions';
 import { CommissionPdf, reportDate, reportMoney, reportTimestamp, type ReportRenderOptions, type Tone } from './report-layout';
 
@@ -23,7 +23,7 @@ export async function commissionReportFiles(cycle: PayrollCycle, batches: Commis
     const copy=employee?'Confidential employee copy':'Confidential HR copy';
     const pdf=await CommissionPdf.create(cycle.id+' Commission earnings - '+(employee?.producerName??'HR summary'),approved.iso,copy,renderOptions);
     const offCycle=cycle.cycleType==='OFF_CYCLE';
-    const includesFee = (employee ? [employee] : selected).some(batch => batch.lines.some(line => line.revenueKind === 'IPFS_FEE' || line.revenueKind === 'BROKER_FEE'));
+    const includesFee = (employee ? [employee] : selected).some(batch => batch.lines.some(line => ['IPFS_FEE', 'BROKER_FEE'].includes(payrollRevenueKind(line) ?? '')));
     const adjustment=(employee?[employee]:selected).some(b=>b.lines.some(l=>l.source==='ADJUSTMENT'));
     const badges:{label:string;tone:Tone}[]=[];
     if(cycle.replacesRevision)badges.push({label:'REPLACEMENT',tone:'uncovered'});
@@ -50,7 +50,7 @@ export async function commissionReportFiles(cycle: PayrollCycle, batches: Commis
       pdf.table(['Account / policy','Receipt / reference','Calculation','Earnings'],[172,106,146,100],
         employee.lines.map(row => [
           {text:row.accountName+' · '+row.policyNumber+' · '+(row.transaction==='NEW'?'New business':row.transaction==='RENEWAL'?'Renewal':'Commission'),bold:true},
-          {text:(row.receivedOn?reportDate(row.receivedOn).date:'See source ledger')+' · '+reportReference(row.entryId)+(row.revenueKind ? ' · '+payrollSourceLabel(row) : '')},
+          {text:(row.receivedOn?reportDate(row.receivedOn).date:'See source ledger')+' · '+reportReference(row.entryId)+(payrollRevenueKind(row) ? ' · '+payrollSourceLabel(row) : '')},
           {text:row.source==='ADJUSTMENT'?'Approved compensation adjustment':reportMoney(row.agencyCents)+(row.shareBps===undefined?'':' × '+(row.shareBps/100).toFixed(2)+'% share')+' × '+(row.producerBps/100).toFixed(2)+'% rate'},
           {text:reportMoney(row.amountCents),bold:true,align:'right'},
         ]),
@@ -61,6 +61,13 @@ export async function commissionReportFiles(cycle: PayrollCycle, batches: Commis
         selected.map(batch=>[{text:batch.producerName,bold:true},{text:String(batch.lines.length)+' '+(batch.lines.length===1?'item':'items')},{text:reportMoney(batch.totalCents),bold:true,align:'right'}]),
         [{text:'Total for payroll',bold:true},{text:''},{text:reportMoney(cycle.totalCents),bold:true,align:'right'}]);
       if(!selected.length)pdf.paragraph('No payable employee commissions in this approved cycle.');
+      if (cycle.heldItems?.length) {
+        pdf.section('02', 'Held outside this payroll', 'These agency receipts are not employee amounts to pay. Their unresolved source records remain open.');
+        pdf.table(['Receipt / date', 'Agency amount held', 'Reason'], [190, 110, 224], cycle.heldItems.map(item => [
+          {text: item.reference + ' · ' + reportDate(item.receivedOn).date},
+          {text: reportMoney(item.amountCents), align: 'right'}, {text: item.reason},
+        ]));
+      }
     }
     pdf.audit('Source record  Cycle '+cycle.id+'    Approved '+approved.iso+'    Cycle revision '+cycle.revision+'    Copy '+copy);
     const name=employee?.producerName.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g,'_').slice(0,60)||'Employee';

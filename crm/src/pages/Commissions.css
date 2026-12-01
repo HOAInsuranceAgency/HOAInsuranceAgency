@@ -9,12 +9,6 @@
   margin-top: 20px;
   padding: 24px;
 }
-.commission-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 20px 0;
-}
 .commissions fieldset {
   border: 0;
   margin: 0;
@@ -53,7 +47,6 @@
   margin: 20px 0;
 }
 .commissions input[type='checkbox'] {
-  width: auto;
   margin-right: 8px;
 }
 .commissions .form-actions {
@@ -131,35 +124,14 @@
 }
 .commission-tabs button {
   flex: 1 1 auto;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--muted);
-  background: transparent;
-  padding: 10px 14px;
 }
-.commission-tabs button:hover { background: var(--bg); color: var(--navy); }
-.commission-tabs button[aria-selected="true"] { background: var(--blue-bg); border-color: #cbdff5; color: var(--accent-dark); }
-.commissions :is(button, input, select, textarea) { font-family: inherit; }
-.commissions :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.commissions button { min-height: 36px; max-width: 100%; line-height: 1.4; }
-.commissions button:disabled { opacity: .55; cursor: default; }
+.commissions button { max-width: 100%; }
+.commissions button:disabled { cursor: default; }
 .commissions .field { min-width: 0; color: var(--muted); font-size: 12px; font-weight: 600; gap: 6px; }
 .commissions .field :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
-  min-height: 38px;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 400;
 }
-.commissions .field select {
-  padding-right: 34px;
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-}
-.commissions .field :is(input, select, textarea):disabled,
-.commissions .field input[readonly] { color: var(--muted); background-color: var(--bg); }
 .commissions .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; min-width: 0; }
 .commission-form-body { display: grid; gap: 16px; min-width: 0; }
 .commission-form-body > p { margin: 0; }
@@ -219,7 +191,6 @@
 .commissions .commission-check input[type="checkbox"] {
   flex: 0 0 16px;
   width: 16px;
-  height: 16px;
   margin: 2px 0 0;
   accent-color: var(--accent);
 }
@@ -229,18 +200,10 @@
   border-radius: var(--radius);
   background: var(--bg);
 }
-.commissions .commission-file-field input[type="file"] { padding: 4px 0 0; border: 0; border-radius: 0; background: transparent; font-size: 13px; }
 .commissions input[type="file"]::file-selector-button {
   margin-right: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--card);
-  color: var(--accent-dark);
-  font: 600 13px "Segoe UI", system-ui, sans-serif;
   cursor: pointer;
 }
-.commissions input[type="file"]::file-selector-button:hover { border-color: var(--accent); background: var(--blue-bg); }
 .commissions .commission-file-status { color: var(--muted); overflow-wrap: anywhere; }
 .commission-empty { margin: 16px 0; padding: 20px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--bg); color: var(--muted); font-size: 13px; }
 .commission-notice, .commissions [role="alert"] {
@@ -263,7 +226,7 @@
 .commissions .commission-scroll tr:last-child td { border-bottom: 0; }
 .commissions .commission-scroll :is(th, td) { padding: 11px 14px; }
 .commissions .report-download { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
-.commissions .report-download select { min-width: 180px; max-width: 100%; min-height: 38px; background-color: var(--card); color: var(--navy); font-weight: 600; }
+.commissions .report-download select { min-width: 180px; max-width: 100%; }
 .commission-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 16px; margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
 .commission-facts > div { min-width: 0; }
 .commission-facts dt { color: var(--muted); font-size: 11px; font-weight: 600; margin-bottom: 5px; }
@@ -276,15 +239,14 @@
 .commission-audit-change code { color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .commission-tabs { gap: 4px; }
-  .commission-tabs button { flex-basis: calc(50% - 4px); padding: 10px 8px; }
+  .commission-tabs button { flex-basis: calc(50% - 4px); }
   .commissions .card { padding: 18px 16px; }
   .commissions .form-grid { grid-template-columns: minmax(0, 1fr); }
   .commission-period, .commission-review-item { padding: 14px; }
   .commission-facts { gap: 12px; padding: 14px; }
 }
 
-.commissions button:not([class]) { border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; color: var(--accent-dark); background: var(--card); cursor: pointer; }
-.commissions button:not([class]):hover { border-color: var(--accent); background: var(--blue-bg); }
+.commissions button:not([class]) { cursor: pointer; }
 .commissions .field .toolbar { margin: 0; gap: 8px; }
 .commissions .field .toolbar input { flex: 1 1 200px; width: auto; }
 .commissions .field .toolbar button { flex: 0 0 auto; }
@@ -339,7 +301,6 @@
 .commission-settings-compact .commission-scroll :is(th, td) { padding: 9px 11px; font-size: 12px; }
 .commission-settings-compact .commission-scroll th { font-size: 10px; }
 .commission-settings-compact .commission-scroll td:last-child { width: 1%; white-space: nowrap; }
-.commission-settings-compact .commission-scroll button { min-height: 30px; padding: 5px 10px; font-size: 12px; }
 .commission-compact-empty { margin: 0; padding: 12px 0; color: var(--muted); font-size: 13px; }
 .commission-inline-editor { margin-top: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .commission-inline-editor .commission-inline-editor { background: var(--card); }
@@ -371,5 +332,7 @@
 .commission-workflow-strip b{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#edf3fa;font-size:12px}
 .commission-notice,.payroll-selection{background:#f6f8fc;border:1px solid #d9e2ef;border-radius:8px;padding:16px;margin:12px 0}
 .commission-notice p{margin:6px 0 0}
-.commission-form textarea{min-height:80px;resize:vertical}
+.commission-form textarea{resize:vertical}
 @media(max-width:600px){.commission-workflow-strip{gap:6px}.commission-workflow-strip span{padding:8px;font-size:12px}.commission-workflow-strip b{width:20px;height:20px}}
+
+.commission-workspace { border: 0; margin: 0; padding: 0; min-width: 0; }

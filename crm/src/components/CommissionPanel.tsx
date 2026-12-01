@@ -1,5 +1,5 @@
-import { useCommissionPreference } from '../lib/commissionWorkflow';
 import type { ReactNode } from 'react';
+import { useCommissionPreference } from '../lib/commissionWorkflow';
 import './CommissionPanel.css';
 
 /** One disclosure style across the entire commission workspace. Native details
