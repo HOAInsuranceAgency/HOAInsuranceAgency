@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { commissionPolicy } from './commissionFixtures';
 import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, type IntakeSettlement } from '../../../shared/commissionIntake';
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
-import type { CommissionRunWorkspace } from '../../../shared/commissionRun';
+import type { CommissionRunWorkspace, CommissionRunReceiptPage } from '../../../shared/commissionRun';
+import { receiptEarningId } from '../../../shared/commissionExceptions';
 import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
 import type { Change, Transaction } from '../../amplify/functions/commissions/store';
@@ -313,4 +314,54 @@ it('fails closed when a batched authoritative settlement is missing or belongs t
   seed('INTAKE_SETTLEMENTS#source',{id:'receipt-other'});
   seed('INTAKE_SETTLEMENT',{...get('INTAKE_SETTLEMENT','receipt-source'),id:'receipt-other',intakeId:'other',status:'POSTED'});
   await expect(workspace()).rejects.toThrow('references require repair');
+});
+
+it('browses posted unpaid receipts independently of approval scope in bounded pages',async()=>{
+  for(let i=0;i<103;i++)historicalSource('history-'+String(i).padStart(3,'0'));
+  h.page.mockImplementation(async(kind,cursor,limit)=>{
+    const all=list(kind).sort((a,b)=>a.id.localeCompare(b.id)),start=Number(cursor??0),items=all.slice(start,start+limit);
+    return {items,...(start+limit<all.length?{cursor:String(start+limit)}:{})};
+  });
+  const seen:string[]=[];let cursor:string|undefined;
+  do {
+    h.getMany.mockClear();
+    const result=await call('commissionRunReceiptChoices',cursor?{cursor}:{}) as CommissionRunReceiptPage;
+    expect(result.choices.length).toBeLessThanOrEqual(25);
+    expect(h.getMany.mock.calls.filter(([refs])=>refs.some((r:any)=>r.kind==='STATEMENT_INTAKE')).every(([refs])=>refs.length<=25)).toBe(true);
+    seen.push(...result.choices.map(r=>r.id));cursor=result.cursor;
+  } while(cursor);
+  expect(new Set(seen).size).toBe(104);expect(seen).toContain('receipt-history-102');
+  expect(h.page.mock.calls.every(([kind,,limit])=>kind==='INTAKE_SETTLEMENT'&&limit===25)).toBe(true);
+  expect(h.list.mock.calls.some(([kind])=>['POLICY','STATEMENT_INTAKE','INTAKE_SETTLEMENT','BATCH','PAYROLL_CYCLE','EARNING'].includes(kind))).toBe(false);
+  expect(h.commit).not.toHaveBeenCalled();
+  seed('PAYROLL_CYCLE',{...cycle(),id:'2026-12'});
+  expect((await call('commissionRunWorkspace') as CommissionRunWorkspace).sources.map(s=>s.intake.id)).toEqual(['source']);
+  const result=await call('createCommissionSourceRun',{...suggestPayrollDates('2026-11'),reason:'Selected historical receipt',settlementIds:['receipt-history-102'],confirmed:true}) as {id:string};
+  expect(get('PAYROLL_CYCLE',result.id).sourceSettlementIds).toEqual(['receipt-history-102']);
+});
+it('keeps paging past fully reserved or void receipts without treating an empty page as the end',async()=>{
+  historicalSource('reserved');historicalSource('later-unpaid');
+  const p=get('POLICY','p');seed('POLICY',{...p,entries:p.entries.map((e:any)=>e.id==='entry-reserved'?{...e,batchId:'reserved-batch'}:e)});
+  h.page.mockImplementation(async(_kind,cursor)=>cursor?{items:[get('INTAKE_SETTLEMENT','receipt-later-unpaid')]}:{items:[get('INTAKE_SETTLEMENT','receipt-reserved'),{...get('INTAKE_SETTLEMENT','receipt-source'),status:'VOID'}],cursor:'next'});
+  expect(await call('commissionRunReceiptChoices')).toEqual({choices:[],cursor:'next'});
+  expect(await call('commissionRunReceiptChoices',{cursor:'next'})).toMatchObject({choices:[{id:'receipt-later-unpaid',statementReference:'later-unpaid'}]});
+});
+it('offers a shared receipt while any employee portion is unpaid and removes it when all portions are reserved',async()=>{
+  historicalSource('shared');
+  const p=get('POLICY','p'),entry=p.entries[0];
+  seed('POLICY',{...p,entries:[{...entry,allocationId:'split'}],allocations:[{id:'split',participants:[{producerId:'producer'},{producerId:'other'}]}]});
+  for(const producerId of ['producer','other'])seed('EARNING',{id:receiptEarningId('p',entry.id,producerId),version:1,policyId:'p',entryId:entry.id,producerId,producerName:producerId,policyNumber:'POL-1',accountName:'Cedar HOA',transaction:'NEW',receivedOn:'2026-11-09',agencyCents:10000,producerBps:1600,amountCents:800,source:'SHARED_RECEIPT',status:'PAYABLE',...(producerId==='producer'?{batchId:'reserved'}:{})});
+  h.page.mockResolvedValue({items:[get('INTAKE_SETTLEMENT','receipt-shared')]});
+  expect((await call('commissionRunReceiptChoices') as CommissionRunReceiptPage).choices.map(r=>r.id)).toEqual(['receipt-shared']);
+  const id=receiptEarningId('p',entry.id,'other');seed('EARNING',{...get('EARNING',id),batchId:'reserved-other'});
+  expect((await call('commissionRunReceiptChoices') as CommissionRunReceiptPage).choices).toEqual([]);
+});
+it('rejects unauthorized receipt browsing and incomplete authoritative page records',async()=>{
+  await expect(call('commissionRunReceiptChoices',{},false)).rejects.toThrow('active Owner');expect(h.page).not.toHaveBeenCalled();
+  historicalSource('posted');h.page.mockResolvedValue({items:[get('INTAKE_SETTLEMENT','receipt-posted')]});
+  records.delete(key('POLICY','p'));
+  await expect(call('commissionRunReceiptChoices')).rejects.toThrow('policy is missing');
+  records.delete(key('STATEMENT_INTAKE','posted'));
+  await expect(call('commissionRunReceiptChoices')).rejects.toThrow('missing its statement');
+  expect(h.commit).not.toHaveBeenCalled();
 });

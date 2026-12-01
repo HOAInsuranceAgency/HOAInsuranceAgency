@@ -20,6 +20,7 @@ import {
   defaultPayrollSettings,
   suggestPayrollDates,
   payrollPreview,
+  payrollDay,
   type PayrollWorkspace,
 } from "../../../shared/commissionPayroll";
 export const previewQuery = new URLSearchParams(location.protocol === 'file:' ? location.hash.slice(1) || location.search : location.search);
@@ -257,6 +258,10 @@ export const commissionAction = async (action: string, input: Record<string, unk
       ],
     });
   if (action === 'getIntakeWorkingDraft' && useIsOwner()) return { draft: null };
+  if (action === 'commissionRunReceiptChoices' && useIsOwner()) {
+    const unpaid=payrollPreview(data.policies,payrollDay(),undefined,data.earnings);
+    return structuredClone({choices:inboxSettlements.filter(r=>r.status!=='VOID'&&(r.status!=='POSTED'||unpaid.some(e=>data.policies.find(p=>p.id===e.policyId)?.entries.some(entry=>entry.id===e.entryId&&r.statementIds.includes(entry.statementId))))).map(r=>({id:r.id,intakeId:r.intakeId,statementReference:inboxSample.reference,reference:r.reference,receivedOn:r.receivedOn,totalCents:r.totalCents,status:r.status}))});
+  }
   if (action === 'commissionRunWorkspace' && useIsOwner()) {
     const cycle=payrollWorkspace.cycles.find(c=>c.id===input.id);
     const rows=cycle?payrollPreview(data.policies,cycle.cutoff,undefined,data.earnings):[];

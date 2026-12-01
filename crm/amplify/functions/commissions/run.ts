@@ -4,7 +4,7 @@ import * as store from './store';
 import { payrollAction, change, condition, assertPaymentReady } from './payroll';
 import { activeIntakeWork, activeSettlementWork, intakeSettlementGroups, mapStatementReads, requireStatementIndexes } from './statement-reads';
 import { statementPostingChanges } from './posting';
-import { workspaceEarnings } from './earnings';
+import { policyReceiptEarnings, workspaceEarnings } from './earnings';
 import { statementIndexWrites } from './statement-index';
 import { approvedPayrollIndexWrites } from './payroll-index';
 import { archiveReport, readReport } from './report-history';
@@ -13,9 +13,9 @@ import { intakeRowsKind, intakeSummary, rowIssues, reservedCents, validateIntake
 import { depositPayrollStatements, type CommissionDeposit } from '../../../../shared/commissionDeposits';
 import { buildPayrollApproval, cyclePayrollRows, payrollPreview, payrollRowKey, validatePayrollCycle, payrollBlockers, payrollCutoffIssue, payrollDay, cycleBatches, type PayrollCycle, type PayrollWorkspace, type PayrollSettings, type PayrollDelivery } from '../../../../shared/commissionPayroll';
 import { type CommissionEarning, type CommissionDeparture, type CommissionAdjustment } from '../../../../shared/commissionExceptions';
-import { normalizePayrollEvent, rowDecisionKey, policyFactKey, runAgencyCents, type CommissionRunState, type CommissionRunPreview, type CommissionRunWorkspace, type RunSource, type RunHold, type PayrollEvent } from '../../../../shared/commissionRun';
+import { normalizePayrollEvent, rowDecisionKey, policyFactKey, runAgencyCents, type CommissionRunState, type CommissionRunPreview, type CommissionRunWorkspace, type CommissionRunReceiptPage, type RunSource, type RunHold, type PayrollEvent } from '../../../../shared/commissionRun';
 
-export const runOperations = new Set(['commissionRunWorkspace', 'createCommissionSourceRun', 'approveCommissionRun', 'holdCommissionRunItem', 'reviewCommissionRowGroup', 'recordCommissionRunEvent']);
+export const runOperations = new Set(['commissionRunWorkspace', 'commissionRunReceiptChoices', 'createCommissionSourceRun', 'approveCommissionRun', 'holdCommissionRunItem', 'reviewCommissionRowGroup', 'recordCommissionRunEvent']);
 const byId = <T extends {id:string}>(rows:T[]) => [...rows].sort((a,b)=>a.id.localeCompare(b.id));
 const postingId = (cycle:PayrollCycle, settlement:RunSource['settlements'][number]) => hash(['monthly-run',cycle.id,cycle.revision,settlement.id,settlement.postedRows]);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
@@ -198,6 +198,7 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
 
 export async function commissionRunAction(event: Event, actor: string, owner: boolean, operation: string, input: store.Data): Promise<unknown> {
   if (!owner) throw new Error('Only the active Owner can manage monthly commission payroll.');
+  if (operation === 'commissionRunReceiptChoices') return receiptChoices(input.cursor);
   if (operation === 'recordCommissionRunEvent') return recordEvent(event,actor,input);
   // Read the reconciliation fence before discovering sources, including newly added receipts.
   const reconciliation = await store.get<{id:string;version:number}>('PAYROLL_STATE','reconciliation');
@@ -269,6 +270,35 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
     return {ok:true,totalCents:approved.totalCents};
   }
   throw new Error('Unknown monthly commission operation.');
+}
+
+/** Browse receipt choices independently of approval scope. One authoritative
+ * settlement page bounds reads even when unpaid history spans many statements. */
+async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage> {
+  const page=await store.page<RunSource['settlements'][number]>('INTAKE_SETTLEMENT',cursor,25);
+  const receipts=page.items.filter(r=>r.status!=='VOID');
+  const intakeIds=[...new Set(receipts.map(r=>r.intakeId))];
+  const intakes=await store.getMany<StatementIntake>(intakeIds.map(id=>({kind:'STATEMENT_INTAKE',id})));
+  if (intakes.length!==intakeIds.length) throw new Error('A receipt is missing its statement. Review the source records.');
+  const posted=receipts.filter(r=>r.status==='POSTED');
+  const postedIntakes=[...new Set(posted.map(r=>r.intakeId))];
+  const rowPages=await mapStatementReads(postedIntakes,id=>store.list<IntakeRow>(intakeRowsKind(id)));
+  const rows=new Map(postedIntakes.map((id,i)=>[id,rowPages[i]]));
+  const policyIds=[...new Set(posted.flatMap(receipt=>receipt.allocations.map(allocation=>{
+    const row=rows.get(receipt.intakeId)?.find(r=>r.id===allocation.rowId);
+    if (!row?.policyId) throw new Error('A posted receipt is missing its reviewed policy row. Review the source records.');
+    return row.policyId;
+  })))];
+  const policies=await store.getMany<CommissionPolicy>(policyIds.map(id=>({kind:'POLICY',id})));
+  if (policies.length!==policyIds.length) throw new Error('A posted receipt policy is missing. Review the source records.');
+  const statementIds=new Set(posted.flatMap(r=>r.statementIds));
+  const scopedPolicies=policies.map(p=>({...p,entries:p.entries.filter(e=>statementIds.has(e.statementId))}));
+  const [earnings,departures]=posted.length?await Promise.all([policyReceiptEarnings(scopedPolicies),store.list<CommissionDeparture>('DEPARTURE')]):[[],[]];
+  const available=payrollPreview(scopedPolicies,payrollDay(),undefined,earnings,departures);
+  const unpaidStatements=new Set(available.flatMap(r=>scopedPolicies.find(p=>p.id===r.policyId)?.entries.filter(e=>e.id===r.entryId).map(e=>e.statementId)??[]));
+  return {choices:receipts.filter(r=>r.status!=='POSTED'||r.statementIds.some(id=>unpaidStatements.has(id))).map(r=>({
+    id:r.id,intakeId:r.intakeId,statementReference:intakes.find(i=>i.id===r.intakeId)!.reference,reference:r.reference,receivedOn:r.receivedOn,totalCents:r.totalCents,status:r.status,
+  })),...(page.cursor?{cursor:page.cursor}:{})};
 }
 
 async function reviewRows(actor: string, input: store.Data, items: RunSource[]) {

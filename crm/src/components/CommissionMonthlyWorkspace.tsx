@@ -3,7 +3,7 @@ import { zipSync } from 'fflate';
 import { batchPaidCents, decimal, type CommissionOverview } from '../../../shared/commissions';
 import { exactPolicyMatches, rowIssues } from '../../../shared/commissionIntake';
 import { payrollDay, suggestPayrollDates, type PayrollCycle } from '../../../shared/commissionPayroll';
-import { changedRunAmounts, currentRun, runSourceCoverage, runAgencyCents, type CommissionRunPreview, type CommissionRunWorkspace, type RunHold } from '../../../shared/commissionRun';
+import { changedRunAmounts, currentRun, runSourceCoverage, runAgencyCents, type CommissionRunPreview, type CommissionRunWorkspace, type CommissionRunReceiptChoice, type CommissionRunReceiptPage, type RunHold } from '../../../shared/commissionRun';
 import { formatUsdCents as money } from '../../../shared/money';
 import { isAuthorizationError } from '../../../shared/authorizationError';
 import { commissionWorkflowAction as action } from '../lib/commissions';
@@ -96,7 +96,7 @@ export default function CommissionMonthlyWorkspace(props:Props) {
     </fieldset>
     {dialog?.kind==='statement'&&<Modal title="Statements & payments · this payroll workspace" onClose={closeDialog} className="monthly-modal modal-form"><CommissionWorkflowContext.Provider value={embedded}><CommissionIntake monthly data={props.data} refreshLedger={refresh} renderPolicySetup={props.renderPolicySetup} onAccessDenied={props.denied}/></CommissionWorkflowContext.Provider></Modal>}
     {dialog?.kind==='calendar'&&<Modal title="Saved payroll schedule & history" onClose={closeDialog} className="monthly-modal modal-form"><CommissionWorkflowContext.Provider value={embedded}><CommissionPayroll owner refreshLedger={refresh} onAccessDenied={props.denied}/></CommissionWorkflowContext.Provider></Modal>}
-    {dialog?.kind==='source-run'&&<Modal title="Create payroll from selected receipts" onClose={closeDialog} className="modal-form"><SourceRunForm workspace={workspace} cycle={cycle} busy={busy} error={error} save={input=>run(async()=>{const result=await action<{id:string}>('createCommissionSourceRun',{...input,confirmed:true});setSelected(result.id);setDialog(null);},'Receipt selection saved. Review the calculated payroll before approving.')}/></Modal>}
+    {dialog?.kind==='source-run'&&<Modal title="Create payroll from selected receipts" onClose={closeDialog} className="modal-form"><SourceRunForm cycle={cycle} busy={busy} error={error} denied={props.denied} save={input=>run(async()=>{const result=await action<{id:string}>('createCommissionSourceRun',{...input,confirmed:true});setSelected(result.id);setDialog(null);},'Receipt selection saved. Review the calculated payroll before approving.')}/></Modal>}
     {dialog?.kind==='hold'&&cycle&&<Modal title="Hold this receipt outside payroll" onClose={closeDialog} className="modal-form">{error&&<p role="alert">{error}</p>}<HoldForm reference={dialog.item.reference} save={reason=>run(async()=>{await action('holdCommissionRunItem',{id:cycle.id,version:workspace.runState?.version??0,kind:dialog.item.kind,itemId:dialog.item.id,sourceVersion:dialog.item.version,reason});setDialog(null);},'Held receipt remains open for a later run.')}/></Modal>}
     {dialog?.kind==='event'&&cycle&&<Modal title={dialog.eventKind==='SUBMISSION'?'Record actual payroll submission':'Record actual employee payment'} onClose={closeDialog} className="modal-form"><EventForm kind={dialog.eventKind} workspace={workspace} cycle={cycle} busy={busy} serverError={error} save={input=>run(async()=>{await action('recordCommissionRunEvent',{...input,id:cycle.id,version:cycle.version,kind:dialog.eventKind,confirmed:true});setDialog(null);},'Actual event recorded against this report revision.')}/></Modal>}
   </section>;
@@ -122,23 +122,33 @@ function GroupReview({group,workspace,data,run,renderPolicySetup,openStatement}:
   </section>;
 }
 
-function SourceRunForm({workspace,cycle,busy,error,save}:{workspace:CommissionRunWorkspace;cycle?:PayrollCycle;busy:boolean;error:string;save:(input:object)=>Promise<void>}) {
+function SourceRunForm({cycle,busy,error,denied,save}:{cycle?:PayrollCycle;busy:boolean;error:string;denied:(error:unknown)=>void;save:(input:object)=>Promise<void>}) {
   const defaults=cycle??suggestPayrollDates(payrollDay().slice(0,7));
   const [dates,setDates]=useState({cutoff:defaults.cutoff,reviewOn:defaults.reviewOn,hrDueOn:defaults.hrDueOn,processingOn:defaults.processingOn,payDate:defaults.payDate});
-  const [selected,setSelected]=useState<string[]>([]),[reason,setReason]=useState('Supplemental commission payroll');
-  useCommissionUnsavedChanges(selected.length>0,{busy});
-  const receipts=workspace.sources.flatMap(source=>source.settlements.filter(r=>r.status!=='VOID'&&(
-    r.status!=='POSTED'||workspace.payroll.availableEarnings?.some(e=>workspace.payroll.sourceLinks?.some(l=>l.policyId===e.policyId&&l.entryId===e.entryId&&r.statementIds.includes(l.statementId)))
-  )).map(receipt=>({source,receipt})));
-  return <form onSubmit={e=>{e.preventDefault();void save({...dates,reason,settlementIds:selected});}}>
+  const [selected,setSelected]=useState<Record<string,CommissionRunReceiptChoice>>({}),[reason,setReason]=useState('Supplemental commission payroll');
+  const [pages,setPages]=useState<(string|undefined)[]>([undefined]);
+  const cursor=pages.at(-1);
+  const resource=useAsyncResource(async()=>{
+    try{return await action<CommissionRunReceiptPage>('commissionRunReceiptChoices',cursor?{cursor}:{});}
+    catch(e){if(isAuthorizationError(e))denied(e);throw e;}
+  },[cursor],{clearDataOnError:()=>true});
+  const receipts=resource.data?.choices??[],chosen=Object.values(selected),loading=resource.loading||resource.refreshing;
+  const unavailable=!!(loading||resource.error||resource.refreshError||!resource.loaded);
+  useCommissionUnsavedChanges(chosen.length>0,{busy});
+  const remove=(id:string)=>setSelected(old=>{const next={...old};delete next[id];return next;});
+  return <form onSubmit={e=>{e.preventDefault();if(!unavailable)void save({...dates,reason,settlementIds:chosen.map(r=>r.id)});}}>
     <p>Select the actual receipts for this run. Saved policy reviews and employee agreements carry forward. Unposted receipts are posted with the final payroll approval.</p>
     {error&&<p role="alert">{error}</p>}
     <label className="field">Run name / reason<Input required value={reason} onChange={e=>setReason(e.target.value)}/></label>
-    {!receipts.length&&<p>No unpaid receipts are available. Add a statement and its actual payment first.</p>}
-    {receipts.map(({source,receipt:r})=><label className="monthly-confirm" key={r.id}><Input type="checkbox" checked={selected.includes(r.id)} disabled={r.receivedOn>dates.cutoff} onChange={e=>setSelected(old=>e.target.checked?[...old,r.id]:old.filter(id=>id!==r.id))}/>{source.intake.reference} · {r.reference} · {money(r.totalCents)} · received {r.receivedOn}{r.receivedOn>dates.cutoff?' · after cutoff':''}</label>)}
+    {(resource.error||resource.refreshError)&&<p role="alert">{resource.error||resource.refreshError} <Button type="button" onClick={()=>void resource.refetch()}>Retry receipt choices</Button></p>}
+    {loading&&<p role="status">Loading receipt choices…</p>}
+    {!unavailable&&!receipts.length&&<p>No unpaid receipts on this page. {resource.data?.cursor?'Continue to the next page to check more receipts.':'Add a statement and its actual payment if needed.'}</p>}
+    {receipts.map(r=><label className="monthly-confirm" key={r.id}><Input type="checkbox" checked={!!selected[r.id]} disabled={busy||unavailable||r.receivedOn>dates.cutoff||(!selected[r.id]&&chosen.length>=50)} onChange={e=>e.target.checked?setSelected(old=>({...old,[r.id]:r})):remove(r.id)}/>{r.statementReference} · {r.reference} · {money(r.totalCents)} · received {r.receivedOn}{r.receivedOn>dates.cutoff?' · after cutoff':''}</label>)}
+    <div className="monthly-actions"><Button type="button" disabled={busy||loading||pages.length===1} onClick={()=>setPages(old=>old.slice(0,-1))}>Previous receipt page</Button><span>Receipt page {pages.length}</span><Button type="button" disabled={busy||unavailable||!resource.data?.cursor} onClick={()=>setPages(old=>[...old,resource.data!.cursor])}>Next receipt page</Button></div>
+    {!!chosen.length&&<section aria-label="Selected receipts"><h4>{chosen.length} selected receipts</h4>{chosen.map(r=><p key={r.id}>{r.statementReference} · {r.reference} · {money(r.totalCents)} <Button type="button" disabled={busy} onClick={()=>remove(r.id)}>Remove {r.reference}</Button></p>)}</section>}
     <p>Payroll dates are carried from {cycle?'the selected run':'the saved monthly schedule'}. Review them for this payment.</p>
-    <div className="form-grid">{([['cutoff','Receipts through'],['reviewOn','Review date'],['hrDueOn','Payroll handoff date'],['processingOn','Processing date'],['payDate','Pay date']] as const).map(([key,label])=><label className="field" key={key}>{label}<Input type="date" required value={dates[key]} onChange={e=>{setDates(old=>({...old,[key]:e.target.value}));if(key==='cutoff')setSelected([]);}}/></label>)}</div>
-    <Button type="submit" variant="primary" disabled={busy||!selected.length||!reason.trim()}>Review payroll for selected receipts</Button>
+    <div className="form-grid">{([['cutoff','Receipts through'],['reviewOn','Review date'],['hrDueOn','Payroll handoff date'],['processingOn','Processing date'],['payDate','Pay date']] as const).map(([key,label])=><label className="field" key={key}>{label}<Input type="date" required value={dates[key]} onChange={e=>{setDates(old=>({...old,[key]:e.target.value}));if(key==='cutoff')setSelected({});}}/></label>)}</div>
+    <Button type="submit" variant="primary" disabled={busy||unavailable||!chosen.length||!reason.trim()}>Review payroll for selected receipts</Button>
   </form>;
 }
 
