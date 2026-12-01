@@ -1,0 +1,87 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import {fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {suggestPayrollDates,type PayrollCycle} from '../../../shared/commissionPayroll';
+import type {CommissionRunWorkspace} from '../../../shared/commissionRun';
+import type {CommissionOverview} from '../../../shared/commissions';
+import {commissionPolicy} from '../test/commissionFixtures';
+const h=vi.hoisted(()=>({action:vi.fn(),denied:vi.fn()}));
+vi.mock('../lib/commissions',()=>({commissionWorkflowAction:h.action}));
+vi.mock('../lib/client',()=>({friendlyError:(e:Error)=>e.message}));
+vi.mock('../lib/commissionEditProtection',()=>({useCommissionUnsavedChanges:vi.fn(),useEditProtection:()=>({requestLeave:(f:()=>void)=>f()})}));
+vi.mock('./CommissionIntake',()=>({default:({refreshLedger}:{refreshLedger:()=>Promise<void>})=><button onClick={()=>void refreshLedger()}>Refresh source records</button>}));
+vi.mock('./CommissionPayroll',()=>({default:()=> <p>Calendar editor</p>}));
+vi.mock('./CommissionReferenceField',()=>({default:({label,value,change}:{label:string;value:string;change:(v:string)=>void})=><label>{label}<input value={value} onChange={e=>change(e.target.value)}/></label>}));
+import CommissionMonthlyWorkspace from './CommissionMonthlyWorkspace';
+let w:CommissionRunWorkspace;
+const cycle=():PayrollCycle=>({...suggestPayrollDates('2026-11'),version:1,revision:1,status:'OPEN',batchIds:[],totalCents:0});
+const data={policies:[commissionPolicy()]} as CommissionOverview;
+const renderWorkspace=()=>render(<CommissionMonthlyWorkspace data={data} refresh={async()=>{}} denied={h.denied} renderPolicySetup={()=>null}/>);
+beforeEach(()=>{
+  vi.clearAllMocks();localStorage.clear();
+  w={payroll:{owner:true,environment:'local',cycles:[cycle()],batches:[],deliveries:[],reports:[],settings:{id:'payroll',version:1,enabled:false,hrRecipient:'hr@example.invalid',reviewRecipient:'owner@example.invalid'}},sources:[],deposits:[],events:[],groups:[],
+    preview:{cycleId:'2026-11',token:'first',totalCents:2400,agencyCents:15000,employees:[{id:'producer',name:'Avery',amountCents:2400}],calculations:[],issues:[],held:[],pendingCount:1}};
+  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):{ok:true});
+});
+it('uses the sole saved run and one explicit approval, without automatically downloading or sending',async()=>{
+  renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
+  const approve=screen.getByRole('button',{name:'Approve $24.00 & prepare payroll report'});
+  expect(approve).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed the employee/}));fireEvent.click(approve);
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approveCommissionRun',{id:'2026-11',token:'first',closeToday:false,confirmed:true}));
+  expect(h.action.mock.calls.map(c=>c[0])).not.toContain('downloadPayrollCycle');
+});
+it('leaves multiple open runs for the Owner to choose',async()=>{
+  w.payroll.cycles.push({...cycle(),id:'2026-12'});w.preview=undefined;
+  renderWorkspace();await screen.findByText('Choose a payroll run');
+  expect(h.action.mock.calls.every(c=>c[0]!=='commissionRunWorkspace'||!c[1].id)).toBe(true);
+  fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-12'}});
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-12',closeToday:false}));
+});
+it('shows changed totals and binds the existing final confirmation to the new records',async()=>{
+  renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
+  fireEvent.click(screen.getByRole('button',{name:'Add statements & payments'}));
+  w.preview={...w.preview!,token:'second',totalCents:3000,employees:[{id:'producer',name:'Avery',amountCents:3000}]};
+  fireEvent.click(screen.getByRole('button',{name:'Refresh source records'}));
+  await screen.findByText('Review changes before continuing');
+  expect(screen.getByText(/\$24.00 →/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed the employee/}));
+  fireEvent.click(screen.getByRole('button',{name:'Approve $30.00 & prepare payroll report'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approveCommissionRun',expect.objectContaining({token:'second'})));
+});
+function approved(){
+  const c=w.payroll.cycles[0];c.status='APPROVED';c.totalCents=2400;c.batchIds=['b'];w.preview=undefined;
+  w.payroll.batches=[{id:'b',version:1,cycleId:c.id,cycleRevision:1,producerId:'producer',producerName:'Avery',cutoff:c.cutoff,payDate:c.payDate,status:'APPROVED',totalCents:2400,lines:[]}];
+  w.payroll.reports=[{id:'report',cycleId:c.id,revision:1,totalCents:2400,createdAt:'2026-11-21T12:00:00Z',createdBy:'owner',contentHash:'hash'}];
+}
+it('does not default an actual payment date or amount from the schedule',async()=>{
+  approved();renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  expect(screen.getByLabelText('Actual payment date')).toHaveValue('');
+  expect(screen.getByLabelText('Amount actually paid ($)')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Actual payment date'),{target:{value:'2026-11-30'}});
+  fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'24.00'}});
+  fireEvent.change(screen.getByLabelText('Employee payment confirmation reference'),{target:{value:'Bank confirmation 41'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm actual employee payment'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('recordCommissionRunEvent',expect.objectContaining({kind:'PAYMENT',occurredOn:'2026-11-30',amountCents:2400,reportHash:'hash',reference:'Bank confirmation 41'})));
+});
+it('carries an applicable sent report into submission without reentering its date',async()=>{
+  approved();w.payroll.deliveries=[{id:'sent',version:2,cycleId:'2026-11',cycleRevision:1,reportType:'PAYROLL',status:'SENT',recipient:'hr@example.invalid',subject:'November payroll',text:'',createdAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-25T14:01:00Z',reportHash:'hash'}];
+  renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record actual submission'}));
+  fireEvent.change(screen.getByLabelText('Existing submission evidence'),{target:{value:'sent'}});
+  expect(screen.getByLabelText('Actual submission date')).toHaveValue('2026-11-25');
+  expect(screen.getByLabelText('Actual submission date')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm actual submission'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('recordCommissionRunEvent',expect.objectContaining({deliveryId:'sent',deliveryVersion:2,reportHash:'hash'})));
+});
+it('shows an invalid payment amount as a recoverable error',async()=>{
+  approved();renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  fireEvent.change(screen.getByLabelText('Actual payment date'),{target:{value:'2026-11-30'}});
+  fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'abc'}});
+  fireEvent.change(screen.getByLabelText('Employee payment confirmation reference'),{target:{value:'Bank confirmation'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm actual employee payment'}));
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(h.action.mock.calls.some(c=>c[0]==='recordCommissionRunEvent')).toBe(false);
+});
+it('fails closed on a rejected workspace read',async()=>{
+  h.action.mockRejectedValue(new Error('Access denied'));renderWorkspace();await screen.findByRole('alert');
+  expect(screen.queryByText('Proposed employee commission')).not.toBeInTheDocument();
+});

@@ -1,4 +1,5 @@
 import { sendCrmWrite } from '../live-write';
+import { runOperations, commissionRunAction } from './run';
 import { registerLegacyIpfsCollection } from './ipfs-registration';
 import { ipfsBrokerReceiptWrites } from '../broker-fees/ipfsRemittances';
 import { policyReceiptEarnings, workspaceEarnings } from "./earnings";
@@ -211,6 +212,7 @@ export async function handler(event: Event) {
       };
     }
     const operation = required(args.operation, 'an operation');
+    if (runOperations.has(operation)) return await commissionRunAction(event, actor, role === 'OWNER', operation, input);
     if (depositOperations.has(operation)) return await depositAction(actor, operation, input);
     if (intakeOperations.has(operation)) return await intakeAction(event, actor, operation, input);
     if (exceptionOperations.has(operation)) return await exceptionAction(actor, operation, input);

@@ -4,8 +4,8 @@ This release brings the commission workflow tested on staging into the current m
 
 ## Workflow
 
-- Work queue identifies the next review action. Guided workflow follows a statement from import through employee payment without requiring separate reconciliation and payroll tabs.
-- Saved carrier mappings, exact policy matches and payment allocations can be suggested. A person confirms source values, eligibility, matching, posting, payroll approval and payment.
+- Monthly payroll is the default Owner workspace: add statements and payments, review decisions and calculations, then approve and export. Statement editing opens inside this workspace. History, ledger and exceptional setup remain available.
+- Saved carrier mappings, exact policy matches and full-payment allocations are proposed from CRM records. Review grouped exceptions once. One version-bound monthly approval posts receipts and freezes payroll atomically. Recording actual submission and employee payment remain separate evidence-based actions.
 - A carrier deposit can be recorded before its remittance arrives. Matching carries the bank date, amount, reference and evidence into the selected statement. One deposit can match one statement, including a partial payment; deposits spanning several statements remain unresolved.
 - Payroll uses actual receipt dates for carrier commissions and IPFS fees. Owners enter expected IPFS fees and reconcile remittances under **IPFS fees**. Payroll applies each eligible producer's approved share and rate and retains the fee source in earnings, batches and reports.
 - Plans, effective employee assignments, shared commissions, departure reviews, adjustments and archived reports remain available to authorized Owners. Producer views retain their restricted scope.
@@ -23,8 +23,8 @@ Merging main triggers the configured production builds. Keep the pull request un
 
 1. Create a fictional carrier, account, policy and documented employee agreement at 10%. Upload a statement containing $1,000 and $500 commission rows for that policy, with a $1,500 control total. Confirm suggested mappings and matches. Verify currency formatting and a clear next action after each save.
 2. Leave one row or historical agreement unresolved. Verify the exact issue is visible and posting is blocked. Resolve it with evidence and explicit confirmation; verify no earnings exist before payment is posted.
-3. Record one $1,500 carrier payment with a unique TEST bank reference and the actual test receipt date. Confirm allocation and post. Verify $1,500 agency receipts and $150 employee earnings, without duplication when reopened.
-4. Follow Review payroll. Verify the statement's exact earnings are suggested and previously paid earnings cannot be selected. A future cutoff must explain when approval becomes available. A valid cutoff includes receipts on the cutoff date.
+3. Record one $1,500 carrier payment with a unique TEST bank reference and the actual test receipt date. Return to monthly review. Verify $1,500 proposed agency receipts and $150 proposed employee earnings without a separate allocation or posting step.
+4. Select the saved monthly payroll run. Verify the statement's exact earnings are suggested and previously paid earnings cannot be selected. A future cutoff must explain when approval becomes available. A valid cutoff includes receipts on the cutoff date.
 5. Confirm and approve a fictional unpaid payroll cycle. Inspect its archived report, then record supported fictional partial employee payments totaling $150. Verify outstanding balances fall to zero and the workflow shows Complete.
 6. For a separate fictional bank deposit, record it before uploading remittance. Verify it remains Awaiting remittance and blocks relevant payroll until resolved. Select a suggested statement and confirm; the bank details must carry forward without re-entry.
 7. Verify duplicate references, stale versions, ambiguous mappings, excessive allocations and incomplete reconciliation fail without partial financial writes. A noncommission deposit requires an explicit reason and confirmation; it must create no employee earnings.
@@ -87,7 +87,7 @@ Regression checks use fictional rows and policy identities only. No source PDFs,
 
 Existing CRM policy adoption now displays the account first-bind editor even when a Standard/GIM classification is already saved. Missing history, a Never bound flag on the existing policy's account, or a first-bind date later than the policy bind opens the correction form and prevents repeated save attempts. The Owner supplies the original date and evidence; the policy bind date is not silently copied into account history. Saving the correction preserves the in-progress policy fields and clears the prior confirmation for a fresh review.
 
-Historical policy adoption also offers an explicit **Track this policy using actual receipts only** choice. It creates receipt-only terms in that policy snapshot and records the choice in migration evidence, leaving the carrier's saved arrangements and every other policy unchanged. The choice requires confirmation; producer agreements, original account history, term validation, access control and concurrent-version checks still apply. Receipt posting and payroll retain their separate human approvals.
+Historical policy adoption also offers an explicit **Track this policy using actual receipts only** choice. It creates receipt-only terms in that policy snapshot and records the choice in migration evidence, leaving the carrier's saved arrangements and every other policy unchanged. The choice requires confirmation; producer agreements, original account history, term validation, access control and concurrent-version checks still apply. The monthly path combines posting and payroll in one human confirmation; historical corrections retain their separate review.
 
 
 ### Original documents, saved references and optional production splits
@@ -99,3 +99,18 @@ Reference fields offer saved agreement references and, when applicable, account/
 Shared-production allocations are optional exceptions. Single-producer policies already use their saved rates. The allocation screen requires an explicit split purpose, explains that policy share and plan rate multiply, and displays the effective percentage for existing splits. Opening an exception with a preselected policy no longer creates a false unsaved-change warning. Posted earnings remain immutable; historical corrections use the existing reviewed adjustment workflow.
 
 Check with fictional records: navigate between steps without requesting an original (no file request or download); explicitly preview a PDF and verify inline headers; choose scoped saved references and verify no foreign policy documents appear; open an ordinary policy without creating a split; verify a 20% production share at a 20% employee rate displays 4%; and confirm a posted earning correction requires separate review and approval.
+
+
+## Unified monthly workspace acceptance
+
+1. A sole open run is selected automatically; multiple open runs require a choice. Saved dates and unpaid earnings carry forward. Add a second statement and verify its eligible unpaid receipt enters the same run.
+2. Group decisions require the same carrier, source policy number and term. Confirmed aliases remain suggestions and stop applying when policy terms or compensation facts change.
+3. Full payments use the remaining reviewed balance. Partial/net payments retain an optional allocation editor; saving there returns to monthly approval without posting separately.
+4. Hold an incomplete receipt with a reason. Its version is checked on approval, and it appears in the frozen summary without entering employee totals. Other ready receipts can proceed.
+5. Change a reviewed source, policy, receipt or cutoff. The token must invalidate, employee amount changes must display, and a fresh final confirmation is required. Future cutoffs cannot close; today can be explicitly closed.
+6. Approve once. Receipt postings, earnings, batches and the frozen report must commit together. Duplicate references, stale records, concurrent arrivals, empty runs and oversized transactions fail closed. Large runs can hold receipts for a supplement or use existing statement posting first.
+7. Download and submit the approved package through the payroll process, then record the actual submission date/evidence or select a matching sent delivery. Submission does not mark payment. Later receipts require a supplement after submission.
+8. Record actual employee payment dates, amounts and evidence. Repeated identical events are idempotent; reused references with different facts fail. Partial payments reduce the balance; the approved report remains unchanged.
+9. Open and navigate statements without requesting an original: no file download should occur. Originals and reports download only on an explicit action. Report emails and the scheduler remain disabled.
+
+Only fictional fixtures belong in source control. Historical replay input and evidence remain private, outside Git. Staging publication does not authorize production deployment or live financial-record changes.

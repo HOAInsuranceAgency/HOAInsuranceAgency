@@ -111,6 +111,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
   const id = required(input.id, 'a payroll month');
   const cycle = await store.get<PayrollCycle>('PAYROLL_CYCLE', id);
   if (operation === 'savePayrollCycle') {
+    if (input.cutoffClosedAt !== undefined) throw new Error('Close today’s receipt scope through the reviewed monthly workspace.');
     version(input, cycle);
     if (cycle && !['OPEN', 'CANCELLED'].includes(cycle.status)) throw new Error('Approved payroll dates are frozen.');
     if (cycle?.status === 'OPEN' && (await store.get('PAYROLL_DELIVERY', `${id}:${cycle.revision}:REVIEW`))) throw new Error('A review notice already exists. Keep these dates or cancel this cycle.');
@@ -206,6 +207,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     return { ok: true };
   }
   if (operation === 'cancelPayrollCycle' || operation === 'reopenPayrollCycle') {
+    if (cycle.submittedOn) throw new Error('This report was submitted. Keep its history and create a supplemental run.');
     const reopen = operation === 'reopenPayrollCycle';
     if (reopen && cycle.status !== 'APPROVED') throw new Error('Only an approved, unpaid cycle can be revised.');
     if (!['OPEN', 'APPROVED'].includes(cycle.status)) throw new Error('This cycle cannot be cancelled.');

@@ -498,3 +498,14 @@ it("lets existing imports exclude selected non-transaction rows with an explanat
     confirmed:true,rows:[expect.objectContaining({id:'old-summary',deleted:true,note:'Statement total, not another receipt'})]
   })));
 });
+it('returns to the monthly review without a separate posting step', async () => {
+  const navigate = vi.fn();
+  const receipt = {id:'receipt',version:1,intakeId:'inbox',reference:'BANK-1',receivedOn:'2026-10-03',totalCents:10000,status:'RECORDED',allocations:[],postedRows:[],statementIds:[],evidence:'Bank record'};
+  h.action.mockImplementation(async op => op === 'intakeWorkspace' ? {intakes:[intake],settlements:[receipt],templates:[]} : op === 'getStatementIntake' ? {intake:{...intake,needsReview:0},rows:[{...row,reviewStatus:'ELIGIBLE'}],settlements:[receipt]} : {ok:true});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox',cycleId:'2026-10'},navigate}}><CommissionIntake monthly data={data} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/></CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Review monthly payroll'}));
+  expect(navigate).toHaveBeenCalledWith({tab:'payroll',cycleId:'2026-10'});
+  expect(screen.queryByRole('button',{name:'Confirm allocation & post earnings'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Source rows'})).toBeInTheDocument();
+  expect(h.action.mock.calls.some(([op])=>['allocateIntakeSettlement','postIntakeSettlement','approveCommissionRun'].includes(op))).toBe(false);
+});

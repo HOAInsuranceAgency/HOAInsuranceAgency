@@ -28,6 +28,7 @@ export async function statementPostingChanges(
   actor: string,
   previous?: CommissionStatement,
   review?: { policyVersions: Record<string, number>; calculations: ReturnType<typeof assertStatementPostingPlan>['calculations'] },
+  snapshot?: { policies: CommissionPolicy[]; earnings: CommissionEarning[] },
 ) {
   // Fence approvals before discovering any cycle that needs a hold.
   const reconciliation = await store.get("PAYROLL_STATE", "reconciliation");
@@ -40,12 +41,12 @@ export async function statementPostingChanges(
   for (const line of statement.lines) {
     const original =
       originals.get(line.policyId) ??
-      (await store.get<CommissionPolicy>("POLICY", line.policyId));
+      (snapshot ? snapshot.policies.find(p => p.id === line.policyId) : await store.get<CommissionPolicy>("POLICY", line.policyId));
     if (!original || original.carrierId !== statement.carrierId)
       throw new Error("A policy match is no longer available.");
     if (review && review.policyVersions[original.id] !== original.version)
       throw new Error('Commission terms changed after review. Refresh and review the remaining settlement before posting.');
-    if (!originals.has(original.id)) earnings.push(...await policyReceiptEarnings([original]));
+    if (!originals.has(original.id)) earnings.push(...(snapshot ? snapshot.earnings.filter(e => e.policyId === original.id) : await policyReceiptEarnings([original])));
     originals.set(original.id, original);
     updated.set(
       original.id,
