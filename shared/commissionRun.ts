@@ -1,4 +1,4 @@
-import type { CommissionPolicy } from './commissions';
+import { sum, type CommissionPolicy } from './commissions';
 import type { IntakeRow, IntakeSettlement, StatementIntake } from './commissionIntake';
 import type { CommissionDeposit } from './commissionDeposits';
 import type { PayrollCycle, PayrollWorkspace } from './commissionPayroll';
@@ -27,6 +27,12 @@ export interface CommissionRunPreview {
   calculations: RunCalculation[];
   issues: { message: string; intakeId?: string; settlementId?: string; depositId?: string }[];
   held: RunHold[]; pendingCount: number;
+}
+
+/** Shared employee allocations represent one agency receipt. Compensation-only
+ * adjustments must never replace that receipt's amount in the deduplicated total. */
+export function runAgencyCents(rows: Pick<RunCalculation, 'policyId' | 'entryId' | 'agencyCents' | 'source'>[]) {
+  return sum([...new Map(rows.filter(row => row.source !== 'ADJUSTMENT').map(row => [row.policyId+'|'+row.entryId,row.agencyCents])).values()]);
 }
 export interface PayrollEvent {
   id: string; version: number; cycleId: string; revision: number; reportHash: string;

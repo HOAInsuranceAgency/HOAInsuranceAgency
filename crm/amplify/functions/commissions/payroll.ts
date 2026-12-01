@@ -33,7 +33,7 @@ function preview(cycle: PayrollCycle, policies: CommissionPolicy[], settings: Pa
   return { token, rows, blockers: [...(payrollCutoffIssue(cycle) ? [payrollCutoffIssue(cycle)] : []), ...payrollBlockers(cycle, policies, statements, earnings, departures), ...adjustments.filter(a=>a.status==='DRAFT'&&a.adjustmentType==='UNPAID_CORRECTION'&&a.effectiveOn<=cycle.payDate&&(!cycle.producerIds||cycle.producerIds.includes(a.producerId))).map(a=>'Resolve unpaid compensation correction '+a.id+' before payroll approval.')], totalCents: sum(rows.map(r => r.amountCents)), entryCount: rows.length, employees: [...new Set(rows.map(r => r.producerId))].map(producerId => ({ producerId, name: rows.find(r => r.producerId === producerId)!.producerName, amountCents: sum(rows.filter(r => r.producerId === producerId).map(r => r.amountCents)) })) };
 }
 
-function assertPaymentReady(cycle: PayrollCycle, batches: CommissionBatch[]) {
+export function assertPaymentReady(cycle: PayrollCycle, batches: CommissionBatch[]) {
   if (cycle.reviewRequired && !batches.some(b => batchPaidCents(b) > 0)) throw new Error(cycle.reviewRequired);
 }
 

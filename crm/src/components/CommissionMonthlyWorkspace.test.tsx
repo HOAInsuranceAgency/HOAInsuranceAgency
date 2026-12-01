@@ -143,3 +143,27 @@ it('does not count unrelated unposted receipts as work for an earnings-only run'
   await waitFor(()=>expect(screen.getByText('0 included statements · 0 unposted receipts · 0 held items')).toBeInTheDocument());
   expect(screen.getByText('Outside this payroll (1 statements)')).toBeInTheDocument();
 });
+
+it('shows the approved agency receipt total separately from compensation adjustments',async()=>{
+  approved();
+  const line={policyId:'p',entryId:'receipt',policyNumber:'POL-1',accountName:'Cedar HOA',receivedOn:'2026-11-09',agencyCents:15000,producerBps:1600,amountCents:2400};
+  w.payroll.batches[0].lines=[line,{...line,earningId:'extra',source:'ADJUSTMENT',agencyCents:0,amountCents:400}];
+  w.payroll.batches[0].totalCents=2800;w.payroll.cycles[0].totalCents=2800;
+  renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});
+  await waitFor(()=>expect(screen.getByText('Agency receipts represented').parentElement).toHaveTextContent('$150.00'));
+  expect(screen.getByText('Approved employee commission').parentElement).toHaveTextContent('$28.00');
+});
+it('routes flagged source values to the statement editor instead of clearing warnings with group confirmation',async()=>{
+  w.sources=[{intake:{id:'source',version:1,carrierId:'c',carrierName:'Carrier',reference:'Fictional source',source:'statements/source',filename:'fictional.csv',fileHash:'hash',documentReceivedOn:'2026-11-09',totalCents:15000,status:'OPEN',rowCount:1,rowTotalCents:15000,postedCents:0,needsReview:1,unmatched:0,completedRows:0,createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'},
+    rows:[{id:'row',version:1,intakeId:'source',policyId:'p',policyNumber:'POL-1',lineRef:'line-1',effectiveDate:'',agencyCents:15000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0,importIssue:'Invalid effective date: 02/30/26'}],
+    settlements:[{id:'receipt',version:1,intakeId:'source',carrierId:'c',reference:'Fictional receipt',receivedOn:'2026-11-09',totalCents:15000,settlementType:'DEPOSIT',evidence:'Bank receipt',status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'}]}];
+  w.groups=[{key:'group',carrierId:'c',token:'rows',rows:[{intakeId:'source',rowId:'row'}]}];
+  renderWorkspace();await screen.findByText(/Resolve import warnings in the statement editor/);
+  await waitFor(()=>expect(screen.getByLabelText('Employee eligibility')).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('Employee eligibility'),{target:{value:'ELIGIBLE'}});
+  expect(screen.getByRole('button',{name:'Confirm match & eligibility for 1 row'})).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Invalid effective date: 02/30/26');
+  fireEvent.click(screen.getByRole('button',{name:'Review source warning'}));
+  expect(await screen.findByRole('button',{name:'Refresh source records'})).toBeInTheDocument();
+  expect(h.action.mock.calls.some(([op])=>op==='reviewCommissionRowGroup')).toBe(false);
+});
