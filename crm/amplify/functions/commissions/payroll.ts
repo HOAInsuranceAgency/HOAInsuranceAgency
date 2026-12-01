@@ -231,6 +231,10 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const ids = new Set(cycle.batchIds);
     const archive = cycle.status === 'APPROVED' && !await readReport(id, cycle.revision) ? await archiveReport({ ...cycle, reviewRequired: undefined }, batches, cycle.approvedBy ?? actor) : [];
     const next: PayrollCycle = reopen ? { ...validatePayrollCycle(cycle), revision: cycle.revision + 1, replacesRevision: cycle.revision, correctionReason: reason, ...(input.hrHeld === true ? { hrHeldAt: new Date().toISOString(), hrHeldBy: actor } : {}) } : { ...cycle, status: 'CANCELLED', cancellationReason: reason };
+    if (reopen && cycle.sourceSettlementIds) {
+      next.sourceSettlementIds = cycle.sourceSettlementIds;
+      delete next.selectedEarningKeys;
+    }
     await store.commit([...earnings.map(e=>{const {batchId:_batch,...rest}=e;return change('EARNING',rest,e);}),...policies.map(p => change('POLICY', { ...p, entries: p.entries.map(e => { if (!e.batchId || !ids.has(e.batchId)) return e; const { batchId: _id, ...entry } = e; return entry; }) }, p)), ...batches.map(b => change('BATCH', { ...b, status: 'CANCELLED', reference: reason }, b)), change('PAYROLL_CYCLE', next, cycle), ...archive], actor, [reopen && delivery ? condition('PAYROLL_DELIVERY', delivery) : noSend]);
     return { ok: true };
   }
