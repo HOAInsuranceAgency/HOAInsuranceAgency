@@ -191,8 +191,8 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const submissionWrites: store.Change[] = [];
     if (!cycle.submittedOn) {
       if (delivery?.status !== 'SENT' || delivery.reportType !== 'PAYROLL' || delivery.cycleId !== id || delivery.cycleRevision !== cycle.revision || delivery.reportHash !== report.contentHash) throw new Error('Replace an unsubmitted report with a fresh approval instead.');
-      const occurredOn = payrollSentDay(delivery);
-      if (!occurredOn) throw new Error('Record this report’s actual submission date before releasing the hold. The original email sent date is unavailable.');
+      const occurredOn = payrollSentDay(delivery) ?? (input.submissionDateConfirmed === true ? day(input.submissionDate) : undefined);
+      if (!occurredOn) throw new Error('Confirm the actual sent date from the original message in this hold review. The original email timestamp is unavailable.');
       if (occurredOn > payrollDay()) throw new Error('Record the actual submission only after it occurs.');
       const reference = 'CRM sent payroll report: ' + delivery.id;
       const eventId = createHash('sha256').update(JSON.stringify(['SUBMISSION', reference.trim().toLowerCase()])).digest('hex');
