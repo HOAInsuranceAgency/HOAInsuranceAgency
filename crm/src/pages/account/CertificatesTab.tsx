@@ -27,6 +27,7 @@ import FilePreviewModal from "../../components/FilePreview";
 import { SaveStatus, useSaveStatus } from "../../components/SaveStatus";
 import { useFormState } from "../../lib/useFormState";
 import BusinessDraftButton from "../../components/BusinessDraftButton";
+import { acord25CoverageRows } from "../../lib/acord25Coverage";
 
 export function CertificatesTab(props: Parameters<typeof CertificatesTabContent>[0]) {
   return <CertificatesTabContent key={`${props.account.id}:${props.sourceCommunicationId ?? ""}`} {...props} />;
@@ -113,6 +114,7 @@ function CertificatesTabContent({
     const submitted = form;
     await issueStatus.run(async () => {
       setError("");
+      acord25CoverageRows(policies.filter((p) => submitted.selectedPolicies.includes(p.id)));
       const { data: reserved, errors: reserveErrors } = await client.mutations.reserveCertificateNumber();
       if (reserveErrors?.length) throw new Error(reserveErrors[0].message);
       const body = typeof reserved === "string" ? JSON.parse(reserved) : reserved;
