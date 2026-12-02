@@ -99,6 +99,20 @@ it.each(['missing sent date','future sent date','changed revision','changed deli
   expect(get('PAYROLL_CYCLE',c.id).submittedOn).toBeUndefined();
   expect(list('PAYROLL_EVENT#'+c.id)).toEqual([]);expect(list('PAYROLL_EVENT_REFERENCE')).toEqual([]);
 });
+it('releases a legacy emailed hold using an explicitly confirmed actual sent date in the same save',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  seed('PAYROLL_CYCLE',{...c,reviewRequired:'Documentation review'});
+  seed('PAYROLL_DELIVERY',{id:c.id+':1:PAYROLL',version:1,cycleId:c.id,cycleRevision:1,reportType:'PAYROLL',status:'SENT',reportHash:report.contentHash,updatedAt:'2026-11-30T14:00:00Z'});
+  const input={id:c.id,version:c.version,reportHash:report.contentHash,reason:'Reviewed original sent message and HR confirmed unchanged report',confirmed:true,submissionDate:'2026-11-25'};
+  await expect(payrollAction({},'owner',true,'resolvePayrollHold',input)).rejects.toThrow();
+  for(const submissionDate of ['2026-02-30','2026-12-02'])await expect(payrollAction({},'owner',true,'resolvePayrollHold',{...input,submissionDate,submissionDateConfirmed:true})).rejects.toThrow();
+  await payrollAction({},'owner',true,'resolvePayrollHold',{...input,submissionDateConfirmed:true});
+  const next=get('PAYROLL_CYCLE',c.id);expect(next.submittedOn).toBe('2026-11-25');expect(next.reviewRequired).toBeUndefined();
+  expect(list('PAYROLL_EVENT#'+c.id).map(e=>e.eventType).sort()).toEqual(['HOLD_RELEASE','SUBMISSION']);
+  expect(get('PAYROLL_DELIVERY',c.id+':1:PAYROLL').sentAt).toBeUndefined();
+  await call('recordCommissionRunEvent',{id:c.id,version:next.version,reportHash:report.contentHash,kind:'PAYMENT',batchId:c.batchIds[0],amountCents:2400,occurredOn:'2026-11-27',reference:'Payroll paid after hold release',confirmed:true});
+  expect(get('PAYROLL_CYCLE',c.id).status).toBe('PAID');
+});
 it.each(['open review','changed amount','changed employee','stale version','changed report','unconfirmed','missing evidence','non-owner'])('keeps the submitted hold for %s',async problem=>{
   const input=await submittedHold(),p=get('POLICY','p');
   if(problem==='open review')seed('POLICY',{...p,reviewHolds:[{id:'hold',status:'OPEN',category:'DOCUMENTATION',note:'Missing evidence',dueOn:'2026-11-01'}]});

@@ -74,6 +74,19 @@ it('requires explicit HR resolution evidence before releasing a payroll hold',as
   expect(button).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:/I resolved the review/}));fireEvent.click(button);
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('resolvePayrollHold',expect.objectContaining({id:'2026-11',reportHash:'hash',reason:'HR confirmed unchanged report',confirmed:true})));
 });
+it('confirms a missing original sent date inside the hold release without another submission step',async()=>{
+  approved();w.payroll.cycles[0].reviewRequired='Documentation hold';
+  w.payroll.deliveries=[{id:'2026-11:1:PAYROLL',version:2,cycleId:'2026-11',cycleRevision:1,reportType:'PAYROLL',status:'SENT',recipient:'hr@example.invalid',subject:'Payroll',text:'',createdAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-30T14:00:00Z',reportHash:'hash'}];
+  await renderWorkspace();fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Review and release payroll hold'}));
+  const date=screen.getByLabelText('Actual report sent date'),button=screen.getByRole('button',{name:'Confirm resolution and release hold'});
+  expect(date).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Resolution and HR confirmation evidence'),{target:{value:'HR confirmed unchanged report'}});
+  fireEvent.click(screen.getByRole('checkbox',{name:/I resolved the review/}));expect(button).toBeDisabled();
+  fireEvent.change(date,{target:{value:'2026-11-25'}});expect(button).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox',{name:/I resolved the review/}));fireEvent.click(button);
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('resolvePayrollHold',expect.objectContaining({submissionDate:'2026-11-25',submissionDateConfirmed:true,confirmed:true})));
+  expect(h.action.mock.calls.some(c=>c[0]==='recordCommissionRunEvent')).toBe(false);
+});
 it('does not default an actual payment date or amount from the schedule',async()=>{
   approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
   expect(screen.getByLabelText('Actual payment date')).toHaveValue('');
