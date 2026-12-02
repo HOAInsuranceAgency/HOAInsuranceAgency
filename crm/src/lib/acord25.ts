@@ -5,6 +5,7 @@ import { AGENCY } from "./agency";
 import type { Account, Carrier, Certificate, Policy } from "./client";
 import { ACORD25_TEMPLATE_PATH } from "./acordRegistry";
 import { amt, fmtUs, todayUs } from "./acordFormat";
+import { acord25CoverageRows } from "./acord25Coverage";
 import {
   ACORD25_AGGREGATE_FIELDS,
   DEFAULT_AGGREGATE_APPLIES_TO,
@@ -23,6 +24,8 @@ function buildAcord25Values(
   policies: Policy[],
   carriers: Carrier[]
 ): FieldValues {
+  const certPolicies = policies.filter((p) => (cert.policyIds ?? []).includes(p.id));
+  const { gl, umbrella, wc, other } = acord25CoverageRows(certPolicies);
   const values: FieldValues = {
     date: {
       candidates: ["Form_CompletionDate_A", "DATE", "Date"],
@@ -131,7 +134,6 @@ function buildAcord25Values(
   };
 
   // ── Insurer letters A–F with NAIC codes ──
-  const certPolicies = policies.filter((p) => (cert.policyIds ?? []).includes(p.id));
   const carrierIds = [...new Set(certPolicies.map((p) => p.carrierId).filter(Boolean))];
   const letters = ["A", "B", "C", "D", "E", "F"];
   const letterFor = (carrierId: string | null | undefined): string =>
@@ -147,21 +149,18 @@ function buildAcord25Values(
       ],
       value: carrier.name,
     };
-    if (carrier.naicCode) {
+    const naicCode = carrier.naicCode?.trim();
+    // Agency/carrier reference codes are not NAIC company numbers.
+    if (naicCode && /^\d{5}$/.test(naicCode)) {
       values[`insurer${letters[i]}Naic`] = {
         candidates: [`Insurer_NAICCode_${letters[i]}`, `NAIC ${letters[i]}`],
-        value: carrier.naicCode,
+        value: naicCode,
       };
     }
   });
 
   // ── Coverage rows (policy number / effective / expiration) ──
-  const rowFor = (needle: string) =>
-    certPolicies.find((p) =>
-      (p.lines ?? []).some((l) => l?.toLowerCase().includes(needle))
-    );
-
-  const gl = rowFor("liability");
+  // Other liability coverages, including E&O, belong in the OTHER row.
   if (gl) {
     values.glInsurerLetter = {
       candidates: ["GeneralLiability_InsurerLetterCode_A"],
@@ -236,7 +235,6 @@ function buildAcord25Values(
     }
   }
 
-  const umbrella = rowFor("umbrella");
   if (umbrella) {
     values.umbInsurerLetter = {
       candidates: ["ExcessUmbrella_InsurerLetterCode_A"],
@@ -268,7 +266,6 @@ function buildAcord25Values(
     };
   }
 
-  const wc = rowFor("workers");
   if (wc) {
     values.wcInsurerLetter = {
       candidates: ["WorkersCompensationEmployersLiability_InsurerLetterCode_A"],
@@ -290,8 +287,7 @@ function buildAcord25Values(
     };
   }
 
-  // Property / D&O / crime / flood etc. go in the OTHER row.
-  const other = certPolicies.find((p) => p !== gl && p !== umbrella && p !== wc);
+  // Property / Professional Liability / D&O / crime / flood etc. share OTHER.
   if (other) {
     values.otherInsurerLetter = {
       candidates: ["OtherPolicy_InsurerLetterCode_A"],
