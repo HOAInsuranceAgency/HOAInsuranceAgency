@@ -16,6 +16,7 @@ const gl = {
   ...eo, id: "gl", lines: ["General Liability"], policyNumber: "GL-456",
   glEachOccurrence: 1000000, glGeneralAggregate: 2000000, glClaimsMade: false,
 } as Policy;
+const property = { ...eo, id: "property", lines: ["Commercial Property"], policyNumber: "PROP-789" } as Policy;
 
 async function certificateValues(policies: Policy[], insurerRecords = carriers) {
   const cert = { holderName: "Evidence of insurance only", policyIds: policies.map(p => p.id) } as Certificate;
@@ -46,6 +47,16 @@ describe("ACORD 25 coverage classification", () => {
     expect(values.glOccurrence.value).toBe("x");
     expect(values.otherPolicyDescription.value).toBe("Professional Liability");
     expect(values.otherPolicyNumber.value).toBe("EO-123");
+  });
+
+  it.each([[eo, property], [property, eo]])("rejects multiple selected OTHER policies rather than silently dropping coverage", async (first, second) => {
+    await expect(certificateValues([first, second])).rejects.toThrow("Choose one OTHER policy per certificate");
+    expect(fillTemplate).not.toHaveBeenCalled();
+  });
+
+  it("ignores an OTHER policy that was not selected for this certificate", async () => {
+    await fillAcord25(account, { holderName: "Evidence of insurance only", policyIds: [eo.id] } as Certificate, [property, eo], carriers);
+    expect(vi.mocked(fillTemplate).mock.calls[0][1].otherPolicyNumber.value).toBe("EO-123");
   });
 });
 
