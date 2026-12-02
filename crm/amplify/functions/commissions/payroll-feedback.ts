@@ -78,7 +78,8 @@ async function ownerCopy(source: PayrollDelivery, owner: { id: string; email: st
     attempted = true;
     const result = await mail.send(new SendEmailCommand({ FromEmailAddress: process.env.COMMISSION_PAYROLL_FROM, Destination: { ToAddresses: [owner.email] }, Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text } } } } }), { idempotencyKey: `commission-payroll:${id}`, subject, text, attachments });
     if (!result.MessageId) throw new Error('Owner copy acceptance is uncertain.');
-    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', messageId: result.MessageId, updatedAt: new Date().toISOString() }, run)], 'payroll-worker');
+    const sentAt = new Date().toISOString();
+    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', messageId: result.MessageId, sentAt, updatedAt: sentAt }, run)], 'payroll-worker');
   } catch (error) {
     const uncertain = attempted && !(error instanceof MailDeliveryError && error.state !== 'UNKNOWN');
     await store.commit([change('PAYROLL_DELIVERY', { ...run, status: uncertain ? 'UNKNOWN' : 'FAILED', error: 'Owner copy requires delivery review.', updatedAt: new Date().toISOString() }, run)], 'payroll-worker');
@@ -93,12 +94,14 @@ export async function processPayrollFeedback(settings: PayrollSettings) {
     try {
       // A transport acceptance can survive a worker interruption. Repair only
       // from the existing accepted operation, never by sending it a second time.
-      if (['UNKNOWN','SENDING'].includes(delivery.status) && process.env.HOA_TRANSACTIONAL_MAIL_TABLE) {
+      if ((['UNKNOWN','SENDING'].includes(delivery.status) || (delivery.status === 'SENT' && !delivery.sentAt)) && process.env.HOA_TRANSACTIONAL_MAIL_TABLE) {
         const key = operationKeyFor(delivery.id);
         const operation = (await store.db.send(new GetCommand({ TableName: process.env.HOA_TRANSACTIONAL_MAIL_TABLE, Key: { pk: key }, ConsistentRead: true }))).Item;
         if (operation?.state === 'ACCEPTED') {
           if (operation.pk !== key || operation.kind !== 'OPERATION' || operation.provider !== 'ses' || operation.environment !== 'main' || operation.mailKind !== 'report' || typeof operation.providerId !== 'string' || !operation.providerId) throw new Error('Email acceptance binding does not match.');
-          const updated: PayrollDelivery = { ...delivery, status: 'SENT', messageId: operation.providerId, error: undefined, failureState: undefined, updatedAt: new Date().toISOString() };
+          if (delivery.messageId && delivery.messageId !== operation.providerId) throw new Error('Email acceptance message does not match.');
+          const acceptedAt = typeof operation.acceptedAt === 'string' && Number.isFinite(Date.parse(operation.acceptedAt)) ? operation.acceptedAt : undefined;
+          const updated: PayrollDelivery = { ...delivery, status: 'SENT', messageId: operation.providerId, sentAt:delivery.sentAt??acceptedAt, error: undefined, failureState: undefined, updatedAt: new Date().toISOString() };
           await store.commit([change('PAYROLL_DELIVERY', updated, delivery)], 'payroll-worker');
           delivery = { ...updated, version: delivery.version + 1 };
         }

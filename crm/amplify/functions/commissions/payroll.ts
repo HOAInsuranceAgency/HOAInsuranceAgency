@@ -9,10 +9,11 @@ import { batchPaidCents, day, integer, required, sum, validateAllocationSnapshot
 import type { PayrollReport } from '../../../../shared/commissionPayroll';
 import { archiveReport, readReport, reportFiles } from './report-history';
 import { PRODUCTION_OWNER_MAILBOX } from '../mailbox';
+import { recordedPayrollPayment } from '../../../../shared/commissionPayroll';
 import type { Event } from './handler';
 import * as store from './store';
 
-export const payrollOperations = new Set(['payrollWorkspace', 'initializePayrollCalendar', 'savePayrollSettings', 'savePayrollCycle', 'approvePayrollCycle', 'cancelPayrollCycle', 'reopenPayrollCycle', 'confirmPayrollCycle', 'confirmPayrollEmployee', 'downloadPayrollCycle', 'retryPayrollDelivery', 'payrollAudit']);
+export const payrollOperations = new Set(['payrollWorkspace', 'initializePayrollCalendar', 'savePayrollSettings', 'savePayrollCycle', 'approvePayrollCycle', 'cancelPayrollCycle', 'reopenPayrollCycle', 'confirmPayrollCycle', 'confirmPayrollEmployee', 'resolvePayrollHold', 'downloadPayrollCycle', 'retryPayrollDelivery', 'payrollAudit']);
 export const payrollSettings = () => store.get<PayrollSettings>('PAYROLL_SETTINGS', 'payroll');
 export const payrollEnvironment = () => process.env.COMMISSION_PAYROLL_ENV ?? 'local';
 export const change = <T extends { id: string }>(kind: string, value: T, previous?: { id: string }) => ({ kind, value: value as unknown as store.Data & { id: string }, ...(previous ? { previous: previous as unknown as store.Data } : {}) });
@@ -159,6 +160,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const paidOn = day(input.paidOn), reference = required(input.paymentReference, 'the payroll payment reference');
     if (paidOn > payrollDay()) throw new Error('Confirm payment only after it occurs.');
     const paymentId = input.paymentId ? required(input.paymentId, 'a payment ID', 128) : `full:${batch.id}`;
+    if (recordedPayrollPayment(batch, paidOn, reference, input.amountCents === undefined ? undefined : integer(input.amountCents, 1, Number.MAX_SAFE_INTEGER, 'actual employee payment'), paymentId)) return { ok: true };
     const prior = batch.payments?.find(p => p.id === paymentId);
     if (prior) {
       if (prior.paidOn === paidOn && prior.reference === reference && (input.amountCents === undefined || prior.amountCents === input.amountCents)) return { ok: true };
@@ -181,6 +183,28 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     return { ok: true };
   }
   version(input, cycle);
+  if (operation === 'resolvePayrollHold') {
+    if (cycle.status !== 'APPROVED' || !cycle.reviewRequired || input.confirmed !== true) throw new Error('Confirm the resolved review and the unchanged payroll report with HR before releasing this hold.');
+    const reason = required(input.reason, 'the resolution and HR confirmation evidence', 2000);
+    const report = await readReport(id, cycle.revision);
+    if (!report || input.reportHash !== report.contentHash) throw new Error('The report changed. Review its current revision.');
+    const delivery = await store.get<PayrollDelivery>('PAYROLL_DELIVERY', `${id}:${cycle.revision}:PAYROLL`);
+    if (!cycle.submittedOn && !(delivery?.status === 'SENT' && delivery.reportHash === report.contentHash)) throw new Error('Replace an unsubmitted report with a fresh approval instead.');
+    const reconciliation = await store.get<{id:string;version:number}>('PAYROLL_STATE','reconciliation');
+    const [policies, departures, adjustments, savedBatches] = await Promise.all([store.list<CommissionPolicy>('POLICY'),store.list<CommissionDeparture>('DEPARTURE'),store.list<CommissionAdjustment>('ADJUSTMENT'),store.list<CommissionBatch>('BATCH')]);
+    const batches = cycleBatches(cycle,savedBatches), earnings = await workspaceEarnings(policies,adjustments);
+    validateAllocationSnapshot(policies,savedBatches,earnings);
+    const ids = new Set(cycle.batchIds);
+    const reviewCycle = {...cycle,sourceSettlementIds:undefined,producerIds:batches.map(b=>b.producerId),selectedEarningKeys:batches.flatMap(b=>b.lines.map(payrollRowKey))};
+    const current = preview(reviewCycle,policies.map(p=>({...p,entries:p.entries.map(e=>ids.has(e.batchId??'')?{...e,batchId:undefined}:e)})),settings,[],earnings.map(e=>ids.has(e.batchId??'')?{...e,batchId:undefined}:e),departures,adjustments);
+    if (current.blockers.length) throw new Error(current.blockers.join(' '));
+    const signature = (rows:{producerId:string;policyId:string;entryId:string;earningId?:string;amountCents:number}[]) => JSON.stringify(rows.map(r=>[r.producerId,payrollRowKey(r),r.amountCents]).sort());
+    const frozen = report.batches.flatMap(b=>b.lines.map(l=>({...l,producerId:b.producerId})));
+    if (signature(current.rows)!==signature(frozen) || current.totalCents!==report.cycle.totalCents || signature(batches.flatMap(b=>b.lines.map(l=>({...l,producerId:b.producerId}))))!==signature(frozen)) throw new Error('The approved employee amounts changed. Keep this report on hold and coordinate a supplemental correction with HR.');
+    const resolutionId=randomUUID(),at=new Date().toISOString();
+    await store.commit([change('PAYROLL_CYCLE',{...cycle,reviewRequired:undefined},cycle),change('PAYROLL_HOLD_RESOLUTION',{id:resolutionId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,previousHold:cycle.reviewRequired,reason,at,by:actor}),change('PAYROLL_EVENT#'+id,{id:resolutionId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,eventType:'HOLD_RELEASE',occurredOn:payrollDay(new Date(at)),reference:reason,amountCents:0,recordedAt:at,recordedBy:actor}),change('PAYROLL_STATE',{id:'reconciliation'},reconciliation)],actor,delivery?[condition('PAYROLL_DELIVERY',delivery)]:[]);
+    return {ok:true};
+  }
   if (operation === 'approvePayrollCycle') {
     if (input.confirmed !== true) throw new Error('Confirm reconciliation and payroll totals before approval.');
     if (!settings) throw new Error('Save report delivery settings or initialize the monthly calendars before approval.');
@@ -207,6 +231,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     if (paidOn > payrollDay()) throw new Error('Confirm payment only after it occurs.');
     const batches = cycleBatches(cycle, await store.getMany<CommissionBatch>(cycle.batchIds.map(id => ({ kind: 'BATCH', id }))));
     assertPaymentReady(cycle, batches);
+    if (batches.some(b => b.status === 'APPROVED' && recordedPayrollPayment(b,paidOn,paymentReference))) throw new Error('This payment evidence was already recorded. Use a new reference only for an additional actual payment.');
     const lastPaid = [paidOn, ...batches.flatMap(b => [b.actualPaidOn ?? '', ...(b.payments ?? []).map(p => p.paidOn)])].sort().at(-1)!;
     await store.commit([...batches.filter(b => b.status === 'APPROVED').map(b => change('BATCH', { ...b, status: 'PAID', reference: paymentReference, actualPaidOn: [paidOn, ...(b.payments ?? []).map(p => p.paidOn)].sort().at(-1), payments: [...(b.payments ?? []), { id: `cycle:${cycle.id}:${cycle.revision}`, amountCents: b.totalCents - batchPaidCents(b), paidOn, reference: paymentReference, recordedAt: new Date().toISOString(), recordedBy: actor }] }, b)), change('PAYROLL_CYCLE', { ...cycle, status: 'PAID', paidOn: lastPaid, confirmationPaidOn: paidOn, paymentReference }, cycle)], actor);
     return { ok: true };

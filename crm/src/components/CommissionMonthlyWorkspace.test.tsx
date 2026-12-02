@@ -58,6 +58,21 @@ function approved(){
   w.payroll.batches=[{id:'b',version:1,cycleId:c.id,cycleRevision:1,producerId:'producer',producerName:'Avery',cutoff:c.cutoff,payDate:c.payDate,status:'APPROVED',totalCents:2400,lines:[]}];
   w.payroll.reports=[{id:'report',cycleId:c.id,revision:1,totalCents:2400,createdAt:'2026-11-21T12:00:00Z',createdBy:'owner',contentHash:'hash'}];
 }
+it('leaves a legacy email submission date blank and editable',async()=>{
+  approved();w.payroll.deliveries=[{id:'legacy',version:2,cycleId:'2026-11',cycleRevision:1,reportType:'PAYROLL',status:'SENT',recipient:'hr@example.invalid',subject:'Payroll',text:'',createdAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-30T14:00:00Z',reportHash:'hash'}];
+  renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record actual submission'}));
+  fireEvent.change(screen.getByLabelText('Existing submission evidence'),{target:{value:'legacy'}});
+  expect(screen.getByLabelText('Actual submission date')).toHaveValue('');expect(screen.getByLabelText('Actual submission date')).toBeEnabled();
+  expect(screen.getByRole('button',{name:'Confirm actual submission'})).toBeDisabled();
+});
+it('requires explicit HR resolution evidence before releasing a payroll hold',async()=>{
+  approved();w.payroll.cycles[0].submittedOn='2026-11-25';w.payroll.cycles[0].reviewRequired='Documentation hold';
+  renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Review and release payroll hold'}));
+  const button=screen.getByRole('button',{name:'Confirm resolution and release hold'});expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Resolution and HR confirmation evidence'),{target:{value:'HR confirmed unchanged report'}});
+  expect(button).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:/I resolved the review/}));fireEvent.click(button);
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('resolvePayrollHold',expect.objectContaining({id:'2026-11',reportHash:'hash',reason:'HR confirmed unchanged report',confirmed:true})));
+});
 it('does not default an actual payment date or amount from the schedule',async()=>{
   approved();renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
   expect(screen.getByLabelText('Actual payment date')).toHaveValue('');
@@ -69,7 +84,7 @@ it('does not default an actual payment date or amount from the schedule',async()
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('recordCommissionRunEvent',expect.objectContaining({kind:'PAYMENT',occurredOn:'2026-11-30',amountCents:2400,reportHash:'hash',reference:'Bank confirmation 41'})));
 });
 it('carries an applicable sent report into submission without reentering its date',async()=>{
-  approved();w.payroll.deliveries=[{id:'sent',version:2,cycleId:'2026-11',cycleRevision:1,reportType:'PAYROLL',status:'SENT',recipient:'hr@example.invalid',subject:'November payroll',text:'',createdAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-25T14:01:00Z',reportHash:'hash'}];
+  approved();w.payroll.deliveries=[{id:'sent',version:2,cycleId:'2026-11',cycleRevision:1,reportType:'PAYROLL',status:'SENT',recipient:'hr@example.invalid',subject:'November payroll',text:'',sentAt:'2026-11-25T14:00:00Z',createdAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-30T14:01:00Z',reportHash:'hash'}];
   renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record actual submission'}));
   fireEvent.change(screen.getByLabelText('Existing submission evidence'),{target:{value:'sent'}});
   expect(screen.getByLabelText('Actual submission date')).toHaveValue('2026-11-25');

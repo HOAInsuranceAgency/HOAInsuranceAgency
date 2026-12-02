@@ -1,4 +1,4 @@
-import { sum, type CommissionPolicy } from './commissions';
+import { sum, type CommissionPolicy, type CommissionBatch } from './commissions';
 import type { IntakeRow, IntakeSettlement, StatementIntake } from './commissionIntake';
 import type { CommissionDeposit } from './commissionDeposits';
 import type { PayrollCycle, PayrollWorkspace } from './commissionPayroll';
@@ -36,7 +36,7 @@ export function runAgencyCents(rows: Pick<RunCalculation, 'policyId' | 'entryId'
 }
 export interface PayrollEvent {
   id: string; version: number; cycleId: string; revision: number; reportHash: string;
-  eventType: 'SUBMISSION' | 'PAYMENT' | 'UNKNOWN'; occurredOn: string; reference: string;
+  eventType: 'SUBMISSION' | 'PAYMENT' | 'HOLD_RELEASE' | 'UNKNOWN'; occurredOn: string; reference: string;
   amountCents: number; batchId?: string; recordedAt: string; recordedBy: string;
 }
 
@@ -47,6 +47,16 @@ export function normalizePayrollEvent(event: PayrollEvent & {kind?: string}, cyc
     event.batchId ? 'PAYMENT' :
     cycle?.submittedOn === event.occurredOn && cycle.submissionReference === event.reference && cycle.submissionReportHash === event.reportHash ? 'SUBMISSION' : 'UNKNOWN');
   return {...event, eventType};
+}
+
+/** Calendar payments predate run events. Surface their original evidence once. */
+export function payrollHistoryEvents(events: PayrollEvent[], batches: CommissionBatch[], cycle: PayrollCycle, reportHash = '') {
+  const result = events.map(event => normalizePayrollEvent(event, cycle));
+  for (const batch of batches.filter(b => cycle.batchIds.includes(b.id))) for (const payment of batch.payments ?? []) {
+    if (result.some(e => e.eventType === 'PAYMENT' && e.batchId === batch.id && e.id === payment.id)) continue;
+    result.push({id:'batch:'+batch.id+':'+payment.id,version:batch.version,cycleId:cycle.id,revision:cycle.revision,reportHash,eventType:'PAYMENT',batchId:batch.id,occurredOn:payment.paidOn,reference:payment.reference,amountCents:payment.amountCents,recordedAt:payment.recordedAt,recordedBy:payment.recordedBy});
+  }
+  return result.sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt)||a.id.localeCompare(b.id));
 }
 export interface CommissionRunWorkspace {
   payroll: PayrollWorkspace; sources: RunSource[]; deposits: CommissionDeposit[];

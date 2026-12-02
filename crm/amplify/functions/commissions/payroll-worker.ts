@@ -66,7 +66,8 @@ async function deliver(cycle: PayrollCycle, settings: PayrollSettings, kind: Pay
     attempted = true;
     const result = await mail.send(new SendEmailCommand({ FromEmailAddress: process.env.COMMISSION_PAYROLL_FROM, Destination: { ToAddresses: [recipient] }, Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text } } } } }), { idempotencyKey: `commission-payroll:${id}`, subject, text, attachments });
     if (!result.MessageId) throw new Error('Email acceptance was not confirmed.');
-    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', messageId: result.MessageId, updatedAt: new Date().toISOString() }, run)], 'payroll-worker');
+    const sentAt = new Date().toISOString();
+    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', messageId: result.MessageId, sentAt, updatedAt: sentAt }, run)], 'payroll-worker');
   } catch (error) {
     const uncertain = attempted && !(error instanceof MailDeliveryError && error.state !== 'UNKNOWN');
     await store.commit([change('PAYROLL_DELIVERY', { ...run, status: uncertain ? 'UNKNOWN' : 'FAILED', failureState: error instanceof MailDeliveryError ? error.state : undefined, error: uncertain ? 'Email acceptance is uncertain. Review the mail ledger and recipient inbox before any replacement.' : 'The report was not sent. Check the sender, recipient, and mail delivery history before retrying.', updatedAt: new Date().toISOString() }, run)], 'payroll-worker');
