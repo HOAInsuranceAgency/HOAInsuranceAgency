@@ -47,6 +47,27 @@ async function form() {
   await userEvent.type(screen.getAllByRole("textbox")[0], "Holder");
 }
 describe("certificate reliability", () => {
+  it("keeps an unsupported coverage selection editable without reserving or issuing a certificate", async () => {
+    api.models.Policy.list.mockResolvedValue({ data: [
+      { id: "property", policyNumber: "PROP-1", lines: ["Commercial Property"] },
+      { id: "eo", policyNumber: "EO-2", lines: ["Professional Liability"] },
+    ] });
+    await form();
+    await userEvent.click(screen.getByRole("checkbox", { name: "PROP-1 — Commercial Property" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "EO-2 — Professional Liability" }));
+    await userEvent.click(screen.getByRole("button", { name: "Record certificate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose one OTHER policy per certificate");
+    expect(screen.getAllByRole("textbox")[0]).toHaveValue("Holder");
+    expect(screen.getByRole("checkbox", { name: "PROP-1 — Commercial Property" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "EO-2 — Professional Liability" })).toBeChecked();
+    expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
+    expect(api.models.Certificate.create).not.toHaveBeenCalled();
+    expect(api.fill).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "PROP-1 — Commercial Property" }));
+    await userEvent.click(screen.getByRole("button", { name: "Record certificate" }));
+    expect(await screen.findByRole("button", { name: "Preview" })).toBeInTheDocument();
+    expect(api.models.Certificate.create).toHaveBeenCalledWith(expect.objectContaining({ policyIds: ["eo"] }));
+  });
   it('releases a cancelled issuance draft so queued live reads resume, then reopens blank', async () => {
     const stop = liveUpdates.start('certificate-cancel-test');
     try {
