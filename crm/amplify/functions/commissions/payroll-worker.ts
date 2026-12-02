@@ -2,7 +2,7 @@ import { SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { cycleBatches, payrollDay, suggestPayrollDates, type PayrollCycle, type PayrollDelivery, type PayrollSettings } from '../../../../shared/commissionPayroll';
 import { batchPaidCents, type CommissionBatch } from '../../../../shared/commissions';
 import { readReport, reportFiles } from './report-history';
-import { processPayrollFeedback } from './payroll-feedback';
+import { payrollAcceptance, processPayrollFeedback } from './payroll-feedback';
 import { TransactionalMailClient } from '../transactional-mail/client';
 import { MailDeliveryError } from '../transactional-mail/contract';
 import { absentCycle, change, condition, payrollEnvironment, payrollSettings } from './payroll';
@@ -66,8 +66,9 @@ async function deliver(cycle: PayrollCycle, settings: PayrollSettings, kind: Pay
     attempted = true;
     const result = await mail.send(new SendEmailCommand({ FromEmailAddress: process.env.COMMISSION_PAYROLL_FROM, Destination: { ToAddresses: [recipient] }, Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text } } } } }), { idempotencyKey: `commission-payroll:${id}`, subject, text, attachments });
     if (!result.MessageId) throw new Error('Email acceptance was not confirmed.');
-    const sentAt = new Date().toISOString();
-    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', messageId: result.MessageId, sentAt, updatedAt: sentAt }, run)], 'payroll-worker');
+    const acceptance = await payrollAcceptance({ id, messageId: result.MessageId });
+    if (!acceptance) throw new Error('Email acceptance was not confirmed.');
+    await store.commit([change('PAYROLL_DELIVERY', { ...run, status: 'SENT', ...acceptance, updatedAt: new Date().toISOString() }, run)], 'payroll-worker');
   } catch (error) {
     const uncertain = attempted && !(error instanceof MailDeliveryError && error.state !== 'UNKNOWN');
     await store.commit([change('PAYROLL_DELIVERY', { ...run, status: uncertain ? 'UNKNOWN' : 'FAILED', failureState: error instanceof MailDeliveryError ? error.state : undefined, error: uncertain ? 'Email acceptance is uncertain. Review the mail ledger and recipient inbox before any replacement.' : 'The report was not sent. Check the sender, recipient, and mail delivery history before retrying.', updatedAt: new Date().toISOString() }, run)], 'payroll-worker');

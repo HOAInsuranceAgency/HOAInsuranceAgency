@@ -50,6 +50,55 @@ async function submittedHold() {
   const held={...get('PAYROLL_CYCLE',c.id),reviewRequired:'Resolve policy review'};seed('PAYROLL_CYCLE',held);
   return {id:c.id,version:held.version,reportHash:report.contentHash,reason:'Resolved documentation; HR confirmed unchanged amounts',confirmed:true};
 }
+it('checks the implied remaining amount before treating partial evidence as a retry',async()=>{
+  source('source',[125000]);await approve();const c=get('PAYROLL_CYCLE','2026-11');
+  const partial={id:c.id,version:c.version,batchId:c.batchIds[0],paymentId:'part',amountCents:5000,paidOn:'2026-11-27',paymentReference:'First payment',confirmed:true};
+  await payrollAction({},'owner',true,'confirmPayrollEmployee',partial);
+  const remaining={...partial,version:get('PAYROLL_CYCLE',c.id).version,paymentId:undefined,amountCents:undefined};
+  await expect(payrollAction({},'owner',true,'confirmPayrollEmployee',remaining)).rejects.toThrow('different payment');
+  expect(get('BATCH',c.batchIds[0]).payments).toHaveLength(1);
+  await payrollAction({},'owner',true,'confirmPayrollEmployee',{...remaining,paymentReference:'Remaining balance'});
+  expect(get('BATCH',c.batchIds[0]).payments.map((p:any)=>p.amountCents)).toEqual([5000,15000]);
+  await payrollAction({},'owner',true,'confirmPayrollEmployee',{...remaining,paymentReference:'Remaining balance'});
+  expect(get('BATCH',c.batchIds[0]).payments).toHaveLength(2);
+});
+it('records verified email submission atomically when releasing its payroll hold',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  seed('PAYROLL_CYCLE',{...c,reviewRequired:'Documentation review'});
+  const delivery={id:c.id+':1:PAYROLL',version:1,cycleId:c.id,cycleRevision:1,reportType:'PAYROLL',status:'SENT',reportHash:report.contentHash,sentAt:'2026-11-25T14:00:00Z',updatedAt:'2026-11-30T14:00:00Z'};
+  seed('PAYROLL_DELIVERY',delivery);
+  await payrollAction({},'owner',true,'resolvePayrollHold',{id:c.id,version:c.version,reportHash:report.contentHash,reason:'Resolved; HR confirmed unchanged report',confirmed:true});
+  const next=get('PAYROLL_CYCLE',c.id),reference='CRM sent payroll report: '+delivery.id;
+  expect(next).toMatchObject({submittedOn:'2026-11-25',submissionReference:reference,submissionReportHash:report.contentHash});
+  expect(next.reviewRequired).toBeUndefined();
+  expect(list('PAYROLL_EVENT#'+c.id).map(e=>e.eventType).sort()).toEqual(['HOLD_RELEASE','SUBMISSION']);
+  expect(list('PAYROLL_EVENT_REFERENCE')).toEqual([expect.objectContaining({eventType:'SUBMISSION',occurredOn:'2026-11-25',reference})]);
+  await call('recordCommissionRunEvent',{id:c.id,version:next.version,reportHash:report.contentHash,kind:'SUBMISSION',deliveryId:delivery.id,deliveryVersion:1,confirmed:true});
+  expect(list('PAYROLL_EVENT#'+c.id)).toHaveLength(2);
+  await expect(payrollAction({},'owner',true,'reopenPayrollCycle',{id:c.id,version:next.version,reason:'Replace report',hrHeld:true})).rejects.toThrow('submitted');
+});
+it('shows an aggregate-only legacy calendar payment once without creating audit facts',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),batch=get('BATCH',c.batchIds[0]);
+  seed('BATCH',{...batch,status:'PAID',actualPaidOn:'2026-11-27',reference:'Legacy check'});
+  seed('PAYROLL_CYCLE',{...c,status:'PAID',paidOn:'2026-11-27'});
+  h.commit.mockClear();const events=(await workspace()).events.filter(e=>e.eventType==='PAYMENT');
+  expect(events).toEqual([expect.objectContaining({batchId:batch.id,amountCents:batch.totalCents,occurredOn:'2026-11-27',reference:'Legacy check',recordedAt:'',recordedBy:''})]);
+  expect(h.commit).not.toHaveBeenCalled();
+  seed('PAYROLL_EVENT#'+c.id,{...events[0],id:'saved-payment'});
+  expect((await workspace()).events.filter(e=>e.eventType==='PAYMENT')).toHaveLength(1);
+});
+it.each(['missing sent date','future sent date','changed revision','changed delivery','failed save'])('retains an emailed hold and submission history for %s',async problem=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  const held={...c,reviewRequired:'Documentation review'};seed('PAYROLL_CYCLE',held);
+  const delivery={id:c.id+':1:PAYROLL',version:1,cycleId:c.id,cycleRevision:problem==='changed revision'?2:1,reportType:'PAYROLL',status:'SENT',reportHash:report.contentHash,sentAt:problem==='missing sent date'?undefined:problem==='future sent date'?'2026-12-02T14:00:00Z':'2026-11-25T14:00:00Z'};
+  seed('PAYROLL_DELIVERY',delivery);
+  if(problem==='changed delivery')h.beforeCommit=()=>seed('PAYROLL_DELIVERY',{...delivery,version:2});
+  if(problem==='failed save')h.fail=true;
+  await expect(payrollAction({},'owner',true,'resolvePayrollHold',{id:c.id,version:c.version,reportHash:report.contentHash,reason:'HR confirmed unchanged report',confirmed:true})).rejects.toThrow();
+  expect(get('PAYROLL_CYCLE',c.id)).toMatchObject(held);
+  expect(get('PAYROLL_CYCLE',c.id).submittedOn).toBeUndefined();
+  expect(list('PAYROLL_EVENT#'+c.id)).toEqual([]);expect(list('PAYROLL_EVENT_REFERENCE')).toEqual([]);
+});
 it.each(['open review','changed amount','changed employee','stale version','changed report','unconfirmed','missing evidence','non-owner'])('keeps the submitted hold for %s',async problem=>{
   const input=await submittedHold(),p=get('POLICY','p');
   if(problem==='open review')seed('POLICY',{...p,reviewHolds:[{id:'hold',status:'OPEN',category:'DOCUMENTATION',note:'Missing evidence',dueOn:'2026-11-01'}]});
