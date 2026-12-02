@@ -220,6 +220,7 @@ export const LINES_OF_BUSINESS = [
   "Flood",
   "General Liability",
   "HO-6",
+  "Professional Liability",
   "Residential Property",
   "Umbrella",
   "Workers Comp",
