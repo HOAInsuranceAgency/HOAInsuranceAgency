@@ -11,9 +11,15 @@ export interface PayrollSettings {
   employees?: PayrollEmployee[];
 }
 export interface PayrollCycle {
+  heldItems?: import('./commissionRun').RunHold[];
+  /** Explicit Owner closure of today's receipt scope; later receipts invalidate approval. */
+  cutoffClosedAt?: string;
+  submittedOn?: string; submissionReference?: string; submissionReportHash?: string;
   cycleType?: 'MONTHLY' | 'OFF_CYCLE'; reason?: string; producerIds?: string[];
   /** Absent means all eligible earnings; explicit keys freeze the off-cycle selection. */
   selectedEarningKeys?: string[];
+  /** Receipt selection is resolved against current sources by the monthly review. */
+  sourceSettlementIds?: string[];
   correctionReason?: string; replacesRevision?: number; hrHeldAt?: string; hrHeldBy?: string;
   id: string; version: number; revision: number; cutoff: string; reviewOn: string; hrDueOn: string;
   processingOn: string; payDate: string; status: 'OPEN' | 'APPROVED' | 'PAID' | 'CANCELLED';
@@ -25,8 +31,8 @@ export interface PayrollCycle {
   preview?: { rows?: ReturnType<typeof payrollPreview>; issues?: PayrollReviewIssue[]; token: string; totalCents: number; entryCount: number; employees: { producerId: string; name: string; amountCents: number }[]; blockers: string[] };
 }
 export interface PayrollReviewIssue { message: string; target?: { tab: string; depositId?: string; intakeId?: string; statementId?: string; policyId?: string; departureId?: string; adjustmentId?: string; cycleId?: string } }
-export const payrollCutoffIssue = (cycle: Pick<PayrollCycle, 'cutoff'>, asOf = payrollDay()) =>
-  asOf <= cycle.cutoff ? 'Approve after the inclusive receipt cutoff has ended.' : '';
+export const payrollCutoffIssue = (cycle: Pick<PayrollCycle, 'cutoff' | 'cutoffClosedAt'>, asOf = payrollDay()) =>
+  asOf < cycle.cutoff || (asOf === cycle.cutoff && (!cycle.cutoffClosedAt || payrollDay(new Date(cycle.cutoffClosedAt)) !== asOf)) ? 'Approve after the inclusive receipt cutoff has ended, or explicitly close today’s reviewed receipt scope.' : '';
 export function payrollApprovalIssues(cycle: PayrollCycle, asOf = payrollDay()) {
   return [...new Set([...(cycle.preview?.blockers ?? []), ...(cycle.status === 'OPEN' && payrollCutoffIssue(cycle, asOf) ? [payrollCutoffIssue(cycle, asOf)] : []), ...(cycle.reviewRequired ? [cycle.reviewRequired] : [])])];
 }
@@ -129,11 +135,13 @@ export function payrollPreview(policies: CommissionPolicy[], cutoff: string, pro
 export const payrollRowKey = (row: { earningId?: string; policyId: string; entryId: string }) =>
   JSON.stringify(row.earningId ? ['earning', row.earningId] : ['receipt', row.policyId, row.entryId]);
 export function cyclePayrollRows(cycle: PayrollCycle, policies: CommissionPolicy[], earnings: CommissionEarning[] = [], departures: CommissionDeparture[] = []) {
+  if (cycle.sourceSettlementIds && !cycle.selectedEarningKeys) return [];
   const rows = payrollPreview(policies, cycle.cutoff, cycle.producerIds, earnings, departures);
   return cycle.selectedEarningKeys ? rows.filter(row => cycle.selectedEarningKeys!.includes(payrollRowKey(row))) : rows;
 }
 export function payrollBlockers(cycle: PayrollCycle, policies: CommissionPolicy[], statements: CommissionStatement[], earnings: CommissionEarning[] = [], departures: CommissionDeparture[] = []) {
   const blockers: string[] = [];
+  if (cycle.sourceSettlementIds && !cycle.selectedEarningKeys) blockers.push('Review and approve this receipt selection in Monthly payroll.');
   if (cycle.selectedEarningKeys) {
     const available = new Set(payrollPreview(policies, cycle.cutoff, cycle.producerIds, earnings, departures).map(payrollRowKey));
     if (cycle.selectedEarningKeys.some(key => !available.has(key))) blockers.push('Selected off-cycle earnings changed or are no longer eligible. Review the selection before approval.');

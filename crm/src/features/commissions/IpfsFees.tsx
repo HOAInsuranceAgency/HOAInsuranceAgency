@@ -1,3 +1,4 @@
+import CommissionReferenceField from '../../components/CommissionReferenceField';
 import { client } from '../../lib/client';
 import { listAllPages } from '../../../../shared/pagination';
 import { isIpfsEvidenceDocument } from '../../../../shared/ipfsEvidence';
@@ -70,7 +71,7 @@ function IpfsFeeEditor({ policy, refresh }: { policy: CommissionPolicy; refresh:
       <p>For a shared agreement, enter this term’s share of the additional lender compensation.</p>
       <div className="form-grid">
         <Field label="Expected fee ($)" value={amount} change={setAmount} />
-        <Field label="IPFS agreement reference" value={agreement} change={setAgreement} />
+        <CommissionReferenceField label="IPFS agreement reference" value={agreement} change={setAgreement} references={[policy.ipfsAgreementRef]} scope={{entityType:"ACCOUNT",entityId:policy.accountId,policyId:policy.id,quoteId:policy.quoteId}} />
       </div>
     </ActionForm>;
   return <>

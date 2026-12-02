@@ -1,4 +1,5 @@
 import { sendCrmWrite } from '../live-write';
+import { runOperations, commissionRunAction } from './run';
 import { registerLegacyIpfsCollection } from './ipfs-registration';
 import { ipfsBrokerReceiptWrites } from '../broker-fees/ipfsRemittances';
 import { policyReceiptEarnings, workspaceEarnings } from "./earnings";
@@ -211,6 +212,7 @@ export async function handler(event: Event) {
       };
     }
     const operation = required(args.operation, 'an operation');
+    if (runOperations.has(operation)) return await commissionRunAction(event, actor, role === 'OWNER', operation, input);
     if (depositOperations.has(operation)) return await depositAction(actor, operation, input);
     if (intakeOperations.has(operation)) return await intakeAction(event, actor, operation, input);
     if (exceptionOperations.has(operation)) return await exceptionAction(actor, operation, input);
@@ -412,7 +414,12 @@ export async function handler(event: Event) {
         1_000_000,
         'agency rate',
       );
-      const selectedCarrierTerms = selectCarrierPaymentTerms(carrierTerms, {
+      if (input.actualReceiptsOnly === true && input.confirmed !== true)
+        throw new Error('Confirm actual-receipt tracking for this historical policy before saving.');
+      // Historical receipt reconciliation need not replace the carrier's forecast defaults.
+      const selectedCarrierTerms = input.actualReceiptsOnly === true
+        ? receiptOnlyCarrierTerms(carrierTerms)
+        : selectCarrierPaymentTerms(carrierTerms, {
         effectiveDate,
         lines: Array.isArray(policy.lines) ? policy.lines.filter((line): line is string => typeof line === 'string') : undefined,
         billType: policy.billType as 'AGENCY' | 'DIRECT' | undefined,
@@ -445,7 +452,8 @@ export async function handler(event: Event) {
         [
           change('POLICY', {
             ...snapshot,
-            migrationEvidence: input.evidence,
+            migrationEvidence: String(input.evidence) + (input.actualReceiptsOnly === true
+              ? ' Owner confirmed actual-receipt tracking for this policy only; carrier defaults unchanged.' : ''),
             originalTermDates: {
               effectiveDate: policy.effectiveDate ?? null,
               expirationDate: policy.expirationDate ?? null,
@@ -682,14 +690,17 @@ export async function handler(event: Event) {
       const filename = source.Metadata?.filename
         ? decodeURIComponent(source.Metadata.filename)
         : 'carrier-statement';
+      const previewable = input.preview === true && ['application/pdf', 'image/png', 'image/jpeg'].includes(source.ContentType ?? '');
       return {
         ok: true,
+        previewable,
         url: await getSignedUrl(
           s3,
           new GetObjectCommand({
             Bucket,
             Key: key,
-            ResponseContentDisposition: downloadContentDisposition(filename),
+            ResponseContentDisposition: downloadContentDisposition(filename, previewable ? 'inline' : 'attachment'),
+            ...(previewable ? { ResponseContentType: source.ContentType } : {}),
           }),
           fileSigningOptions,
         ),

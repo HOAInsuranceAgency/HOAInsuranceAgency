@@ -61,6 +61,13 @@ export async function commissionReportFiles(cycle: PayrollCycle, batches: Commis
         selected.map(batch=>[{text:batch.producerName,bold:true},{text:String(batch.lines.length)+' '+(batch.lines.length===1?'item':'items')},{text:reportMoney(batch.totalCents),bold:true,align:'right'}]),
         [{text:'Total for payroll',bold:true},{text:''},{text:reportMoney(cycle.totalCents),bold:true,align:'right'}]);
       if(!selected.length)pdf.paragraph('No payable employee commissions in this approved cycle.');
+      if (cycle.heldItems?.length) {
+        pdf.section('02', 'Held outside this payroll', 'These agency receipts are not employee amounts to pay. Their unresolved source records remain open.');
+        pdf.table(['Receipt / date', 'Agency amount held', 'Reason'], [190, 110, 224], cycle.heldItems.map(item => [
+          {text: item.reference + ' · ' + reportDate(item.receivedOn).date},
+          {text: reportMoney(item.amountCents), align: 'right'}, {text: item.reason},
+        ]));
+      }
     }
     pdf.audit('Source record  Cycle '+cycle.id+'    Approved '+approved.iso+'    Cycle revision '+cycle.revision+'    Copy '+copy);
     const name=employee?.producerName.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g,'_').slice(0,60)||'Employee';

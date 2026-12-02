@@ -1,3 +1,5 @@
+import {rowDecisionKey} from '../../../shared/commissionRun';
+import type { IntakeSettlement } from '../../../shared/commissionIntake';
 import {
   receiptEarnings,
   departureWorklist,
@@ -19,6 +21,7 @@ import {
   defaultPayrollSettings,
   suggestPayrollDates,
   payrollPreview,
+  payrollDay,
   type PayrollWorkspace,
 } from "../../../shared/commissionPayroll";
 export const previewQuery = new URLSearchParams(location.protocol === 'file:' ? location.hash.slice(1) || location.search : location.search);
@@ -256,6 +259,20 @@ export const commissionAction = async (action: string, input: Record<string, unk
       ],
     });
   if (action === 'getIntakeWorkingDraft' && useIsOwner()) return { draft: null };
+  if (action === 'commissionRunReceiptChoices' && useIsOwner()) {
+    const unpaid=payrollPreview(data.policies,payrollDay(),undefined,data.earnings);
+    return structuredClone({choices:inboxSettlements.filter(r=>r.status!=='VOID'&&(r.status!=='POSTED'||unpaid.some(e=>data.policies.find(p=>p.id===e.policyId)?.entries.some(entry=>entry.id===e.entryId&&r.statementIds.includes(entry.statementId))))).map(r=>({id:r.id,intakeId:r.intakeId,statementReference:inboxSample.reference,reference:r.reference,receivedOn:r.receivedOn,totalCents:r.totalCents,status:r.status}))});
+  }
+  if (action === 'commissionRunWorkspace' && useIsOwner()) {
+    const cycle=payrollWorkspace.cycles.find(c=>c.id===input.id);
+    const rows=cycle?payrollPreview(data.policies,cycle.cutoff,undefined,data.earnings):[];
+    const keys=[...new Set(inboxRows.map(row=>rowDecisionKey(inboxSample.carrierId,row)))];
+    return structuredClone({payroll:payrollWorkspace,sources:[{intake:inboxSample,rows:inboxRows,settlements:inboxSettlements}],deposits:[],events:[],
+      groups:keys.map(key=>({key,carrierId:inboxSample.carrierId,token:'fictional-group',rows:inboxRows.filter(r=>rowDecisionKey(inboxSample.carrierId,r)===key).map(r=>({intakeId:inboxSample.id,rowId:r.id}))})),
+      ...(cycle?{preview:{cycleId:cycle.id,token:'fictional-monthly',totalCents:rows.reduce((n,r)=>n+r.amountCents,0),agencyCents:rows.reduce((n,r)=>n+r.agencyCents,0),
+        employees:[...new Set(rows.map(r=>r.producerId))].map(id=>({id,name:rows.find(r=>r.producerId===id)!.producerName,amountCents:rows.filter(r=>r.producerId===id).reduce((n,r)=>n+r.amountCents,0)})),
+        calculations:rows.map(r=>({...r,reference:r.entryId})),issues:[{message:'Fictional visual preview: saves, approvals, downloads and delivery are disabled.'}],held:[],pendingCount:0}}:{})});
+  }
   if (action === 'intakeWorkspace' && useIsOwner()) return structuredClone({intakes: [inboxSample], settlements: inboxSettlements, templates: [], deposits: previewQuery.get('scenario')==='deposits' ? [{id:'sample-deposit',version:1,payor:'TEST Harbor Mutual',carrierId:inboxSample.carrierId,reference:'TEST-OCTOBER-BANK-DEPOSIT',receivedOn:'2026-10-21',totalCents:inboxSample.totalCents,evidence:'Fictional bank receipt for preview only',status:'AWAITING_REMITTANCE',createdAt:'2026-10-21T12:00:00Z',createdBy:'preview'}] : []});
   if (action === 'file' && useIsOwner() && input.key === 'fictional-source') return {url:'data:text/csv;charset=utf-8,' + encodeURIComponent(['import','review','payment'].includes(previewQuery.get('scenario') ?? '') ? 'Policy,Reference,Amount,Effective,Transaction\nPOL-1,TEST-IMPORT-1,1000.00,2026-01-01,RECEIPT\nPOL-1,TEST-IMPORT-2,500.00,2026-01-01,RECEIPT' : 'Policy,Reference,Agency commission\nPOL-1,TEST-TX-1,750.00\nHARBOR-NEW,TEST-TX-2,250.00')};
   if (action === 'getStatementIntake' && useIsOwner()) return structuredClone({intake: inboxSample, rows: inboxRows, settlements: inboxSettlements});
@@ -279,6 +296,7 @@ export const friendlyError = (e: unknown) =>
   e instanceof Error ? e.message : "Preview error";
 export const client = {
   models: {
+    Document: {listDocumentByEntityId:async()=>({data:[]})},
     Carrier: {
       list: async () => ({ data: [{ id: "c", name: "Harbor Mutual" }] }),
     },
@@ -399,7 +417,7 @@ export async function attachCommissionStatement(file: File) {
   return { key: '', uploaded: false };
 }
 
-const inboxSettlements: unknown[] = [];
+const inboxSettlements: IntakeSettlement[] = [];
 const inboxSample = {id:'demo-inbox',version:1,carrierId:'c',carrierName:'Harbor Mutual',reference:'TEST-HARBOR-OCT',source:'fictional-source',filename:'harbor-october.csv',fileHash:'fictional',documentReceivedOn:'2026-10-15',totalCents:100000,createdAt:'2026-10-15T12:00:00Z',createdBy:'preview',status:'OPEN',rowCount:2,rowTotalCents:100000,needsReview:1,unmatched:1,postedCents:0,completedRows:0};
 const inboxRows = [{id:'sample1',version:1,intakeId:'demo-inbox',policyNumber:'POL-1',effectiveDate:'2026-01-01',policyId:'p',lineRef:'TEST-TX-1',agencyCents:75000,transactionType:'RECEIPT',reviewStatus:'ELIGIBLE',note:'Fictional source review',postedCents:0},{id:'sample2',version:1,intakeId:'demo-inbox',policyNumber:'HARBOR-NEW',effectiveDate:'',policyId:'',lineRef:'TEST-TX-2',agencyCents:25000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0}];
 payrollWorkspace.statementReadiness = {activeStatements:1,statementsNeedingReview:1,unmatchedRows:1,pendingSettlements:[]};
@@ -418,7 +436,7 @@ if (['review', 'payment'].includes(previewQuery.get('scenario') ?? '')) {
 if (['posted','payroll-wait'].includes(previewQuery.get('scenario') ?? '')) {
   Object.assign(inboxSample,{reference:'TEST-GUIDED-PAYROLL',totalCents:150000,rowCount:2,rowTotalCents:150000,needsReview:0,unmatched:0,postedCents:150000,completedRows:2});
   inboxRows.splice(0,inboxRows.length,...[100000,50000].map((amount,i)=>({id:'sample'+(i+1),version:2,intakeId:'demo-inbox',policyNumber:'POL-1',effectiveDate:'2026-01-01',policyId:'p',lineRef:'TEST-IMPORT-'+(i+1),agencyCents:amount,transactionType:'RECEIPT',reviewStatus:'ELIGIBLE',note:'',postedCents:amount})));
-  inboxSettlements.push({id:'demo-payment',version:2,intakeId:'demo-inbox',reference:'TEST-CARRIER-RECEIPT',receivedOn:'2026-11-11',totalCents:150000,settlementType:'DEPOSIT',evidence:'SIMULATED RECEIPT',status:'POSTED',allocations:inboxRows.map(r=>({rowId:r.id,amountCents:r.agencyCents})),postedRows:inboxRows.map(r=>r.id),statementIds:['demo-posted']});
+  inboxSettlements.push({id:'demo-payment',version:2,intakeId:'demo-inbox',carrierId:inboxSample.carrierId,reference:'TEST-CARRIER-RECEIPT',receivedOn:'2026-11-11',totalCents:150000,settlementType:'DEPOSIT',evidence:'SIMULATED RECEIPT',status:'POSTED',allocations:inboxRows.map(r=>({rowId:r.id,amountCents:r.agencyCents})),postedRows:inboxRows.map(r=>r.id),statementIds:['demo-posted'],createdAt:'2026-11-11T12:00:00Z',createdBy:'preview'});
   let posted={...base,entries:[],producerBps:1000} as CommissionPolicy;
   [100000,50000].forEach((amount,i)=>{posted=appendEntry(posted,line({agencyCents:amount,lineRef:'TEST-IMPORT-'+(i+1)}),{...statement(),id:'demo-posted',receivedOn:'2026-11-11'},'demo-entry-'+i);});
   data.policies=[posted];
@@ -434,3 +452,5 @@ if (previewQuery.get('scenario') === 'payroll-wait') {
 
 export const commissionWorkflowAction = commissionAction;
 export const getCommissionStorageKey = async () => 'hoa-commission-navigation:fictional-preview:owner';
+
+if(previewQuery.get('scenario')==='monthly')payrollWorkspace.cycles=payrollWorkspace.cycles.filter(c=>c.id==='2026-11');

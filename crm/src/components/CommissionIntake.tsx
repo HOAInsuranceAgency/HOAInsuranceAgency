@@ -171,11 +171,13 @@ export default function CommissionIntake({
   refreshLedger,
   renderPolicySetup,
   onAccessDenied,
+  monthly = false,
 }: {
   data: CommissionOverview;
   refreshLedger: () => Promise<void>;
   renderPolicySetup: PolicySetup;
   onAccessDenied: (error: unknown) => void;
+  monthly?: boolean;
 }) {
   const [filter, setFilter] = useCommissionPreference('statement-filter', 'active');
   const [historyPages, setHistoryPages] = useState<(string | undefined)[]>([undefined]);
@@ -191,11 +193,11 @@ export default function CommissionIntake({
   const { requestLeave } = useEditProtection();
   const { target, remember } = useCommissionWorkflow();
   const [selected, saveSelected] = useCommissionPreference('selected-statement', '');
-  const setSelected = (id:string) => { saveSelected(id); remember?.({intakeId:id,depositId:undefined,statementId:undefined,cycleId:undefined,intakeStep:undefined,intakeReference:undefined}); };
+  const setSelected = (id:string, newIntake = false) => { saveSelected(id); remember?.({intakeId:id,newIntake,depositId:undefined,statementId:undefined,cycleId:undefined,intakeStep:undefined,intakeReference:undefined}); };
   const [adding, setAdding] = useState(false);
   useEffect(() => { if (target.depositId) {saveSelected("");setAdding(false);} },[target.depositId]);
   const [query, setQuery] = useCommissionPreference('statement-search', '');
-  useEffect(() => { if (target.intakeId) { saveSelected(target.intakeId); setAdding(false); } }, [target.intakeId]);
+  useEffect(() => { if (target.intakeId !== undefined) { saveSelected(target.intakeId); setAdding(target.newIntake === true); } }, [target.intakeId,target.newIntake]);
   const denied = (error: unknown) => {
     if (isAuthorizationError(error)) {
       resource.invalidate(error);
@@ -222,6 +224,7 @@ export default function CommissionIntake({
     );
   if (selected) return <section className="commission-intake" aria-label="Carrier statement inbox"><IntakeDetail
           key={selected}
+          monthly={monthly}
           id={selected}
           data={data}
           templates={workspace.templates}
@@ -256,7 +259,7 @@ export default function CommissionIntake({
           onClick={() =>
             requestLeave(() => {
               setAdding(true);
-              setSelected("");
+              setSelected("", true);
             })
           }
         >
@@ -322,7 +325,7 @@ export default function CommissionIntake({
             setAdding(false);
             setSelected(id);
           }}
-          cancel={() => requestLeave(() => setAdding(false))}
+          cancel={() => requestLeave(() => {setAdding(false);setSelected("");})}
         />
       )}
       <div className="intake-filters">
@@ -537,6 +540,7 @@ function IntakeDetail({
   renderPolicySetup,
   onError,
   close,
+  monthly = false,
 }: {
   id: string;
   data: CommissionOverview;
@@ -545,6 +549,7 @@ function IntakeDetail({
   renderPolicySetup: PolicySetup;
   onError: (e: unknown) => void;
   close: () => void;
+  monthly?: boolean;
 }) {
   const resource = useAsyncResource(
     async () => {
@@ -664,11 +669,15 @@ function IntakeDetail({
         <p className="commission-notice">Voided: {intake.voidReason}</p>
       ) : (
         <>
-          <CommissionJourney nextStep={nextStep} activeStep={activeStep} choose={chooseStep} />
-          <StatementSummary detail={detail} data={data} choose={chooseStep} />
+          {monthly ? <div className="intake-actions" aria-label="Statement tasks">
+            <Button variant="secondary" onClick={() => chooseStep(rows.length ? 1 : 0)}>Source rows</Button>
+            <Button variant="secondary" onClick={() => chooseStep(2)}>Carrier payment</Button>
+            <Button variant="primary" onClick={() => navigate({tab:'payroll',cycleId:target.cycleId})}>Return to monthly review</Button>
+          </div> : <><CommissionJourney nextStep={nextStep} activeStep={activeStep} choose={chooseStep} />
+          <StatementSummary detail={detail} data={data} choose={chooseStep} /></>}
           {nextStep < 2 && settlements.some(s => s.status === "RECORDED" || s.status === "POSTING") && <p role="status" className="commission-notice">Payment recorded. Complete the source review before allocating or posting this settlement.</p>}
-          {nextStep >= 2 && <div className="intake-completion-note" role="status"><strong>Source review complete</strong><span>{intake.rowCount} rows saved · {money(intake.rowTotalCents)} reconciled. {nextStep === 2 ? "Next: confirm the carrier payment below." : nextStep === 3 ? "Payment recorded. Review and post the settlement below." : "Settlement posted."}</span></div>}
-          {activeStep !== nextStep && <div className="intake-completion-note"><span>{activeStep === 1 && nextStep === 0 ? "Enter source rows below. Each row still needs your review before posting." : activeStep > nextStep ? "Record received money now; source review is still required before posting." : "You are viewing an earlier step. Its saved work is complete."}</span><Button variant="secondary" onClick={() => chooseStep(nextStep)}>Return to {commissionSteps[nextStep].toLowerCase()}</Button></div>}
+          {nextStep >= 2 && <div className="intake-completion-note" role="status"><strong>Source review complete</strong><span>{intake.rowCount} rows saved · {money(intake.rowTotalCents)} reconciled. {nextStep === 2 ? "Next: confirm the carrier payment below." : nextStep === 3 ? monthly ? "Payment recorded. Return to monthly review to approve all statements together." : "Payment recorded. Review and post the settlement below." : "Settlement posted."}</span></div>}
+          {!monthly && activeStep !== nextStep && <div className="intake-completion-note"><span>{activeStep === 1 && nextStep === 0 ? "Enter source rows below. Each row still needs your review before posting." : activeStep > nextStep ? "Record received money now; source review is still required before posting." : "You are viewing an earlier step. Its saved work is complete."}</span><Button variant="secondary" onClick={() => chooseStep(nextStep)}>Return to {commissionSteps[nextStep].toLowerCase()}</Button></div>}
           <CommissionPanel title="Statement details & control total" hint={intake.totalCents === undefined ? "Enter the statement total" : money(intake.totalCents) + " saved"} open={intake.totalCents===undefined || (!!rows.length && intake.totalCents!==intake.rowTotalCents)} >
           <HeaderEditor
             key={
@@ -712,7 +721,7 @@ function IntakeDetail({
           {(shown(2) || shown(3)) && <section className="card" id="intake-payment" hidden={activeStep < 2 || activeStep === 4}>
             <div className="commission-section-heading">
               <div>
-                <h3 tabIndex={-1}>{activeStep === 3 ? "Review & post settlement" : "Confirm carrier payment"}</h3>
+                <h3 tabIndex={-1}>{activeStep === 3 ? monthly ? "Payment ready for monthly review" : "Review & post settlement" : "Confirm carrier payment"}</h3>
                 <p>
                   Record actual agency commission received or retained. The
                   statement received date does not establish payment.
@@ -722,13 +731,15 @@ function IntakeDetail({
             {shown(2) && <div hidden={activeStep !== 2}>
               {!!settlements.length && <div className="intake-completion-note"><strong>Saved carrier receipts</strong>{settlements.filter(s => s.status !== "VOID").map(s => <p key={s.id}>{s.reference} · {s.receivedOn} · {money(s.totalCents)} · {s.status.toLowerCase()}</p>)}</div>}
               {(nextStep < 4 || anotherReceipt) ? <>
-              <p className="intake-step-help">Enter the payment reference, actual receipt date, amount and evidence. Then confirm to continue to the posting review. If payment has not arrived, leave this step for later; your source review is saved.</p>
+              <p className="intake-step-help">Enter the payment reference, actual receipt date, amount and evidence. Then return to review the payroll calculations. If payment has not arrived, leave this step for later; your source review is saved.</p>
               <SettlementForm key={settlements.map(s => s.id + ":" + s.version).join(",")} intake={intake} settlements={settlements} refresh={async () => { await reload(); setChosenStep(null); setFocusStep(true); }} onError={onError} />
               </> : <><p>Carrier payment is complete. Continue to payroll to review the posted earnings.</p><Button type="button" variant="secondary" onClick={() => setAnotherReceipt(true)}>Record another receipt</Button></>}
             </div>}
             {shown(3) && <div hidden={activeStep !== 3}>
+            {monthly && <div className="intake-completion-note"><p>Full payments are allocated automatically in the monthly review. Review all employee calculations and approve the run there once. Open the optional allocation editor only for a partial or net payment.</p><Button onClick={() => navigate({tab:'payroll',cycleId:target.cycleId})}>Review monthly payroll</Button></div>}
             {settlements.map((s) => (
               <SettlementCard
+                monthly={monthly}
                 key={s.id + ":" + s.version}
                 settlement={s}
                 detail={detail}
@@ -1151,6 +1162,7 @@ function IntakeImport({
               )}
               <div className="intake-import-confirm">
               <h4>Confirm the preview to continue</h4>
+              {!!preview.some(r => r.summaryLabel) && <p><strong>{preview.filter(r => r.summaryLabel).length} possible summary rows detected.</strong> They will be retained for review. In the next step, compare their labels with the original and choose Exclude these summary rows.</p>}
               <p className="small">{reviewed ? "Ready to import. The next screen section is policy and eligibility review." : "The import button becomes available after you check the confirmation below."}</p>
               <label className="commission-check">
                 <Input
@@ -1223,7 +1235,8 @@ function RowsEditor({
     [selected, setSelected] = useState<string[]>([]),
     [confirmed, setConfirmed] = useState(false),
     [setupRow, setSetupRow] = useState(""),
-    [showDetails, setShowDetails] = useState(false);
+    [showDetails, setShowDetails] = useState(false),
+    [exclusionReason, setExclusionReason] = useState("");
   const [amounts, setAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       detail.rows.map((r) => [
@@ -1264,6 +1277,12 @@ function RowsEditor({
   const mobileRow = filtered.find(r => r.id === focus);
   const displayed = mobileRow && !visible.some(r => r.id === mobileRow.id) ? [...visible, mobileRow] : visible;
   const routine = drafts.filter(r => !locked(r) && !r.deleted && r.reviewStatus === 'PENDING' && r.transactionType === 'RECEIPT' && !r.importIssue && (r.agencyCents ?? 0) > 0 && exactPolicyMatches(r,detail.intake.carrierId,data.policies).length === 1 && !rowIssues({...r,reviewStatus:'ELIGIBLE'},detail.intake.carrierId,data.policies,drafts).length);
+  const summaries = drafts.filter(r => !locked(r) && !r.deleted && r.summaryLabel);
+  const excludeRows = (ids: string[], reason: (row: IntakeRow) => string) => {
+    setDrafts(prev => prev.map(r => ids.includes(r.id) && !locked(r) && !r.deleted
+      ? {...r, deleted: true, note: [reason(r), r.note].filter(Boolean).join("; ").slice(0, 2000)} : r));
+    setConfirmed(false); setSelected([]);
+  };
   const missingGroups = [...new Map(drafts.filter(r=>!locked(r)&&!r.deleted&&!r.policyId).map(r=>[r.policyNumber+'|'+r.effectiveDate,r])).values()];
   useEffect(() => {
     setDrafts(prev => prev.map(r => {
@@ -1313,7 +1332,7 @@ function RowsEditor({
         task.setMessage("No row changes to save.");
         return;
       }
-      if (changed.some((r) => r.reviewStatus !== "PENDING") && !confirmed)
+      if (changed.some((r) => r.reviewStatus !== "PENDING" || !!r.deleted !== !!detail.rows.find(old => old.id === r.id)?.deleted) && !confirmed)
         throw new Error(
           "Confirm the changed source values and eligibility decisions before saving reviewed rows.",
         );
@@ -1341,15 +1360,28 @@ function RowsEditor({
       </div>
       {reviewed && !dirty && <div className="intake-completion-note"><strong>All row decisions are saved.</strong><Button type="button" variant="primary" onClick={onContinue}>Continue to payment</Button><Button type="button" variant="secondary" onClick={() => setRowFilter("all")}>View reviewed rows</Button></div>}
       {!!drafts.length && detail.intake.totalCents !== detail.intake.rowTotalCents && <p role="alert" className="commission-notice">Check the statement control total above. It must equal the imported rows before continuing to payment.</p>}
-      {!reviewed && <p className="intake-step-help">Check each policy, amount and employee rate below. Choose Eligible or Ineligible for each row, confirm your review, then save to continue. Open Edit details only to correct a row or explain an exception.</p>}
+      {!reviewed && <p className="intake-step-help">Check each policy, amount and employee rate below. Choose Eligible or Ineligible for each row, confirm your review, then save to continue. Use Exclude selected non-transaction rows for totals or summaries; Ineligible is for a real policy receipt that earns no employee commission. Open Edit details to correct a row or explain an exception.</p>}
       <div className="intake-filters"><label className="field">Rows to review<Select value={rowFilter} onChange={e=>{setRowFilter(e.target.value);setPage(0);}}><option value="unresolved">Needs review or saving ({drafts.filter(r => unresolved(r) || rowChanged(r)).length})</option><option value="all">All rows ({drafts.length})</option></Select></label>
       <label className="field intake-mobile-picker" hidden={!showDetails || !filtered.length}>Focused source row<Select value={focus ?? ''} onChange={e=>setFocusedRow(e.target.value)}>{filtered.map(r=><option key={r.id} value={r.id}>{r.lineRef || r.policyNumber || 'New row'}</option>)}</Select></label></div>
+      {!!summaries.length && <div className="commission-notice" role="region" aria-label="Possible statement summaries">
+        <strong>{summaries.length} possible summary rows</strong>
+        <p>Compare these labels and amounts with the original. Totals and year-to-date balances are not additional policy receipts. They remain included until you exclude them and save your confirmed review.</p>
+        <ul>{summaries.map(r => <li key={r.id}>Row {r.sourceRow ?? r.id}: {r.summaryLabel} · {displayCommissionAmount(amounts[r.id] ?? "")}</li>)}</ul>
+        <Button type="button" variant="secondary" disabled={task.busy} onClick={() => excludeRows(summaries.map(r => r.id), r => "Excluded after source review: " + r.summaryLabel)}>Exclude these summary rows</Button>
+      </div>}
       {!!missingGroups.length && <CommissionPanel title="Resolve missing policy groups" hint="Complete tracking once, then recheck every matching row">
         {missingGroups.map(r=><p key={r.id}>{r.policyNumber || 'Missing policy number'} · {r.effectiveDate || 'Term required if ambiguous'} · {drafts.filter(x=>x.policyNumber===r.policyNumber&&x.effectiveDate===r.effectiveDate&&!x.policyId).length} rows <Button variant="secondary" onClick={()=>setSetupRow(r.id)}>Find policy / complete tracking</Button></p>)}
       </CommissionPanel>}
 
       <form onSubmit={(e) => void submit(e)} hidden={!filtered.length && !dirty}>
         <fieldset disabled={task.busy}>
+          {!!selected.length && <div className="commission-notice">
+            <label className="field">Reason for excluding selected non-transaction rows
+              <Input maxLength={1000} value={exclusionReason} onChange={e => setExclusionReason(e.target.value)} placeholder="For example: statement totals, not policy transactions" />
+            </label>
+            <Button type="button" variant="secondary" disabled={!exclusionReason.trim()} onClick={() => excludeRows(selected, () => exclusionReason.trim())}>Exclude selected non-transaction rows</Button>
+            <p className="small">Excludes the selected rows from the control total. Their source values and reason remain saved. Confirm your review below to save.</p>
+          </div>}
           <details className="intake-source-options"><summary>Group review tools</summary>
             {!!routine.length && <p className="small">{routine.length} routine rows have exact matches and no source issues. <Button type="button" variant="secondary" onClick={() => setSelected(routine.map(r => r.id))}>Select routine review group</Button></p>}
           <div className="intake-actions">
@@ -1409,7 +1441,7 @@ function RowsEditor({
                 const issues = rowIssues(r, detail.intake.carrierId, data.policies, drafts);
                 return <tr key={r.id}>
                   <td><Input type="checkbox" aria-label={"Select source row " + (r.sourceRow ?? r.id)} disabled={locked(r) || r.deleted} checked={selected.includes(r.id)} onChange={e => { const checked = e.currentTarget.checked; setSelected(ids => checked ? [...ids, r.id] : ids.filter(id => id !== r.id)); }} /></td>
-                  <td><strong>{r.policyNumber || "Policy needed"}</strong><span className="small muted">{r.lineRef || "Reference needed"}</span><span className="small muted">{r.effectiveDate || "Term not supplied"}</span>{!policy && <span className="error-text small">Match a policy in Edit details</span>}</td>
+                  <td><strong>{r.summaryLabel || r.policyNumber || "Policy needed"}</strong><span className="small muted">{r.lineRef || "Reference needed"}</span><span className="small muted">{r.effectiveDate || "Term not supplied"}</span>{!policy && !r.deleted && <span className="error-text small">Match a policy in Edit details</span>}</td>
                   <td><strong>{displayCommissionAmount(amounts[r.id] ?? "") || "Amount needed"}</strong><span className="small muted">{policy ? `${policy.producerName} · ${policy.producerBps / 100}%` : "Employee not matched"}</span></td>
                   <td><Select aria-label={"Review decision " + r.id} disabled={locked(r) || r.deleted} value={r.reviewStatus} onChange={e => update(r.id, {reviewStatus:e.target.value as IntakeRow["reviewStatus"]})}><option value="PENDING">Needs review</option><option value="ELIGIBLE">Eligible</option><option value="INELIGIBLE">Ineligible</option></Select>{r.deleted ? <span className="small">Excluded</span> : issues.filter(issue => issue !== "Eligibility review required").map(issue => <span className="error-text small" key={issue}>{issue}</span>)}</td>
                   <td><Button type="button" variant="secondary" aria-label={"Edit details " + r.lineRef} onClick={() => {setFocusedRow(r.id); setShowDetails(true);}}>Edit details</Button></td>
@@ -1841,12 +1873,14 @@ function SettlementForm({
 }
 function SettlementCard({
   settlement: s,
+  monthly = false,
   detail,
   data,
   refresh,
   onError,
 }: {
   settlement: IntakeSettlement;
+  monthly?: boolean;
   detail: Detail;
   data: CommissionOverview;
   refresh: () => Promise<void>;
@@ -1942,13 +1976,13 @@ function SettlementCard({
           {s.status === "POSTING"
             ? "Posting in progress"
             : s.status === "RECORDED"
-              ? "Ready to allocate"
+              ? monthly ? "Optional payment allocation" : "Ready to allocate"
               : s.status === "POSTED"
                 ? "Posted"
                 : "Voided"}
         </>
       }
-      open={["RECORDED", "POSTING"].includes(s.status)}
+      open={!monthly && ["RECORDED", "POSTING"].includes(s.status)}
       hint={
         "Actual receipt " +
         s.receivedOn +
@@ -1978,6 +2012,7 @@ function SettlementCard({
                     amountCents: importedMoney(value),
                   })),
               });
+              if (monthly) { markClean(); await refresh(); task.setMessage("Allocation saved. Return to monthly review to approve payroll."); return; }
               try { await post(); }
               catch (error) {
                 throw new Error("Allocation saved. Posting stopped; refresh this statement and review the remaining calculations. " + (error instanceof Error ? error.message : ""));
@@ -2097,13 +2132,13 @@ function SettlementCard({
                 checked={confirmed}
                 onChange={(e) => setConfirmed(e.target.checked)}
               />{" "}
-              I reviewed the source matches, eligibility and payment allocation. Post this verified settlement to earnings.
+              {monthly ? 'I checked this partial or net payment allocation against the receipt evidence.' : 'I reviewed the source matches, eligibility and payment allocation. Post this verified settlement to earnings.'}
             </label>
             <Button
               variant="primary"
               disabled={!confirmed || !!amountError || total !== s.totalCents || !previewReady}
             >
-              {s.status === 'POSTING' ? 'Confirm remaining calculations & resume posting' : 'Confirm allocation & post earnings'}
+              {monthly ? 'Save allocation for monthly review' : s.status === 'POSTING' ? 'Confirm remaining calculations & resume posting' : 'Confirm allocation & post earnings'}
             </Button>
           </fieldset>
         </form>

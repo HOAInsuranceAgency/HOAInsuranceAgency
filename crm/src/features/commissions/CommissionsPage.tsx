@@ -1,4 +1,5 @@
 import { Tabs } from '../../components/ui/Tabs';
+import CommissionMonthlyWorkspace from '../../components/CommissionMonthlyWorkspace';
 import { getCommissionStorageKey } from '../../lib/commissionSession';
 import { useEffect,useRef,useState } from 'react';
 import CommissionExceptions from '../../components/CommissionExceptions';
@@ -36,7 +37,7 @@ export function CommissionView({ owner }: { owner: boolean }) {
     clearDataOnError: () => true,
     live: { topics: ['CRM', 'OWNER', 'PERSONAL'] },
   });
-  const [target, setTarget] = useState<CommissionDestination>(() => ({ tab: owner ? (new URLSearchParams(window.location.search).get('tab') === 'settings' ? 'settings' : 'queue') : 'ledger' }));
+  const [target, setTarget] = useState<CommissionDestination>(() => ({ tab: owner ? (new URLSearchParams(window.location.search).get('tab') === 'settings' ? 'settings' : 'run') : 'ledger' }));
   const [storageKey, setStorageKey] = useState<string>();
   const tab = target.tab;
   const interacted = useRef(false);
@@ -59,7 +60,7 @@ export function CommissionView({ owner }: { owner: boolean }) {
       setStorageKey(key);
       try {
         const saved = JSON.parse(localStorage.getItem(key + ':location') ?? 'null') as CommissionDestination | null;
-        if (!interacted.current && saved && ['queue','statements','payroll','ledger','ipfs','exceptions','settings'].includes(saved.tab) && !window.location.search.includes('tab=settings')) setTarget(saved);
+        if (!interacted.current && saved && ['run','queue','statements','payroll','ledger','ipfs','exceptions','settings'].includes(saved.tab) && !window.location.search.includes('tab=settings')) setTarget(saved.tab==='queue'?{tab:'run'}:saved);
       } catch { /* Optional browser preferences. */ }
     }).catch(() => {});
     return () => { active = false; };
@@ -83,7 +84,7 @@ export function CommissionView({ owner }: { owner: boolean }) {
       {owner && (
         <Tabs id="commissions" label="Commission views" value={tab === 'payroll' ? 'statements' : tab}
           onChange={id => navigate(id === 'statements' && ['statements', 'payroll'].includes(tab) ? target : {tab:id})}
-          items={[{value:'queue',label:'Work queue'},{value:'statements',label:'Guided workflow'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Reviews & exceptions'},{value:'settings',label:'Setup'}]} />
+          items={[{value:'run',label:'Monthly payroll'},{value:'queue',label:'Work queue'},{value:'statements',label:'Statements & history'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Reviews & exceptions'},{value:'settings',label:'Setup'}]} />
       )}
       <LiveStatus resource={resource} />
       {resource.error && (
@@ -96,6 +97,8 @@ export function CommissionView({ owner }: { owner: boolean }) {
         !resource.error && <p>Loading commissions…</p>
       ) : (
         <>
+          {owner && tab === 'run' && <CommissionMonthlyWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
+            renderPolicySetup={(policyNumber, carrierId, adopted) => <CommissionPolicyLink policyNumber={policyNumber} carrierId={carrierId} data={snapshot} refresh={resource.refetch} adopted={adopted} denied={resource.invalidate} renderAccountSetup={(id, saved) => <AccountClassificationResource id={id} onSaved={saved} />} />} />}
           {owner && tab === 'queue' && <CommissionWorkQueue data={snapshot} onAccessDenied={resource.invalidate} />}
           {tab === 'ledger' && <Ledger data={snapshot} owner={owner} refresh={resource.refetch} />}
           {owner && tab === 'ipfs' && <IpfsFees key={target.policyId ?? 'all'} initialPolicyId={target.policyId} policies={snapshot.policies} refresh={resource.refetch} />}

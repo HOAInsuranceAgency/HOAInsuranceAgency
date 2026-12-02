@@ -43,7 +43,8 @@ export async function holdReceiptPayroll(postings: string | readonly ReceiptPayr
   const receiptDates = typeof postings === 'string' ? [postings] : postings.map(p => p.entry.receivedOn);
   if (!receiptDates.length || targets?.length === 0) return [];
   const earliestDate = receiptDates.reduce((earliest, date) => date < earliest ? date : earliest);
-  const cycles = (await store.approvedPayrollCycles(earliestDate)).filter(c => !c.reviewRequired);
+  // Submitted payroll is fixed; late receipts belong in a supplemental run.
+  const cycles = (await store.approvedPayrollCycles(earliestDate)).filter(c => !c.reviewRequired && !c.submittedOn);
   const reviewReason = 'A carrier receipt was recorded within this payroll cutoff after approval. Reconcile it and review a replacement payroll approval before payment.';
   let holds = cycles.map(cycle => ({ cycle, reviewReason }));
   if (targets && holds.length) {

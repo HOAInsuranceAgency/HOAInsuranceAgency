@@ -33,7 +33,7 @@ function preview(cycle: PayrollCycle, policies: CommissionPolicy[], settings: Pa
   return { token, rows, blockers: [...(payrollCutoffIssue(cycle) ? [payrollCutoffIssue(cycle)] : []), ...payrollBlockers(cycle, policies, statements, earnings, departures), ...adjustments.filter(a=>a.status==='DRAFT'&&a.adjustmentType==='UNPAID_CORRECTION'&&a.effectiveOn<=cycle.payDate&&(!cycle.producerIds||cycle.producerIds.includes(a.producerId))).map(a=>'Resolve unpaid compensation correction '+a.id+' before payroll approval.')], totalCents: sum(rows.map(r => r.amountCents)), entryCount: rows.length, employees: [...new Set(rows.map(r => r.producerId))].map(producerId => ({ producerId, name: rows.find(r => r.producerId === producerId)!.producerName, amountCents: sum(rows.filter(r => r.producerId === producerId).map(r => r.amountCents)) })) };
 }
 
-function assertPaymentReady(cycle: PayrollCycle, batches: CommissionBatch[]) {
+export function assertPaymentReady(cycle: PayrollCycle, batches: CommissionBatch[]) {
   if (cycle.reviewRequired && !batches.some(b => batchPaidCents(b) > 0)) throw new Error(cycle.reviewRequired);
 }
 
@@ -111,10 +111,16 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
   const id = required(input.id, 'a payroll month');
   const cycle = await store.get<PayrollCycle>('PAYROLL_CYCLE', id);
   if (operation === 'savePayrollCycle') {
+    if (input.cutoffClosedAt !== undefined) throw new Error('Close today’s receipt scope through the reviewed monthly workspace.');
     version(input, cycle);
     if (cycle && !['OPEN', 'CANCELLED'].includes(cycle.status)) throw new Error('Approved payroll dates are frozen.');
     if (cycle?.status === 'OPEN' && (await store.get('PAYROLL_DELIVERY', `${id}:${cycle.revision}:REVIEW`))) throw new Error('A review notice already exists. Keep these dates or cancel this cycle.');
     const next = validatePayrollCycle(input as unknown as PayrollCycle);
+    if (input.sourceSettlementIds !== undefined && !cycle?.sourceSettlementIds) throw new Error('Create receipt selections through Monthly payroll.');
+    if (cycle?.sourceSettlementIds) {
+      next.sourceSettlementIds = cycle.sourceSettlementIds;
+      delete next.selectedEarningKeys;
+    }
     if (next.producerIds) {
       const known = new Set([...(await store.list<CommissionPolicy>('POLICY')).map(p => p.producerId),...(await workspaceEarnings()).map(e=>e.producerId)]);
       if (next.producerIds.some(id => !known.has(id))) throw new Error('Choose employees with existing commission policy records.');
@@ -206,6 +212,7 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     return { ok: true };
   }
   if (operation === 'cancelPayrollCycle' || operation === 'reopenPayrollCycle') {
+    if (cycle.submittedOn) throw new Error('This report was submitted. Keep its history and create a supplemental run.');
     const reopen = operation === 'reopenPayrollCycle';
     if (reopen && cycle.status !== 'APPROVED') throw new Error('Only an approved, unpaid cycle can be revised.');
     if (!['OPEN', 'APPROVED'].includes(cycle.status)) throw new Error('This cycle cannot be cancelled.');
@@ -224,6 +231,10 @@ export async function payrollAction(_event: Event, actor: string, owner: boolean
     const ids = new Set(cycle.batchIds);
     const archive = cycle.status === 'APPROVED' && !await readReport(id, cycle.revision) ? await archiveReport({ ...cycle, reviewRequired: undefined }, batches, cycle.approvedBy ?? actor) : [];
     const next: PayrollCycle = reopen ? { ...validatePayrollCycle(cycle), revision: cycle.revision + 1, replacesRevision: cycle.revision, correctionReason: reason, ...(input.hrHeld === true ? { hrHeldAt: new Date().toISOString(), hrHeldBy: actor } : {}) } : { ...cycle, status: 'CANCELLED', cancellationReason: reason };
+    if (reopen && cycle.sourceSettlementIds) {
+      next.sourceSettlementIds = cycle.sourceSettlementIds;
+      delete next.selectedEarningKeys;
+    }
     await store.commit([...earnings.map(e=>{const {batchId:_batch,...rest}=e;return change('EARNING',rest,e);}),...policies.map(p => change('POLICY', { ...p, entries: p.entries.map(e => { if (!e.batchId || !ids.has(e.batchId)) return e; const { batchId: _id, ...entry } = e; return entry; }) }, p)), ...batches.map(b => change('BATCH', { ...b, status: 'CANCELLED', reference: reason }, b)), change('PAYROLL_CYCLE', next, cycle), ...archive], actor, [reopen && delivery ? condition('PAYROLL_DELIVERY', delivery) : noSend]);
     return { ok: true };
   }
