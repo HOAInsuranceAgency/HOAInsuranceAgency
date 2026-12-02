@@ -147,10 +147,12 @@ function buildAcord25Values(
       ],
       value: carrier.name,
     };
-    if (carrier.naicCode) {
+    const naicCode = carrier.naicCode?.trim();
+    // Agency/carrier reference codes are not NAIC company numbers.
+    if (naicCode && /^\d{5}$/.test(naicCode)) {
       values[`insurer${letters[i]}Naic`] = {
         candidates: [`Insurer_NAICCode_${letters[i]}`, `NAIC ${letters[i]}`],
-        value: carrier.naicCode,
+        value: naicCode,
       };
     }
   });
@@ -161,7 +163,8 @@ function buildAcord25Values(
       (p.lines ?? []).some((l) => l?.toLowerCase().includes(needle))
     );
 
-  const gl = rowFor("liability");
+  // Other liability coverages, including E&O, belong in the OTHER row.
+  const gl = rowFor("general liability");
   if (gl) {
     values.glInsurerLetter = {
       candidates: ["GeneralLiability_InsurerLetterCode_A"],
@@ -290,8 +293,15 @@ function buildAcord25Values(
     };
   }
 
-  // Property / D&O / crime / flood etc. go in the OTHER row.
-  const other = certPolicies.find((p) => p !== gl && p !== umbrella && p !== wc);
+  // Property / Professional Liability / D&O / crime / flood etc. share OTHER.
+  const otherPolicies = certPolicies.filter((p) => p !== gl && p !== umbrella && p !== wc);
+  if (otherPolicies.length > 1) {
+    throw new Error(
+      "These selected policies need more than one OTHER row on ACORD 25. " +
+      "Choose one OTHER policy per certificate and issue separate certificates for the remaining policies."
+    );
+  }
+  const other = otherPolicies[0];
   if (other) {
     values.otherInsurerLetter = {
       candidates: ["OtherPolicy_InsurerLetterCode_A"],
