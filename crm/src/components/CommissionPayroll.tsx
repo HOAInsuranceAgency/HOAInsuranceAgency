@@ -358,7 +358,7 @@ export default function CommissionPayroll({
                   <p>
                     {d.recipient}{" "}
                     <span className="muted">
-                      · {new Date(d.updatedAt).toLocaleString()}
+                      · {d.status === 'SENT' ? d.sentAt ? `Sent ${new Date(d.sentAt).toLocaleString()}` : 'Sent date unavailable' : `Updated ${new Date(d.updatedAt).toLocaleString()}`}
                     </span>
                   </p>
                   {d.error && <p role="alert">{d.error}</p>}

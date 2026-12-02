@@ -45,7 +45,7 @@ const mockSources = {
   sdk: `export class GetCommand{constructor(input){this.input=input;}};export class QueryCommand{};export class PutObjectCommand{};export class GetObjectCommand{};export class HeadObjectCommand{};export const getSignedUrl=async()=>{throw new Error('Signing is not used by payroll tests');};`,
   cognito: `export class ListUsersInGroupCommand{constructor(input){this.input=input;}};export class CognitoIdentityProviderClient{async send(c){const s=globalThis[Symbol.for('commission-payroll-test')];if(c.input.GroupName!=='OWNER')throw new Error('Wrong group');return {Users:structuredClone(s.owners)};}}`,
   ses: `export class SendEmailCommand {constructor(input){this.input=input;}}`,
-  mail: `export class TransactionalMailClient {async send(command,details){const s=globalThis[Symbol.for('commission-payroll-test')];s.sent.push({command:command.input,details});if(typeof s.sendError==='function'){const e=s.sendError(command.input);if(e)throw e;}else if(s.sendError)throw s.sendError;return {MessageId:'test-message-'+s.sent.length};}}`,
+  mail: `import {createHash} from 'node:crypto';export class TransactionalMailClient {async send(command,details){const s=globalThis[Symbol.for('commission-payroll-test')];const key='OP#hoa/main/report/'+createHash('sha256').update(details.idempotencyKey).digest('hex');const prior=s.receipts.get(key);if(prior?.state==='ACCEPTED')return {MessageId:prior.providerId};s.sent.push({command:command.input,details});if(typeof s.sendError==='function'){const e=s.sendError(command.input);if(e)throw e;}else if(s.sendError)throw s.sendError;const MessageId='test-message-'+s.sent.length;s.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:MessageId,acceptedAt:new Date().toISOString()});return {MessageId};}}`,
   contract: `export class MailDeliveryError extends Error {constructor(state,key){super(state);this.state=state;this.operationKey=key;}}`,
 };
 const hook = registerHooks({
@@ -81,6 +81,7 @@ const { commissionReportFiles } = await import('../amplify/functions/commissions
 const { PDFDocument } = await import('pdf-lib');
 const { payrollAction } = await import('../amplify/functions/commissions/payroll.ts');
 const { handler: runWorker, verifyPayrollSchedule } = await import('../amplify/functions/commissions/payroll-worker.ts');
+const { payrollAcceptance, processPayrollFeedback } = await import('../amplify/functions/commissions/payroll-feedback.ts');
 const { handler: commissionHandler } = await import('../amplify/functions/commissions/handler.ts');
 const { MailDeliveryError } = await import('mock:contract');
 const NativeDate = Date;
@@ -494,7 +495,7 @@ test('preview allows only Owner workspace reads and cannot bypass mutation hold'
 
 const currentCycle = () => state.records.get('PAYROLL_CYCLE:2026-11');
 const currentBatch = () => state.records.get('BATCH:'+currentCycle().batchIds[0]);
-const partial = (amountCents=6000, paymentId='part-1') => ownerAction('confirmPayrollEmployee',{id:'2026-11',version:currentCycle().version,batchId:currentBatch().id,paidOn:'2026-11-20',paymentReference:'PAY-1',amountCents,paymentId,confirmed:true});
+const partial = (amountCents=6000, paymentId='part-1') => ownerAction('confirmPayrollEmployee',{id:'2026-11',version:currentCycle().version,batchId:currentBatch().id,paidOn:'2026-11-20',paymentReference:paymentId==='part-1'?'PAY-1':'PAY-'+paymentId,amountCents,paymentId,confirmed:true});
 const ownerUser = (id,email=`${id}@example.com`) => ({Enabled:true,Attributes:[{Name:'sub',Value:id},{Name:'email',Value:email}]});
 const digest = v => createHash('sha256').update(v).digest('hex');
 function feedback(delivery, types=['Bounce']) {
@@ -636,8 +637,53 @@ test('new payroll history, corrections and partial-payment actions remain Owner-
 test('interrupted delivery acceptance is reconciled from the durable operation without resending',async()=>{
   seed();await approve();state.sendError=new MailDeliveryError('UNKNOWN','op');await assert.rejects(runWorker(scheduleEvent()));state.sendError=undefined;
   const d=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL'),key=`OP#hoa/main/report/${digest(`commission-payroll:${d.id}`)}`;
-  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'confirmed-original'});
+  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'confirmed-original',acceptedAt:'2026-11-19T15:00:00.000Z'});
   await runWorker(scheduleEvent());assert.equal(state.sent.length,1);assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).status,'SENT');assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).messageId,'confirmed-original');
+  assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).sentAt,'2026-11-19T15:00:00.000Z');
+});
+
+test('payroll retry after mail recovery preserves the earlier transport acceptance date',async()=>{
+  seed();await approve();state.sendError=new MailDeliveryError('DEFERRED','op');await assert.rejects(runWorker(scheduleEvent()));state.sendError=undefined;
+  const failed=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL'),key=`OP#hoa/main/report/${digest(`commission-payroll:${failed.id}`)}`;
+  const acceptedAt=new Date().toISOString();state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'recovered-payroll',acceptedAt});
+  clock+=24*60*60*1000;await ownerAction('retryPayrollDelivery',{id:failed.id,version:failed.version});await runWorker(scheduleEvent());
+  const sent=state.records.get('PAYROLL_DELIVERY:'+failed.id);
+  assert.equal(sent.sentAt,acceptedAt);assert.notEqual(sent.updatedAt,acceptedAt);assert.equal(sent.messageId,'recovered-payroll');
+  assert.equal(state.sent.filter(s=>s.details.idempotencyKey==='commission-payroll:'+failed.id).length,1);
+});
+test('payroll acceptance rejects mismatched messages and does not invent missing dates',async()=>{
+  const delivery={id:'2026-11:1:PAYROLL',messageId:'accepted-message'},key=`OP#hoa/main/report/${digest(`commission-payroll:${delivery.id}`)}`;
+  const operation={pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:delivery.messageId};
+  for(const patch of [{providerId:'other-message'},{pk:'other-operation'},{environment:'staging'},{mailKind:'invoice'},{kind:'RECEIPT'},{provider:'other-provider'}]){
+    state.receipts.set(key,{...operation,...patch});await assert.rejects(payrollAcceptance(delivery),/does not match/);
+  }
+  for(const acceptedAt of [undefined,'invalid']){
+    state.receipts.set(key,{...operation,acceptedAt});assert.deepEqual(await payrollAcceptance(delivery),{messageId:delivery.messageId,sentAt:undefined});
+  }
+  state.receipts.delete(key);assert.equal(await payrollAcceptance(delivery),undefined);
+});
+test('Owner copy retry after mail recovery preserves its earlier acceptance date',async()=>{
+  seed();await approve();await runWorker(scheduleEvent());const original=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL');
+  feedback(original);state.owners=[ownerUser('one')];state.sendError=new MailDeliveryError('DEFERRED','op');await assert.rejects(processPayrollFeedback(settings()));state.sendError=undefined;
+  const failed=[...state.records.values()].find(r=>r.reportType==='OWNER_COPY'),key=`OP#hoa/main/report/${digest(`commission-payroll:${failed.id}`)}`;
+  const acceptedAt=new Date().toISOString();state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'recovered-owner-copy',acceptedAt});
+  clock+=24*60*60*1000;await ownerAction('retryPayrollDelivery',{id:failed.id,version:failed.version});await processPayrollFeedback(settings());
+  const sent=state.records.get('PAYROLL_DELIVERY:'+failed.id);
+  assert.equal(sent.sentAt,acceptedAt);assert.notEqual(sent.updatedAt,acceptedAt);assert.equal(sent.messageId,'recovered-owner-copy');
+  assert.equal(state.sent.filter(s=>s.details.idempotencyKey==='commission-payroll:'+failed.id).length,1);
+});
+test('payroll sentAt survives later feedback and legacy repair uses transport acceptance',async()=>{
+  seed();await approve();await runWorker(scheduleEvent());
+  const original=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL'),sentAt=new Date().toISOString();
+  assert.equal(original.sentAt,sentAt);
+  clock+=60*60*1000;feedback(original,['Delivery']);await processPayrollFeedback(settings());
+  const updated=state.records.get('PAYROLL_DELIVERY:'+original.id);
+  assert.equal(updated.sentAt,sentAt);assert.notEqual(updated.updatedAt,sentAt);
+  const key=`OP#hoa/main/report/${digest(`commission-payroll:${original.id}`)}`;
+  state.records.set('PAYROLL_DELIVERY:'+original.id,{...updated,sentAt:undefined});
+  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:original.messageId,acceptedAt:sentAt});
+  await processPayrollFeedback(settings());assert.equal(state.records.get('PAYROLL_DELIVERY:'+original.id).sentAt,sentAt);
+  assert.equal(state.sent.length,1);
 });
 test('suppressed HR recipient escalates to Owners without retrying the original',async()=>{
   seed();await approve();state.owners=[ownerUser('one')];state.sendError=command=>command.Destination.ToAddresses[0]==='hr@example.com'?new MailDeliveryError('SUPPRESSED','op'):undefined;

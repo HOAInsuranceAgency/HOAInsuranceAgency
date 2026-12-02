@@ -40,6 +40,8 @@ export interface PayrollDelivery {
   id: string; version: number; cycleId: string; cycleRevision: number; reportType: 'REVIEW' | 'PAYROLL' | 'OVERDUE' | 'CALENDAR' | 'HOLD' | 'OWNER_COPY';
   status: 'SENDING' | 'SENT' | 'FAILED' | 'UNKNOWN'; recipient: string;
   subject: string; text: string; createdAt: string; updatedAt: string;
+  /** Transport acceptance time; feedback must never replace it. */
+  sentAt?: string;
   messageId?: string; error?: string;
   retryRequested?: boolean;
   reportId?: string; reportHash?: string; sourceDeliveryId?: string; ownerId?: string;
@@ -64,6 +66,19 @@ export interface PayrollWorkspace {
 }
 export const defaultPayrollSettings = (reviewRecipient = ''): PayrollSettings => ({ id: 'payroll', version: 0, enabled: false, hrRecipient: 'hr@cobaltemployment.com', reviewRecipient });
 export const payrollDay = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: PAYROLL_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+export const payrollSentDay = (delivery: PayrollDelivery) => delivery.sentAt && Number.isFinite(Date.parse(delivery.sentAt)) ? payrollDay(new Date(delivery.sentAt)) : undefined;
+
+/** Both payroll entry screens use the same persisted employee payment evidence. */
+export function recordedPayrollPayment(batch: CommissionBatch, paidOn: string, reference: string, amountCents?: number, paymentId?: string) {
+  const normalize = (value: string) => value.trim().toLowerCase();
+  const matches = (batch.payments ?? []).filter(p => (paymentId && p.id === paymentId) || normalize(p.reference) === normalize(reference));
+  if (!matches.length && !batch.payments?.length && batch.status === 'PAID' && batch.reference && normalize(batch.reference) === normalize(reference)) {
+    if (batch.actualPaidOn !== paidOn || (amountCents !== undefined && amountCents !== batch.totalCents)) throw new Error('This payment ID or evidence was already used for a different payment. Review the saved history.');
+    return true;
+  }
+  if (matches.some(p => p.paidOn !== paidOn || normalize(p.reference) !== normalize(reference) || (amountCents !== undefined && p.amountCents !== amountCents))) throw new Error('This payment ID or evidence was already used for a different payment. Review the saved history.');
+  return matches.length > 0;
+}
 /** Last Friday payday, Monday morning processing, carrier receipts through
  * the preceding Friday EOD, and HR report Monday 8 AM ET. Holidays are editable. */
 export function suggestPayrollDates(month: string): Pick<PayrollCycle, 'id' | 'cutoff' | 'reviewOn' | 'hrDueOn' | 'processingOn' | 'payDate'> {

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Event } from './handler';
+import { payrollSentDay, recordedPayrollPayment } from '../../../../shared/commissionPayroll';
+import { payrollHistoryEvents } from '../../../../shared/commissionRun';
 import * as store from './store';
 import { payrollAction, change, condition, assertPaymentReady } from './payroll';
 import { activeIntakeWork, activeSettlementWork, intakeSettlementGroups, mapStatementReads, requireStatementIndexes } from './statement-reads';
@@ -228,6 +230,7 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
     const workspace: CommissionRunWorkspace = {payroll:payroll!,sources:await suggestions(items,policies),deposits,runState:state,events:id?(await store.list<PayrollEvent>('PAYROLL_EVENT#'+id)).map(e=>normalizePayrollEvent(e,cycle)).sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt)||a.id.localeCompare(b.id)):[],
       groups:[...groups].map(([key,group])=>({key,carrierId:group.carrierId,token:rowGroupToken(group.matches),rows:group.matches.map(m=>({intakeId:m.intake.id,rowId:m.row.id}))}))};
     if (cycle?.status==='OPEN') workspace.preview=(await prepareCommissionRun(cycle,items,deposits,state,input.closeToday===true,reconciliation)).preview;
+    if (cycle) workspace.events=payrollHistoryEvents(workspace.events,payroll!.batches,cycle,payroll!.reports?.find(r=>r.cycleId===id&&r.revision===cycle.revision)?.contentHash);
     return {ok:true,...workspace};
   }
   if (!cycle) throw new Error('Choose a saved payroll run.');
@@ -376,16 +379,19 @@ async function recordEvent(_event: Event, actor: string, input: store.Data) {
     if (kind!=='SUBMISSION'||!delivery||delivery.version!==input.deliveryVersion||delivery.status!=='SENT'||delivery.reportType!=='PAYROLL'||delivery.cycleId!==id||delivery.cycleRevision!==cycle.revision||delivery.reportHash!==report.contentHash) throw new Error('Choose a sent payroll report for this exact revision.');
   }
   if (kind==='SUBMISSION'&&input.batchId) throw new Error('Submission evidence applies to the entire report.');
-  const occurredOn=delivery?payrollDay(new Date(delivery.updatedAt)):day(input.occurredOn), reference=delivery?'CRM sent payroll report: '+delivery.id:required(input.reference,'actual event evidence',2000);
+  const occurredOn=delivery?payrollSentDay(delivery)??day(input.occurredOn):day(input.occurredOn), reference=delivery?'CRM sent payroll report: '+delivery.id:required(input.reference,'actual event evidence',2000);
   if (occurredOn>payrollDay()) throw new Error('Record the actual event only after it occurs.');
   if (input.confirmed!==true) throw new Error('Confirm this actual event against its supporting record.');
-  const eventId=hash([kind,reference.trim().toLowerCase()]);
+  const eventId=hash(kind==='PAYMENT'?[kind,required(input.batchId,'an employee batch'),reference.trim().toLowerCase()]:[kind,reference.trim().toLowerCase()]);
   const prior=await store.get<PayrollEvent>('PAYROLL_EVENT_REFERENCE',eventId);
   const amountCents=kind==='SUBMISSION'?cycle.totalCents:integer(input.amountCents,1,Number.MAX_SAFE_INTEGER,'actual employee payment');
   if (prior) {
     if (prior.cycleId===id&&prior.reportHash===report.contentHash&&prior.occurredOn===occurredOn&&prior.amountCents===amountCents&&prior.batchId===(input.batchId||undefined)) return {ok:true};
     throw new Error('This evidence reference already records a different event. Review the saved history.');
   }
+  const batches=kind==='PAYMENT'?cycleBatches(cycle,await store.getMany<CommissionBatch>(cycle.batchIds.map(id=>({kind:'BATCH',id})))):[];
+  const batch=batches.find(b=>b.id===input.batchId);
+  if (batch && recordedPayrollPayment(batch,occurredOn,reference,amountCents)) return {ok:true};
   if (input.version!==cycle.version) throw new Error('Payroll changed. Refresh before recording this event.');
   const record={id:eventId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,eventType:kind,occurredOn,reference,amountCents,...(input.batchId?{batchId:required(input.batchId,'an employee batch')}:{}),recordedAt:new Date().toISOString(),recordedBy:actor};
   const writes=[change('PAYROLL_EVENT#'+id,record),change('PAYROLL_EVENT_REFERENCE',record)];
@@ -393,9 +399,7 @@ async function recordEvent(_event: Event, actor: string, input: store.Data) {
     if (cycle.submittedOn) throw new Error('This report already has a recorded submission.');
     writes.push(change('PAYROLL_CYCLE',{...cycle,submittedOn:occurredOn,submissionReference:reference,submissionReportHash:report.contentHash},cycle));
   } else {
-    const batches=cycleBatches(cycle,await store.getMany<CommissionBatch>(cycle.batchIds.map(id=>({kind:'BATCH',id}))));
     assertPaymentReady(cycle,batches);
-    const batch=batches.find(b=>b.id===input.batchId);
     if (!batch||amountCents>batch.totalCents-batchPaidCents(batch)) throw new Error('Choose an employee and an amount within their unpaid balance.');
     const payments=[...(batch.payments??[]),{id:eventId,amountCents,paidOn:occurredOn,reference,recordedAt:record.recordedAt,recordedBy:actor}];
     const paid=sum(payments.map(p=>p.amountCents))===batch.totalCents;
