@@ -81,6 +81,7 @@ const { commissionReportFiles } = await import('../amplify/functions/commissions
 const { PDFDocument } = await import('pdf-lib');
 const { payrollAction } = await import('../amplify/functions/commissions/payroll.ts');
 const { handler: runWorker, verifyPayrollSchedule } = await import('../amplify/functions/commissions/payroll-worker.ts');
+const { processPayrollFeedback } = await import('../amplify/functions/commissions/payroll-feedback.ts');
 const { handler: commissionHandler } = await import('../amplify/functions/commissions/handler.ts');
 const { MailDeliveryError } = await import('mock:contract');
 const NativeDate = Date;
@@ -494,7 +495,7 @@ test('preview allows only Owner workspace reads and cannot bypass mutation hold'
 
 const currentCycle = () => state.records.get('PAYROLL_CYCLE:2026-11');
 const currentBatch = () => state.records.get('BATCH:'+currentCycle().batchIds[0]);
-const partial = (amountCents=6000, paymentId='part-1') => ownerAction('confirmPayrollEmployee',{id:'2026-11',version:currentCycle().version,batchId:currentBatch().id,paidOn:'2026-11-20',paymentReference:'PAY-1',amountCents,paymentId,confirmed:true});
+const partial = (amountCents=6000, paymentId='part-1') => ownerAction('confirmPayrollEmployee',{id:'2026-11',version:currentCycle().version,batchId:currentBatch().id,paidOn:'2026-11-20',paymentReference:paymentId==='part-1'?'PAY-1':'PAY-'+paymentId,amountCents,paymentId,confirmed:true});
 const ownerUser = (id,email=`${id}@example.com`) => ({Enabled:true,Attributes:[{Name:'sub',Value:id},{Name:'email',Value:email}]});
 const digest = v => createHash('sha256').update(v).digest('hex');
 function feedback(delivery, types=['Bounce']) {
@@ -636,8 +637,23 @@ test('new payroll history, corrections and partial-payment actions remain Owner-
 test('interrupted delivery acceptance is reconciled from the durable operation without resending',async()=>{
   seed();await approve();state.sendError=new MailDeliveryError('UNKNOWN','op');await assert.rejects(runWorker(scheduleEvent()));state.sendError=undefined;
   const d=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL'),key=`OP#hoa/main/report/${digest(`commission-payroll:${d.id}`)}`;
-  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'confirmed-original'});
+  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:'confirmed-original',acceptedAt:'2026-11-19T15:00:00.000Z'});
   await runWorker(scheduleEvent());assert.equal(state.sent.length,1);assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).status,'SENT');assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).messageId,'confirmed-original');
+  assert.equal(state.records.get('PAYROLL_DELIVERY:'+d.id).sentAt,'2026-11-19T15:00:00.000Z');
+});
+
+test('payroll sentAt survives later feedback and legacy repair uses transport acceptance',async()=>{
+  seed();await approve();await runWorker(scheduleEvent());
+  const original=state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL'),sentAt=new Date().toISOString();
+  assert.equal(original.sentAt,sentAt);
+  clock+=60*60*1000;feedback(original,['Delivery']);await processPayrollFeedback(settings());
+  const updated=state.records.get('PAYROLL_DELIVERY:'+original.id);
+  assert.equal(updated.sentAt,sentAt);assert.notEqual(updated.updatedAt,sentAt);
+  const key=`OP#hoa/main/report/${digest(`commission-payroll:${original.id}`)}`;
+  state.records.set('PAYROLL_DELIVERY:'+original.id,{...updated,sentAt:undefined});
+  state.receipts.set(key,{pk:key,kind:'OPERATION',state:'ACCEPTED',provider:'ses',environment:'main',mailKind:'report',providerId:original.messageId,acceptedAt:sentAt});
+  await processPayrollFeedback(settings());assert.equal(state.records.get('PAYROLL_DELIVERY:'+original.id).sentAt,sentAt);
+  assert.equal(state.sent.length,1);
 });
 test('suppressed HR recipient escalates to Owners without retrying the original',async()=>{
   seed();await approve();state.owners=[ownerUser('one')];state.sendError=command=>command.Destination.ToAddresses[0]==='hr@example.com'?new MailDeliveryError('SUPPRESSED','op'):undefined;

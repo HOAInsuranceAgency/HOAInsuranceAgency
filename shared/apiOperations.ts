@@ -133,6 +133,7 @@ export const COMMISSION_OPERATION_NAMES = [
   'reopenPayrollCycle',
   'confirmPayrollCycle',
   'confirmPayrollEmployee',
+  'resolvePayrollHold',
   'downloadPayrollCycle',
   'retryPayrollDelivery',
   'payrollAudit',
