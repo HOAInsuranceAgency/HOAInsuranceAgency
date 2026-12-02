@@ -293,8 +293,15 @@ function buildAcord25Values(
     };
   }
 
-  // Property / D&O / crime / flood etc. go in the OTHER row.
-  const other = certPolicies.find((p) => p !== gl && p !== umbrella && p !== wc);
+  // Property / Professional Liability / D&O / crime / flood etc. share OTHER.
+  const otherPolicies = certPolicies.filter((p) => p !== gl && p !== umbrella && p !== wc);
+  if (otherPolicies.length > 1) {
+    throw new Error(
+      "These selected policies need more than one OTHER row on ACORD 25. " +
+      "Choose one OTHER policy per certificate and issue separate certificates for the remaining policies."
+    );
+  }
+  const other = otherPolicies[0];
   if (other) {
     values.otherInsurerLetter = {
       candidates: ["OtherPolicy_InsurerLetterCode_A"],
