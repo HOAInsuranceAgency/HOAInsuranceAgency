@@ -1149,7 +1149,8 @@ it('preserves a partial payment and leaves a late fee available for supplemental
   const cycle = records.get('PAYROLL_CYCLE:' + approved.id) as PayrollCycle;
   expect(cycle.reviewRequired).toBeUndefined();
   expect(await handler(request('confirmPayrollEmployee', payment))).toEqual({ ok: true });
-  expect(await handler(request('confirmPayrollCycle', { ...payment, version: cycle.version }))).toEqual({ ok: true });
+  expect(await handler(request('confirmPayrollCycle', { ...payment, version: cycle.version,
+    paymentReference: 'pay-remaining-balance' }))).toEqual({ ok: true });
   expect(records.get('BATCH:' + batch.id)).toMatchObject({ status: 'PAID', totalCents: 16000, payments: [{ amountCents: 1000 }, { amountCents: 15000 }] });
   expect(payrollPreview([records.get('POLICY:p') as CommissionPolicy], feeCutoff)).toMatchObject([{ revenueKind: 'IPFS_FEE', amountCents: 1600 }]);
 });
