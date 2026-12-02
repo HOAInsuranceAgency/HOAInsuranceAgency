@@ -147,10 +147,12 @@ function buildAcord25Values(
       ],
       value: carrier.name,
     };
-    if (carrier.naicCode) {
+    const naicCode = carrier.naicCode?.trim();
+    // Agency/carrier reference codes are not NAIC company numbers.
+    if (naicCode && /^\d{5}$/.test(naicCode)) {
       values[`insurer${letters[i]}Naic`] = {
         candidates: [`Insurer_NAICCode_${letters[i]}`, `NAIC ${letters[i]}`],
-        value: carrier.naicCode,
+        value: naicCode,
       };
     }
   });
@@ -161,7 +163,8 @@ function buildAcord25Values(
       (p.lines ?? []).some((l) => l?.toLowerCase().includes(needle))
     );
 
-  const gl = rowFor("liability");
+  // Other liability coverages, including E&O, belong in the OTHER row.
+  const gl = rowFor("general liability");
   if (gl) {
     values.glInsurerLetter = {
       candidates: ["GeneralLiability_InsurerLetterCode_A"],
