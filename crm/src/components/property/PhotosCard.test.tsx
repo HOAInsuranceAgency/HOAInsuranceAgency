@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "../../lib/client";
+import { AccountAccess } from "../../../amplify/functions/crm-access/access";
 
 const h = vi.hoisted(() => ({ update: vi.fn(), upload: vi.fn(), getUrl: vi.fn(), remove: vi.fn() }));
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Account: { update: h.update } } }) }));
@@ -33,6 +34,29 @@ describe("site photos and plans", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(account.coverPhotoKey!);
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("uploads a filename containing a backslash through the assigned-account file access check", async () => {
+    const access = new AccountAccess({ sub: "actor", groups: ["PRODUCER"] }, async (model, key) => {
+      if (model === "Account" && key === account.id) return account;
+      if (model === "Communication" && key === `workflow:${account.id}`) return { data: { salespersonId: "actor" } };
+      return undefined;
+    });
+    const file = new File(["image"], "north\\elevation.jpg", { type: "image/jpeg" });
+    await expect(access.path(`property-photos/${account.id}/aerialPhotoKey-control-${file.name}`, "write")).rejects.toThrow();
+    h.upload.mockImplementation(({ path }: { path: string }) => ({ result: access.path(path, "write") }));
+    const onChange = vi.fn();
+    render(<PhotosCard account={account} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Upload aerial photo"), { target: { files: [file] } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+    const { path, data, options } = h.upload.mock.calls[0][0];
+    expect(path).toMatch(/^property-photos\/a\/aerialPhotoKey-[0-9a-f-]+-north_elevation\.jpg$/);
+    expect(data).toBe(file);
+    expect(options).toEqual({ contentType: "image/jpeg" });
+    expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ id: account.id, aerialPhotoKey: path }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ aerialPhotoKey: path }));
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each(["GraphQL error", "lost response"])("retains both same-name files after an account update %s", async failure => {
