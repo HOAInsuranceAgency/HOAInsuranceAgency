@@ -900,6 +900,10 @@ const schema = a
       carrierId: a.id(),
       carrier: a.belongsTo("Carrier", "carrierId"),
       policyNumber: a.string(),
+      /** Legal issuer from reviewed policy declarations, separate from the carrier brand. */
+      issuingCompanyName: a.string(),
+      /** This company's NAIC code; never substitute the shared carrier code for an override. */
+      issuingCompanyNaicCode: a.string(),
       status: a.ref("PolicyStatus").required(),
       /**
        * Required by the bind form, optional here.

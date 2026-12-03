@@ -134,27 +134,42 @@ function buildAcord25Values(
   };
 
   // ── Insurer letters A–F with NAIC codes ──
-  const carrierIds = [...new Set(certPolicies.map((p) => p.carrierId).filter(Boolean))];
+  // One carrier appointment can write policies through several legal companies.
+  const insurers = new Map<string, { name: string; naicCode?: string }>();
+  const insurerForPolicy = new Map<string, string>();
+  for (const policy of certPolicies) {
+    const carrier = carriers.find((c) => c.id === policy.carrierId);
+    const issuingCompanyName = policy.issuingCompanyName?.trim();
+    const name = issuingCompanyName || carrier?.name.trim();
+    if (!name) continue;
+    // A carrier-level code may belong to a different writing company.
+    const rawNaic = (issuingCompanyName
+      ? policy.issuingCompanyNaicCode
+      : carrier?.naicCode)?.trim();
+    const naicCode = rawNaic && /^\d{5}$/.test(rawNaic) ? rawNaic : undefined;
+    const key = JSON.stringify([name, naicCode ?? null]);
+    insurers.set(key, { name, naicCode });
+    insurerForPolicy.set(policy.id, key);
+  }
+  const insurerKeys = [...insurers.keys()];
   const letters = ["A", "B", "C", "D", "E", "F"];
-  const letterFor = (carrierId: string | null | undefined): string =>
-    carrierId ? letters[carrierIds.indexOf(carrierId)] ?? "" : "";
-  carrierIds.slice(0, 6).forEach((cid, i) => {
-    const carrier = carriers.find((c) => c.id === cid);
-    if (!carrier) return;
+  const letterFor = (policy: Policy): string => {
+    const key = insurerForPolicy.get(policy.id);
+    return key ? letters[insurerKeys.indexOf(key)] ?? "" : "";
+  };
+  [...insurers.values()].slice(0, 6).forEach((insurer, i) => {
     values[`insurer${letters[i]}`] = {
       candidates: [
         `Insurer_FullName_${letters[i]}`,
         `INSURER ${letters[i]} :`,
         `InsurerLetter${letters[i]}`,
       ],
-      value: carrier.name,
+      value: insurer.name,
     };
-    const naicCode = carrier.naicCode?.trim();
-    // Agency/carrier reference codes are not NAIC company numbers.
-    if (naicCode && /^\d{5}$/.test(naicCode)) {
+    if (insurer.naicCode) {
       values[`insurer${letters[i]}Naic`] = {
         candidates: [`Insurer_NAICCode_${letters[i]}`, `NAIC ${letters[i]}`],
-        value: naicCode,
+        value: insurer.naicCode,
       };
     }
   });
@@ -164,7 +179,7 @@ function buildAcord25Values(
   if (gl) {
     values.glInsurerLetter = {
       candidates: ["GeneralLiability_InsurerLetterCode_A"],
-      value: letterFor(gl.carrierId),
+      value: letterFor(gl),
     };
     values.glPolicyNumber = {
       candidates: [
@@ -238,7 +253,7 @@ function buildAcord25Values(
   if (umbrella) {
     values.umbInsurerLetter = {
       candidates: ["ExcessUmbrella_InsurerLetterCode_A"],
-      value: letterFor(umbrella.carrierId),
+      value: letterFor(umbrella),
     };
     values.umbPolicyNumber = {
       candidates: [
@@ -269,7 +284,7 @@ function buildAcord25Values(
   if (wc) {
     values.wcInsurerLetter = {
       candidates: ["WorkersCompensationEmployersLiability_InsurerLetterCode_A"],
-      value: letterFor(wc.carrierId),
+      value: letterFor(wc),
     };
     values.wcPolicyNumber = {
       candidates: [
@@ -291,7 +306,7 @@ function buildAcord25Values(
   if (other) {
     values.otherInsurerLetter = {
       candidates: ["OtherPolicy_InsurerLetterCode_A"],
-      value: letterFor(other.carrierId),
+      value: letterFor(other),
     };
     values.otherPolicyDescription = {
       candidates: [
