@@ -61,6 +61,79 @@ describe("ACORD 25 coverage classification", () => {
 });
 
 describe("ACORD 25 insurer identifiers", () => {
+  it("prints the policy's legal issuing company instead of the carrier brand", async () => {
+    const values = await certificateValues([{ ...eo, issuingCompanyName: "Example Casualty and Surety Company" }]);
+    expect(values.insurerA.value).toBe("Example Casualty and Surety Company");
+    expect(values.otherInsurerLetter.value).toBe("A");
+    expect(carriers[0].name).toBe("Example Specialty Insurance");
+  });
+
+  it("uses the issuing company's NAIC code instead of the carrier's", async () => {
+    const values = await certificateValues([{ ...eo, issuingCompanyName: "Example Casualty", issuingCompanyNaicCode: " 01234 " }], [{ ...carriers[0], naicCode: "56789" }]);
+    expect(values.insurerANaic.value).toBe("01234");
+  });
+
+  it.each([undefined, "bad-code", "1234", "123456"])("does not copy the carrier NAIC when the policy issuer code is %s", async (issuingCompanyNaicCode) => {
+    const values = await certificateValues([{ ...eo, issuingCompanyName: "Example Casualty", issuingCompanyNaicCode }], [{ ...carriers[0], naicCode: "56789" }]);
+    expect(values).not.toHaveProperty("insurerANaic");
+  });
+
+  it("falls back to the carrier when the policy has no legal issuer name", async () => {
+    const values = await certificateValues([{ ...eo, issuingCompanyName: "  ", issuingCompanyNaicCode: "01234" }], [{ ...carriers[0], naicCode: "56789" }]);
+    expect(values.insurerA.value).toBe("Example Specialty Insurance");
+    expect(values.insurerANaic.value).toBe("56789");
+  });
+
+  it("can identify a reviewed legal issuer even without a carrier record", async () => {
+    const values = await certificateValues([{ ...eo, carrierId: null, issuingCompanyName: "Example Casualty", issuingCompanyNaicCode: "01234" }], []);
+    expect(values.insurerA.value).toBe("Example Casualty");
+    expect(values.insurerANaic.value).toBe("01234");
+    expect(values.otherInsurerLetter.value).toBe("A");
+  });
+
+  it("assigns separate insurer letters to different companies under one carrier", async () => {
+    const values = await certificateValues([
+      { ...gl, issuingCompanyName: "Example Property and Casualty" },
+      { ...eo, id: "umbrella", lines: ["Umbrella"], issuingCompanyName: "Example Indemnity" },
+      { ...eo, id: "wc", lines: ["Workers Comp"], issuingCompanyName: "Example Workers Insurance" },
+      { ...eo, issuingCompanyName: "Example Casualty and Surety" },
+    ]);
+    expect(values.insurerA.value).toBe("Example Property and Casualty");
+    expect(values.insurerB.value).toBe("Example Indemnity");
+    expect(values.insurerC.value).toBe("Example Workers Insurance");
+    expect(values.insurerD.value).toBe("Example Casualty and Surety");
+    expect(values.glInsurerLetter.value).toBe("A");
+    expect(values.umbInsurerLetter.value).toBe("B");
+    expect(values.wcInsurerLetter.value).toBe("C");
+    expect(values.otherInsurerLetter.value).toBe("D");
+  });
+
+  it("shares one insurer letter for the same company and NAIC", async () => {
+    const issuer = { issuingCompanyName: " Example Casualty ", issuingCompanyNaicCode: "01234" };
+    const values = await certificateValues([{ ...eo, ...issuer }, { ...gl, ...issuer }]);
+    expect(values.insurerA.value).toBe("Example Casualty");
+    expect(values).not.toHaveProperty("insurerB");
+    expect(values.glInsurerLetter.value).toBe("A");
+    expect(values.otherInsurerLetter.value).toBe("A");
+  });
+
+  it("shares a legal issuer across different carrier appointments", async () => {
+    const issuer = { issuingCompanyName: "Example Casualty", issuingCompanyNaicCode: "01234" };
+    const values = await certificateValues([{ ...eo, ...issuer }, { ...gl, carrierId: "another-appointment", ...issuer }]);
+    expect(values.insurerA.value).toBe("Example Casualty");
+    expect(values).not.toHaveProperty("insurerB");
+    expect(values.glInsurerLetter.value).toBe("A");
+    expect(values.otherInsurerLetter.value).toBe("A");
+  });
+
+  it("does not include a legal issuer from an unselected policy", async () => {
+    await fillAcord25(account, { holderName: "Evidence of insurance only", policyIds: [eo.id] } as Certificate,
+      [eo, { ...gl, issuingCompanyName: "Unselected Insurance Company" }], carriers);
+    const values = vi.mocked(fillTemplate).mock.calls[0][1];
+    expect(values.insurerA.value).toBe("Example Specialty Insurance");
+    expect(values).not.toHaveProperty("insurerB");
+  });
+
   it.each(["0DXC36", "1234", "123456", ""])("omits invalid NAIC company code %s", async (naicCode) => {
     const values = await certificateValues([eo], [{ ...carriers[0], naicCode }]);
     expect(values).not.toHaveProperty("insurerANaic");
