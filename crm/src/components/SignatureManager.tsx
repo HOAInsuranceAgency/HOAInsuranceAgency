@@ -2,6 +2,7 @@ import { Button } from "./ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { uploadData, getUrl, remove } from "../lib/scopedStorage";
 import { client, friendlyError, type UserProfile } from "../lib/client";
+import { useMounted } from "../lib/useMounted";
 import FileButton from "./FileButton";
 import SignaturePad from "./SignaturePad";
 import { SaveStatus, useSaveStatus } from "./SaveStatus";
@@ -29,8 +30,7 @@ function SignatureEditor({
   const [previewUrl, setPreviewUrl] = useState<{ key: string; url: string } | null>(null);
   const [revision, setRevision] = useState(0);
   const inFlight = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMounted();
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
   // Persistent: the new signature is rendered right beside the confirmation,
