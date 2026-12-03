@@ -162,7 +162,16 @@ describe("Lambda deployment coverage", () => {
       expect(entries.length, `${resource}: implicit unwrapped entrypoint`).toBe([...text.matchAll(/defineFunction\s*\(/g)].length);
       for (const match of entries) {
         expect(match[1], String(resource)).toMatch(/\.sentry\.ts$/);
-        expect(readFileSync(resolve(dirname(path), match[1]), "utf8"), match[1]).toContain("monitorHandler(originalHandler,");
+        const wrapper = readFileSync(resolve(dirname(path), match[1]), "utf8");
+        if (String(resource) === "commissions/resource.ts" && match[1] === "./handler.sentry.ts") {
+          // Monitoring stays outermost around the existing live-change adapter.
+          expect(wrapper, match[1]).toMatch(/^import\s+\{\s*batchLiveChanges\s*\}\s+from\s+["']\.\.\/live-write["'];?$/m);
+          expect(wrapper, match[1]).toMatch(/^import\s+\{\s*monitorHandler\s*\}\s+from\s+["']\.\.\/monitoring["'];?$/m);
+          expect(wrapper, match[1]).toMatch(/^import\s+\{\s*handler\s+as\s+originalHandler\s*\}\s+from\s+["']\.\/handler["'];?$/m);
+          expect(wrapper, match[1]).toMatch(/^export\s+const\s+handler\s*=\s*monitorHandler\(\s*batchLiveChanges\(\s*originalHandler\s*\)\s*,\s*["']commissions\.handler["']\s*\);?$/m);
+        } else {
+          expect(wrapper, match[1]).toContain("monitorHandler(originalHandler,");
+        }
         checked++;
       }
     }
