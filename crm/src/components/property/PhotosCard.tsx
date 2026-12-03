@@ -3,6 +3,7 @@ import { FilePicker } from "../ui/FilePicker";
 import { Button } from "../ui/Button";
 import { useEffect, useId, useRef, useState } from "react";
 import { uploadData, getUrl, remove } from "../../lib/scopedStorage";
+import { safeSegment } from "../../../../shared/storageKeys";
 import {
   client,
   friendlyError,
@@ -42,7 +43,7 @@ export default function PhotosCard({
     try {
       // A replacement must not overwrite the prior object before its account
       // pointer is saved, including when both files have the same name.
-      const path = `property-photos/${account.id}/${slotKey}-${crypto.randomUUID()}-${file.name}`;
+      const path = `property-photos/${account.id}/${slotKey}-${crypto.randomUUID()}-${safeSegment(file.name)}`;
       await uploadData({
         path,
         data: file,
