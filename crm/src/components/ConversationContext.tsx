@@ -3,6 +3,7 @@ import { client } from "../lib/client";
 import { listAllPages } from "../lib/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
 import { useFormState } from "../lib/useFormState";
+import { useMounted } from "../lib/useMounted";
 import { communicationRequest as request } from "../lib/communications";
 
 type Props = { accountId: string; conversationId: string; bound: boolean; saved?: { purpose?: string; context?: string; policyId?: string }; onSaved: () => void };
@@ -16,9 +17,8 @@ function ContextEditor({ accountId, conversationId, bound, saved, onSaved }: Pro
   const editor = useFormState(initial);
   const { context, purpose, policyId } = editor.form;
   const dirty = useRef(editor.dirty); dirty.current = editor.dirty;
-  const pending = useRef(false), mounted = useRef(true);
+  const pending = useRef(false), mounted = useMounted();
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (!dirty.current && !pending.current) editor.reset(initial);
     // Refreshed server context can update a clean editor, never an open draft.
