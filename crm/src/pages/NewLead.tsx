@@ -7,6 +7,7 @@ import { communicationRequest, type TeamEligibility } from "../lib/communication
 import { ResponsibilitySelect } from "../components/LeadWorkflowPanel";
 import { isAssignableSalesperson } from "../../../shared/salespersonOwnership";
 import { useAsyncResource } from "../lib/useAsyncResource";
+import { useMounted } from "../lib/useMounted";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { uploadData } from "../lib/scopedStorage";
@@ -45,8 +46,7 @@ export default function NewLead() {
   const requestId = useRef(crypto.randomUUID());
   const savingNow = useRef(false);
   const created = useRef<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMounted();
   const [salespersonId, setSalesperson] = useState("");
   const members = useAsyncResource(() => communicationRequest<{ team: TeamEligibility[]; actorId?: string }>("team"), [], { initialData: { team: [] } });
   useEffect(() => {

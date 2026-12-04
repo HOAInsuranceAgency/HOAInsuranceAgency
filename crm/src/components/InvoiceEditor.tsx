@@ -12,6 +12,7 @@ import {
 import { FinanceOfferHint } from "./FinanceOfferHint";
 import { listAllPages } from "../lib/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
+import { useMounted } from "../lib/useMounted";
 import { SaveStatus, useSaveStatus } from "./SaveStatus";
 import ConfirmButton from "./ConfirmButton";
 import { Badge, INVOICE_STATUS_BADGE, statusBadge } from "../lib/badges";
@@ -172,11 +173,7 @@ function InvoiceEditorContent({
    * with the editor. Every mutation below goes through this rather than
    * `linesRes.setData`, which would update this component and nothing else.
    */
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
+  const alive = useMounted();
   const linesRef = useRef(linesRes.data);
   linesRef.current = linesRes.data;
   function setLines(next: (ls: InvoiceLine[]) => InvoiceLine[]) {

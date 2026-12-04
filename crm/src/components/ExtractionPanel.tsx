@@ -1,5 +1,6 @@
 import { relationshipCurrent } from "../../../shared/relationships";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMounted } from "../lib/useMounted";
 import {
   client,
   fmtDate,
@@ -440,8 +441,7 @@ function ExtractionPanelContent({
   const [selectedLosses, setSelectedLosses] = useState<Record<number, boolean>>({});
   const [showReview, setShowReview] = useState(true);
   const startLock = useRef(false);
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useMounted();
 
   const status = account.extractionStatus;
   const extractionKey = typeof account.aiExtraction === 'string' ? account.aiExtraction : JSON.stringify(account.aiExtraction);
