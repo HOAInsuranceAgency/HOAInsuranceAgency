@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useMounted } from "../lib/useMounted";
 import QuotePackages from "./QuotePackages";
 import "./QuotesPanel.css";
 import { packageTerms } from '../../../shared/quotePackages';
@@ -478,8 +479,7 @@ function BindForm({
   const [billType, setBillType] = useState<BillType | "">("");
   const [saving, setSaving] = useState(false);
   const bindLock = useRef(false);
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useMounted();
 
   // A quote must carry real terms before it can become a policy.
   const blockers = [

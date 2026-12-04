@@ -1,6 +1,7 @@
 import { listAllPages } from "../lib/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useMounted } from "../lib/useMounted";
 import {
   client,
   friendlyError,
@@ -49,8 +50,7 @@ export default function CoverageForm({
   onSaved: () => void;
   onCancel: () => void;
 }) {
-  const savingNow = useRef(false), mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const savingNow = useRef(false), mounted = useMounted();
   const isPolicy = kind === "policy";
   const policies = useAsyncResource(() => isPolicy ? Promise.resolve([]) : listAllPages(token => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken: token })), [accountId, isPolicy], { initialData: [] });
   const editing = !!existing;

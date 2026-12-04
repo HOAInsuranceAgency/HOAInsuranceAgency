@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { communicationRequest as request } from "../lib/communications";
+import { useMounted } from "../lib/useMounted";
 
 type Draft = { channelId: string; originalMessageId: string; recipient: string; subject: string; body: string; attachments: { filename: string; url: string; contentType: string }[] };
 export default function BusinessDraftButton(props: Parameters<typeof BusinessDraftButtonContent>[0]) {
@@ -8,7 +9,7 @@ export default function BusinessDraftButton(props: Parameters<typeof BusinessDra
 function BusinessDraftButtonContent({ accountId, conversationId, kind, recordId, label }: { accountId: string; conversationId: string; kind: "QUOTE" | "CERTIFICATE" | "DOCUMENT"; recordId: string; label: string }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const lock = useRef(false);
-  const live = useRef(true); useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useMounted();
   return <><button className="secondary" disabled={busy} onClick={async () => {
     if (lock.current) return;
     lock.current = true;

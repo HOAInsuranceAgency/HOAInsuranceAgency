@@ -4,6 +4,7 @@ import { CallOutcome, SidebarActivityLinker } from "./CommunicationReview";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { communicationRequest as request, type WorkflowContext, type TeamEligibility } from "../lib/communications";
 import { useAsyncResource } from "../lib/useAsyncResource";
+import { useMounted } from "../lib/useMounted";
 import { fmtDateTime, fmtProviderPhone, friendlyError } from "../lib/client";
 import { compactDateTime, communicationChannelLabels } from "../lib/communicationLabels";
 import { isAssignableSalesperson } from "../../../shared/salespersonOwnership";
@@ -31,9 +32,8 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
   const [editingTeam, setEditingTeam] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const mutationBusy = useRef(false), olderBusy = useRef(false), mounted = useRef(true);
+  const mutationBusy = useRef(false), olderBusy = useRef(false), mounted = useMounted();
   const [loadingOlder, setLoadingOlder] = useState(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [salesperson, setSalesperson] = useState("");
   const [savedSnooze, setSavedSnooze] = useState<LeadSnooze>();
   const [snoozeInteracting, setSnoozeInteracting] = useState(false);
