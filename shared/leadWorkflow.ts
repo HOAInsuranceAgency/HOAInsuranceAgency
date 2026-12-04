@@ -189,15 +189,3 @@ export function taskWakeAt(task: LeadTask): string | undefined {
   const wake = task.nextReminderAt ?? (lastReminder ? followUpDeadline(lastReminder, 1) : task.reminderAt ?? morningReminderAt(task.dueAt));
   return task.blocker && task.blocker.reviewAt > (task.lastReminderAt ?? "") && task.blocker.reviewAt < wake ? task.blocker.reviewAt : wake;
 }
-
-export function mergeInboundDeadline(existing: LeadTask | undefined, incoming: LeadTask): LeadTask {
-  if (!existing || existing.status !== "OPEN") return incoming;
-  if (existing.custom) return existing;
-  return { ...existing, dueAt: existing.dueAt < incoming.dueAt ? existing.dueAt : incoming.dueAt };
-}
-export function canArchive(workflow: LeadWorkflow, tasks: LeadTask[], unresolved: boolean, unhealthy: boolean): boolean {
-  if (!workflow.salespersonId || workflow.assignmentIssue || unresolved || unhealthy) return false;
-  const open = tasks.filter(t => t.status === "OPEN");
-  if (open.some(t => t.dueAt <= new Date().toISOString() || ["RESPONSE", "CALLBACK", "CORRECTION"].includes(t.kind))) return false;
-  return workflow.disposition !== "ACTIVE" || open.length > 0;
-}
