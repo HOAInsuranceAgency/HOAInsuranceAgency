@@ -1,16 +1,15 @@
 # Suggested carriers and carrier work — local review
 
-Prepared December 7, 2026. This slice contains checklist items **11 and 12** only. No remote branch or PR has been created for it.
+Updated December 7, 2026. Ethan approved consolidating checklist items **11 and 12** into **PR #229** and pushing the changes. There is no separate carrier PR.
 
-## Baseline and proposed PR
+## Baseline and integration
 
-- Branch: `codex/suggested-carriers`.
-- Worktree: `.worktrees/suggested-carriers-pr`.
+- Consolidated branch/worktree: `codex/lead-status-header`, `.worktrees/lead-status-header`.
 - Latest main checked: `936074f7f86f4c6052f8b54d8ea77130b95a4e27`.
-- PR #229 is still open. Its checked head is `820b9eec2415fa0f3aec012725e4db353368cf3a`, which already includes that main baseline.
-- This branch starts at #229's head. Review the incremental diff against `820b9ee`, not against main, while #229 remains open. Recheck #229 and main before pushing; after #229 merges, update this branch onto the resulting main before opening a standalone PR. Do not duplicate #229's changes in the new PR scope.
-- Proposed title: **Suggest carriers from saved lead information and shortlist markets for quote entry**.
+- PR #229's previous head: `820b9eec2415fa0f3aec012725e4db353368cf3a`, which already contains that main baseline.
+- The approved local carrier commit `93239bf` was incorporated without conflicts. The separate `codex/suggested-carriers` review branch/preview remains available.
 - Dependencies: existing #229 lead layout/access controls; existing Communication and Activity storage and quote editor. No new tables, indexes, environment settings or migrations.
+- Review this scope together with [the consolidated checklist](CONSOLIDATED-CRM-DESIGN-REVIEW.md).
 
 ## Included
 
@@ -52,11 +51,13 @@ node node_modules/vite/bin/vite.js --config scripts/lead-record-preview/vite.con
 
 A match means only that the **recorded criteria** fit. Carrier confirmation remains required. The CRM does not currently have a complete-five-year-loss-history attestation, so empty or partial loss rows remain unknown; documented losses can still establish a known breach. Partial coverage fits explicitly identify the other requested coverages requiring review. This slice does not change the existing general Appetite Finder or automated renewal matching behavior.
 
-## Remaining gates
+## Approval and release gates
 
-- [ ] Ethan's local functional/design review.
-- [ ] Recheck latest main and #229 before pushing; resolve any intervening overlap without carrying unrelated batch work.
-- [ ] Explicit permission to push and open the new PR.
-- [ ] CI, human approval, and authorized staging/deployed identity checks after the PR is created.
+- [x] Ethan's local functional/design review and authorization to consolidate/push to #229.
+- [x] Latest main and #229 checked; carrier integration has no conflicts.
+- [ ] Fresh CI and automated review on the consolidated published head.
+- [ ] Jake's required code-owner approval.
+- [ ] Authorized staging/deployed identity checks for matching, persisted shortlist, conflict recovery and quote creation.
+- [ ] Explicit merge/deployment authorization.
 
-The original batch and existing PR worktrees were left unchanged. Nothing was pushed, merged or deployed.
+The original batch remains preserved. No merge or deployment is authorized by this update.
