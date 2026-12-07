@@ -89,6 +89,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   }
   if (!["communicationRead", "communicationWrite"].includes(field)) throw new AccessDenied();
   const op = id(args.readOperation ?? args.operation), input = object(args.input);
+  if ((field === 'communicationRead' && op === 'accountViews') || (field === 'communicationWrite' && op === 'saveAccountViews')) return; // Preferences use the verified caller identity and role.
   if (field === 'communicationRead' && op === 'accountPermissions') { await access.requireAccount(id(input.accountId)); return; }
   if (adminCommunication.has(op)) throw new AccessDenied();
   if (field === "communicationRead" && DIRECTORY_READS.has(op)) return;

@@ -11,7 +11,7 @@ export interface CommercialEntry {
   snooze?: LeadSnooze;
   /** Optimistic-lock version for assignment edits; zero means no workflow yet. */
   workflowVersion?: number;
-  disposition?: LeadWorkflow['disposition'];
+  disposition?: LeadWorkflow['disposition']; leadProgress?: LeadWorkflow['leadProgress'];
 }
 export interface CommercialData {
   entries: Record<string, CommercialEntry>;

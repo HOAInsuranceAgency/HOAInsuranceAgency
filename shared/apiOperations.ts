@@ -49,6 +49,8 @@ export const COMMUNICATION_OPERATION_MODES = {
   addNote: 'write',
   setLeadDisposition: 'write',
   saveLeadProgress: 'write',
+  accountViews: 'read',
+  saveAccountViews: 'write',
   leadProgress: 'read',
   cancelAi: 'write',
   routeConversation: 'write',

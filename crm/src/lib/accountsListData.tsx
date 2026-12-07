@@ -130,7 +130,7 @@ function mergeCommercial(fresh: CommercialData, previous: CommercialData, accoun
     entries[id] = {
       ...entry,
       ...((old?.workflowVersion ?? -1) > (entry.workflowVersion ?? -1) ? {
-        salespersonId: old.salespersonId, workflowVersion: old.workflowVersion, disposition: old.disposition,
+        salespersonId: old.salespersonId, workflowVersion: old.workflowVersion, disposition: old.disposition, leadProgress: old.leadProgress,
       } : {}),
       ...((old?.snooze?.version ?? -1) > (entry.snooze?.version ?? -1) ? { snooze: old.snooze } : {}),
       ...((old?.plan?.version ?? -1) > (entry.plan?.version ?? -1) ? { plan: old.plan } : {}),
