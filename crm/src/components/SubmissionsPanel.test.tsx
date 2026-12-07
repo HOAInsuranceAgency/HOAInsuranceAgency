@@ -29,6 +29,23 @@ it('withholds summary counts when the history read fails', async () => {
   expect(screen.queryByRole('region', { name: 'Submission work summary' })).not.toBeInTheDocument();
   expect(screen.queryByText('No submission requests recorded yet.')).not.toBeInTheDocument();
 });
+it('hides the empty history message after a failed live refresh and restores it after retry', async () => {
+  render(<SubmissionsPanel account={account} />);
+  expect(await screen.findByText('No submission requests recorded yet.')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Submission work summary' })).toBeVisible();
+
+  h.list.mockRejectedValueOnce(new Error('Temporary history failure'));
+  await invalidateLiveUpdates();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Temporary history failure');
+  expect(screen.queryByText('No submission requests recorded yet.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Submission work summary' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry submissions' }));
+  expect(await screen.findByText('No submission requests recorded yet.')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Submission work summary' })).toBeVisible();
+  expect(h.start).not.toHaveBeenCalled();
+});
 it('preserves an explicit open made before the initial history effect finishes', async () => {
   h.list.mockResolvedValue({ data: [{ ...job, status: 'CREATED', submissionId: 'existing' }] });
   let opened = false;

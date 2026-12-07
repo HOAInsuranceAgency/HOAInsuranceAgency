@@ -90,7 +90,7 @@ function SubmissionsPanelContent({ account, initialEstimateId }: { account: Acco
       onQueued={id => { setQueuedId(id); setOpen(false); setRetry(undefined); void resource.refetch(); }} />}
     {queuedId && !records.some(r => r.id === queuedId) && <p role="status">Request saved. Loading its status… <Button variant="secondary"  onClick={() => void resource.refetch()}>Check status</Button></p>}
     {resource.loaded && <div className="hc-heading"><h3>Submission history</h3></div>}
-    {resource.loaded && !resource.error && !records.length && <p className="muted small">No submission requests recorded yet.</p>}
+    {resource.loaded && !resource.error && !resource.refreshError && !records.length && <p className="muted small">No submission requests recorded yet.</p>}
     <div className="hc-history">{records.map(record => <SubmissionCard key={record.id} record={record} environment={resource.data?.environment} enabled={resource.data?.enabled === true && permissions.edit} refresh={resource.refetch}
       onRetry={() => { setRetry(record); setOpen(true); }} />)}</div>
   </section>;
