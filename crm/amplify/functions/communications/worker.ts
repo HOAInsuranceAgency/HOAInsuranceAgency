@@ -138,13 +138,18 @@ export const handler = async (event?: Partial<DynamoDBStreamEvent>) => {
         const current = await get(candidate.id);
         if (!current || current.version !== candidate.version || ["TASK", "NOTIFICATION"].includes(current.kind)) continue;
         const rateLimited = e instanceof ProviderError && e.status === 429;
-        const attempts = Number(current.data.attempts ?? 0) + (rateLimited ? 0 : 1);
+        // A shared provider authorization hold can reject work before making
+        // a request. Keep it scheduled for recovery without exhausting that
+        // item's ordinary failure budget, just as we do for rate-limit waits.
+        const authorizationHeld = e instanceof ProviderError && [401, 403].includes(e.status);
+        const providerWait = rateLimited || authorizationHeld;
+        const attempts = Number(current.data.attempts ?? 0) + (providerWait ? 0 : 1);
         const error = e instanceof Error ? e.message : "Communication processing failed";
         const delay = e instanceof ProviderError ? e.retryAfter : Math.min(900, 30 * 2 ** Math.min(attempts, 5));
         const firstFailureAt = String(current.data.firstFailureAt ?? new Date().toISOString());
         await save(row(current.kind, current.id, { ...current.data, attempts, error, firstFailureAt, ...(current.kind === "COMMUNICATION" && current.data.channel === "EMAIL" ? { seenError: error } : {}) }, { accountId: current.accountId, previous: current,
           // Provider reconciliation and lifecycle repairs remain retryable.
-          dueAt: !["LIFECYCLE", "ROLE_SYNC", "CALL_SYNC", "TRIAGE", "WEB_LEAD_ASSIGNMENT"].includes(current.kind) && attempts >= 12 && !rateLimited ? undefined : new Date(Date.now() + delay * 1000).toISOString() }), current);
+          dueAt: !["LIFECYCLE", "ROLE_SYNC", "CALL_SYNC", "TRIAGE", "WEB_LEAD_ASSIGNMENT"].includes(current.kind) && attempts >= 12 && !providerWait ? undefined : new Date(Date.now() + delay * 1000).toISOString() }), current);
         if (!rateLimited || Date.now() - Date.parse(firstFailureAt) >= 300_000) await issue(current.id, error, current.accountId);
       }
     }
