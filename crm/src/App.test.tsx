@@ -12,6 +12,7 @@ const fetchUserGroups = vi.hoisted(() => vi.fn());
 const listProfiles = vi.hoisted(() => vi.fn());
 const scanProfiles = vi.hoisted(() => vi.fn());
 const listLicenses = vi.hoisted(() => vi.fn());
+const listAgencySettings = vi.hoisted(() => vi.fn());
 
 vi.mock("@aws-amplify/ui-react", () => ({
   Authenticator: { Provider: ({ children }: { children: ReactNode }) => children },
@@ -27,7 +28,10 @@ vi.mock("./lib/client", async () => ({
       UserProfile: { listUserProfileByUserId: listProfiles, list: scanProfiles },
       License: { listLicenseByUserProfileId: listLicenses },
       AgencySettings: {
-        observeQuery: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
+        list: listAgencySettings,
+        onCreate: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
+        onUpdate: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
+        onDelete: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
       },
     },
   },
@@ -131,6 +135,7 @@ beforeEach(() => {
   fetchUserGroups.mockResolvedValue(["ADMIN", "PRODUCER"]);
   scanProfiles.mockRejectedValue(new Error("Profile table scans are not allowed"));
   listLicenses.mockResolvedValue({ data: [savedLicense] });
+  listAgencySettings.mockResolvedValue({ data: [] });
   listProfiles.mockResolvedValue({
     data: [{
       id: "profile-one",
@@ -141,6 +146,26 @@ beforeEach(() => {
       npn: "12345678",
       onboardingComplete: true,
     }],
+  });
+});
+
+describe('optional sidebar identifiers', () => {
+  it('loads identifiers through the caught list path while the signed-in shell stays available', async () => {
+    listAgencySettings.mockResolvedValue({ data: [{ id: 'AGENCY', agencyNpn: '100', drlpNpn: '200', agencyEin: '300' }] });
+    renderApp();
+    expect(await screen.findByRole('heading', { name: 'Agency dashboard' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Copy Agency NPN' })).toBeInTheDocument();
+    expect(screen.getByText('100')).toBeInTheDocument();
+    expect(listAgencySettings).toHaveBeenCalledWith({ filter: { id: { eq: 'AGENCY' } }, nextToken: undefined });
+  });
+
+  it('keeps the shell available and identifiers hidden when its initial list rejects NoSignedUser', async () => {
+    listAgencySettings.mockRejectedValue(Object.assign(new Error('Fixture session failure'), { name: 'NoSignedUser' }));
+    renderApp();
+    expect(await screen.findByRole('heading', { name: 'Agency dashboard' })).toBeInTheDocument();
+    expect(listAgencySettings).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Copy Agency NPN' })).not.toBeInTheDocument();
+    expect(auth.signOut).not.toHaveBeenCalled();
   });
 });
 
