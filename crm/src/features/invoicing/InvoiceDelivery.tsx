@@ -130,7 +130,7 @@ export function InvoiceDelivery({ editor }: { editor: InvoiceDeliveryState }) {
       </div>
     )}
 
-    {invoiceDisplayStatus(invoice) === 'PAYMENT_FAILED' && <p role="status" className="error-text">The latest payment attempt failed. This invoice is still outstanding; the client can retry using the existing payment link.</p>}
+    {invoiceDisplayStatus(invoice) === 'PAYMENT_FAILED' && <p role="status" className="error-text">The latest payment attempt failed. This invoice is still outstanding. Use Send again to provide a working payment link; the previous link may no longer be active.</p>}
     {adjustment && invoice.status === "SENT" && totals.retail <= 0 && <p className="muted small" role="status">
       {totals.retail < 0 ? "Credit statement" : "Zero-balance statement"}: no incoming payment is due. This remains sent as the statement record.
     </p>}

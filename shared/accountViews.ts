@@ -1,5 +1,4 @@
 import {
-  ACCOUNT_LIST_FIELDS,
   availableAccountFields,
   normalizeAccountFilters,
   type AccountListFilter,
@@ -93,9 +92,6 @@ export function normalizeAccountView(
   };
 }
 
-export const ACCOUNT_COLUMNS: Record<string, string> = Object.fromEntries(
-  Object.entries(ACCOUNT_LIST_FIELDS).map(([key, value]) => [key, value.label]),
-);
 export interface SavedAccountView {
   id: string;
   name: string;

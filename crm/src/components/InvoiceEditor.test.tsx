@@ -221,6 +221,17 @@ it("preserves a concurrently confirmed void when send metadata has not caught up
   expect(h.change).toHaveBeenLastCalledWith(expect.objectContaining({ status: "VOID", memo: "Saved before sending", sentTo: "primary@example.com" }));
 });
 
+it('directs failed-payment recovery through Send again without automatically sending', async () => {
+  stored = { ...initial, status: 'SENT', sentAt: '2026-11-02T14:00:00.000Z', stripePaymentIntentId: 'pi_failed', sentTo: 'primary@example.com' };
+  render(<InvoiceEditor invoice={stored} policies={[]} quotes={[]} contacts={contacts} onChange={h.change} onLinesChange={h.linesChange} onDeleted={vi.fn()} />);
+  expect(await screen.findByText(/Use Send again to provide a working payment link/)).toBeVisible();
+  expect(screen.queryByText(/retry using the existing payment link/)).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send again' })).toBeEnabled());
+  expect(h.send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+  await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+});
+
 it("keeps the original send observation after a lost response even if a newer sentAt arrives", async () => {
   const props = { policies: [], quotes: [], contacts, onChange: h.change, onLinesChange: h.linesChange, onDeleted: vi.fn() };
   h.send.mockRejectedValueOnce(new Error("Connection lost"));

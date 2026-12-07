@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PORTAL_MAX_FILES, PORTAL_TTL_DAYS } from '../../../../shared/leadDocuments';
-import { listAllPages } from '../../../../shared/pagination';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { collectCompletePages } from '../storage/pages';
 import type { DocumentUploadLink } from '../../../../shared/documentUploadLink';
 import { dataClient } from './data';
-import { audit, commit, get, put, row, type Write } from './store';
+import { audit, commit, db, get, put, row, type Write } from './store';
 import { modelPut } from '../lead-intake/handler';
+
+type Portal = { id: string; accountId: string; token: string; expiresAt: string; revokedAt?: string | null; uploadCount?: number | null };
 
 export async function documentUploadLinkOperation(operation: string, input: Record<string, unknown>, actor: string): Promise<DocumentUploadLink> {
   const accountId = input.accountId;
@@ -14,7 +17,15 @@ export async function documentUploadLinkOperation(operation: string, input: Reco
   if (account.errors?.length || !account.data) throw new Error('Could not load this account.');
   const site = process.env.SITE_BASE_URL;
   if (!site || new URL(site).protocol !== 'https:') throw new Error('The public document portal needs configuration.');
-  const portals = await listAllPages(nextToken => client.models.UploadPortal.list({ filter: { accountId: { eq: accountId } }, nextToken, limit: 100 }));
+  const table = process.env.UPLOAD_PORTAL_TABLE, index = process.env.UPLOAD_PORTAL_ACCOUNT_INDEX;
+  if (!table || !index) throw new Error('The public document portal needs configuration.');
+  // Reuse the existing account-access index; never scan every agency portal.
+  const portals = await collectCompletePages<Portal>(async cursor => {
+    const result = await db.send(new QueryCommand({ TableName: table, IndexName: index,
+      KeyConditionExpression: 'accountId = :account', ExpressionAttributeValues: { ':account': accountId },
+      ExclusiveStartKey: cursor, Limit: 100 }));
+    return { items: (result.Items ?? []) as Portal[], next: result.LastEvaluatedKey };
+  }, { maxPages: 20, maxRows: 2000, error: () => new Error('Could not load all document links. Try again before renewing.') });
   const fence = await get(`upload-link-control:${accountId}`);
   const now = new Date().toISOString();
   const sorted = portals.filter(p => p.accountId === accountId).sort((a, b) => Number(!!a.revokedAt) - Number(!!b.revokedAt) || b.expiresAt.localeCompare(a.expiresAt) || a.id.localeCompare(b.id));
@@ -31,8 +42,6 @@ export async function documentUploadLinkOperation(operation: string, input: Reco
   const control = row('UPLOAD_LINK_CONTROL', `upload-link-control:${accountId}`, { updatedBy: actor }, { previous: fence, accountId });
   const writes: Write[] = [put(control, fence)];
   if (current && !current.revokedAt) {
-    const table = process.env.UPLOAD_PORTAL_TABLE;
-    if (!table) throw new Error('The public document portal needs configuration.');
     const renewed = { ...current, expiresAt: current.expiresAt > expiresAt ? current.expiresAt : expiresAt };
     // Update only expiry metadata: concurrent uploads retain their counters.
     writes.push({ Update: { TableName: table, Key: { id: current.id }, UpdateExpression: 'SET expiresAt = :next, updatedAt = :now, updatedBy = :actor',
