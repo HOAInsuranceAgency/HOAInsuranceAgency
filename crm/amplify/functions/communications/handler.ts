@@ -104,6 +104,11 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         ...Object.fromEntries((['edit','collaborate','send','invoice','bind'] as const).map(key => [key, assigned || policyAllows(policy,key)])) };
     }
     if (event.arguments.readOperation) {
+      if (op === 'leadProgress') {
+        const accountId = text(input, 'accountId');
+        const workflow = await get<LeadWorkflow>(`workflow:${accountId}`);
+        return { ok: true, workflow: workflow ? { ...salespersonWorkflow(workflow.data), version: workflow.version } : null, snooze: await readLeadSnooze(accountId) };
+      }
       if (op === 'businessDeliveryContext') return { ok: true, context: await (await import('./businessDelivery')).businessDeliveryContext({ accountId: text(input, 'accountId') }, actor, { admin, identity, request: event.request }) };
       if (op === 'historyBusinessDeliveries') return { ok: true, ...await (await import('./businessDelivery')).historyBusinessDeliveries(input as unknown as Parameters<typeof import('./businessDelivery').historyBusinessDeliveries>[0], actor, { admin, identity, request: event.request }) };
       if (op === "searchAccounts") return { ok: true, ...await (await import("./accountSearch")).searchAccounts(input, { actor, role: activeRole(event.identity, event.request) }) };
@@ -210,6 +215,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       throw new Error("Unknown read operation");
     }
     if (op === "saveCommercial") return { ok: true, plan: await (await import("./commercial")).saveCommercial(input, actor) };
+    if (op === 'saveLeadProgress') {
+      const { saveLeadProgress } = await import('./leadProgress');
+      const accountId = text(input, 'accountId');
+      const workflow = await saveLeadProgress(accountId, input.leadProgress, input.version, actor, { followUpOn: input.followUpOn, snoozeVersion: input.snoozeVersion, note: input.note, admin });
+      return { ok: true, workflow, snooze: await readLeadSnooze(accountId) };
+    }
     if (op === "saveLeadSnooze") return { ok: true, snooze: await saveLeadSnooze(input, actor, admin) };
     if (op === 'prepareLeadDeletion') { requireAdmin(); await (await import('./deletion')).prepareLeadDeletion(text(input, 'accountId'), text(input, 'name'), actor); return { ok: true }; }
     if (op === 'previewBusinessDelivery') return { ok: true, preview: await (await import('./businessDelivery')).previewBusinessDelivery(input as unknown as Parameters<typeof import('./businessDelivery').previewBusinessDelivery>[0], actor, { admin, identity, request: event.request }) };

@@ -4,7 +4,7 @@ import { AccessDenied, id, type RecordData } from "./policy";
 import { object } from '../api-input';
 import { retiredTaskOperation } from "../../../../shared/retiredTaskOperations";
 const adminCommunication = new Set(["dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "settings", "teamSettings", "salespersonAccessSettings", "saveSalespersonAccessSettings", "prepareLeadDeletion", "setResponsibilities", "saveEligibility", "saveSettings", "restartReconciliation", "restartConversationHistory", "validateConnection", "activate", "reviewOperation", "backfill"]);
-const accountOperations = new Set(["context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
+const accountOperations = new Set(["leadProgress", "saveLeadProgress", "context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
 const deliveryOperations = new Set(['businessDeliveryContext', 'previewBusinessDelivery', 'prepareBusinessDraft', 'historyBusinessDeliveries', 'reconcileBusinessDraft']);
 async function filterAccountItems(access: AccountAccess, input: unknown) {
   const items = Array.isArray(input) ? input : [];
@@ -42,7 +42,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
       for (const accountId of accounts) {
         await access.requireCapability(accountId,
           ['addNote','saveAttachment'].includes(op) ? 'collaborate' :
-          ['saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
+          ['saveLeadProgress','saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
           ['previewBusinessDelivery','prepareBusinessDraft','reconcileBusinessDraft'].includes(op) ? 'send' :
           op === 'authorizeBind' ? 'bind' : 'restricted');
         if (op === 'addNote' && input.publishToFront === true) await access.requireCapability(accountId,'send');

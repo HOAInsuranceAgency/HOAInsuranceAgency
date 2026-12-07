@@ -48,6 +48,8 @@ export const COMMUNICATION_OPERATION_MODES = {
   saveAttachment: 'write',
   addNote: 'write',
   setLeadDisposition: 'write',
+  saveLeadProgress: 'write',
+  leadProgress: 'read',
   cancelAi: 'write',
   routeConversation: 'write',
   saveLeadSnooze: 'write',

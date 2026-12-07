@@ -68,6 +68,10 @@ beforeEach(() => {
   }));
   mocks.request.mockReset();
   mocks.request.mockImplementation(async (operation, input) => {
+    if (operation === "leadProgress") return {
+      workflow: { accountId: input.accountId, version: 1, disposition: "ACTIVE", leadProgress: "NEW" },
+      snooze: { accountId: input.accountId, version: 0, followUpOn: null, note: "" },
+    };
     if (operation === "context") return {
       workflow: { accountId: input.accountId, name: "Alpha association", salespersonId: "alice", version: 4, disposition: "ACTIVE" },
       team: ["alice", "bob"].map(userId => ({ userId, name: userId === "alice" ? "Alice" : "Bob", enabled: true, salesperson: true, available: true })),
@@ -146,7 +150,15 @@ describe("lead salesperson on Overview", () => {
   });
 
   it("keeps a failed ownership read unavailable until an explicit successful retry", async () => {
-    mocks.request.mockRejectedValueOnce(new Error("Assignment lookup unavailable"));
+    const normal = mocks.request.getMockImplementation()!;
+    let failed = false;
+    mocks.request.mockImplementation((operation, ...args) => {
+      if (operation === 'context' && !failed) {
+        failed = true;
+        return Promise.reject(new Error('Assignment lookup unavailable'));
+      }
+      return normal(operation, ...args);
+    });
     renderAccount(undefined, true);
     expect(await screen.findByRole("alert")).toHaveTextContent("Assignment lookup unavailable");
     expect(screen.queryByRole("combobox", { name: /^Salesperson for/ })).not.toBeInTheDocument();

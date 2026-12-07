@@ -28,6 +28,7 @@ export interface TeamEligibility {
   frontChannelId?: string; frontSignatureId?: string;
 }
 export interface LeadWorkflow {
+  leadProgress?: import("./leadProgress").LeadProgress | import("./leadProgress").LegacyLeadProgress;
   accountId: string; name: string; salespersonId?: string; /** @deprecated Legacy storage only. */ championId?: string;
   disposition: "ACTIVE" | "BOUND" | "LOST" | "DISQUALIFIED";
   conversationId?: string; assignmentIssue?: string; humanTakeover?: boolean;

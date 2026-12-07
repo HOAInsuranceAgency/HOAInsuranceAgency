@@ -65,6 +65,7 @@ export interface NewLeadFields {
 }
 
 export interface CommunicationReadContracts {
+  leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: LeadSnooze }>;
   accountPermissions: Operation<{ accountId: string }, { assigned: boolean; level: 'OWN' | SalespersonAccessPolicy['level']; edit: boolean; collaborate: boolean; send: boolean; invoice: boolean; bind: boolean }>;
   salespersonAccessSettings: Operation<EmptyInput, { policy: SalespersonAccessPolicy; version: number; updatedAt?: string; updatedBy?: string }>;
   team: Operation<EmptyInput, { team: TeamEligibility[]; actorId?: string }>;
@@ -97,6 +98,7 @@ export interface CommunicationReadContracts {
   lastContacts: Operation<{ accounts: { accountId: string; nextToken?: string }[] }, { items: { accountId: string; contact: ContactStamp | null; complete: boolean; nextToken?: string }[] }>;
 }
 export interface CommunicationWriteContracts {
+  saveLeadProgress: Operation<{ accountId: string; leadProgress: import("../../../shared/leadProgress").LeadProgress; version: number; followUpOn?: string; snoozeVersion?: number; note?: string }, { workflow: LeadWorkflow; snooze: LeadSnooze }>;
   saveSalespersonAccessSettings: Operation<{ policy: SalespersonAccessPolicy; version: number }, { policy: SalespersonAccessPolicy; version: number; updatedAt: string; updatedBy: string }>;
   setResponsibilities: Operation<{ accountId: string; salespersonId: string; version: number }, { workflow: LeadWorkflow }>;
   saveEligibility: Operation<{ userId: string; version: number } & EligibilityPatch, { member: TeamEligibility }>;

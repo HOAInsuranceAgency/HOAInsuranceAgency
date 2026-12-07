@@ -1,3 +1,6 @@
+import type { LeadSnooze } from "../../../shared/leadSnooze";
+import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
+import LeadProgressSelect from "../components/LeadProgressSelect";
 import { AccountPermissions, AccountEditBoundary } from '../components/AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { Button } from "../components/ui/Button";
@@ -108,6 +111,7 @@ export default function AccountDetail({ profile }: { profile: UserProfile }) {
 
 function AccountDetailPage({ profile }: { profile: UserProfile }) {
   const [contactRevision, setContactRevision] = useState(0);
+  const [headerSnooze, setHeaderSnooze] = useState<LeadSnooze | null | undefined>(undefined);
   const isAdmin = useIsAdmin();
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -189,18 +193,17 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
   const activeTab = resolveTab(tab, account.stage);
 
   return (
-    <>
+    <AccountPermissions accountId={account.id}>
       {celebrate && (
         <Celebration name={account.name} onDone={() => setCelebrate(false)} />
       )}
-      <h1>
-        {account.name}{" "}
-        {/* Reads "Client"/"Lead" now, not "CLIENT"/"LEAD" — the shared table
-            has one spelling and the dashboard's sentence case is it. */}
-        <Badge {...statusBadge(ACCOUNT_STAGE_BADGE, account.stage)} />
-      </h1>
+      {account.stage === "LEAD" ? <LeadWorkspaceHeader account={account}
+        followUpOn={headerSnooze?.accountId === account.id ? headerSnooze.followUpOn : undefined}
+        followUpUnavailable={headerSnooze === null}
+        status={<LeadProgressSelect key={account.id} accountId={account.id} onNavigate={selectTab} onSnoozeChange={setHeaderSnooze} />} />
+        : <h1>{account.name} <Badge {...statusBadge(ACCOUNT_STAGE_BADGE, account.stage)} /></h1>}
       <p className="sub">
-        {account.type} · {[account.city, account.state].filter(Boolean).join(", ") || "no location"}
+        {account.type}{account.stage !== "LEAD" && ` · ${[account.city, account.state].filter(Boolean).join(", ") || "no location"}`}
         {/* Lifecycle dates, one each way: when the lead entered, and — once a
             bind converts them — when they became a client. */}
         {account.stage === "LEAD" &&
@@ -210,7 +213,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
       </p>
 
       <Tabs id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
-      <AccountPermissions accountId={account.id}><TabPanel tabsId="account-detail" value={activeTab}>
+      <TabPanel tabsId="account-detail" value={activeTab}>
       {activeTab === "overview" && (
         <div className="account-overview">
           {isAdmin && account.stage === "LEAD" && <LeadAssignment key={account.id} account={account} />}
@@ -253,8 +256,8 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         <CertificatesTab account={account} profile={profile} sourceCommunicationId={searchParams.get("request") ?? undefined} />
       )}
       {activeTab === "activity" && <ActivityTab key={account.id} accountId={account.id} />}
-      </TabPanel></AccountPermissions>
-    </>
+      </TabPanel>
+    </AccountPermissions>
   );
 }
 
