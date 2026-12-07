@@ -8,7 +8,7 @@ Updated December 7, 2026. Ethan approved consolidating checklist items **11 and 
 - Latest main checked: `936074f7f86f4c6052f8b54d8ea77130b95a4e27`.
 - PR #229's previous head: `820b9eec2415fa0f3aec012725e4db353368cf3a`, which already contains that main baseline.
 - The approved local carrier commit `93239bf` was incorporated without conflicts. The separate `codex/suggested-carriers` review branch/preview remains available.
-- Dependencies: existing #229 lead layout/access controls; existing Communication and Activity storage and quote editor. No new tables, indexes or migrations. Account-scoped loss reads require CARRIER_LOSS_TABLE, CARRIER_LOSS_ACCOUNT_INDEX and an exact Query grant on the existing Loss.accountId index.
+- Dependencies: existing #229 lead layout/access controls; existing Communication and Activity storage and quote editor. No new tables, indexes or migrations. Account-scoped loss reads require the existing ACCESS_API_ID, CARRIER_LOSS_ACCOUNT_INDEX and an exact Query grant on the existing Loss.accountId index.
 - Review this scope together with [the consolidated checklist](CONSOLIDATED-CRM-DESIGN-REVIEW.md).
 
 ## Included

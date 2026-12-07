@@ -256,7 +256,7 @@ try {
   const reportEnv = Stack.of(backend.communications.resources.lambda).resolve((backend.communications.resources.lambda.node.defaultChild as CfnFunction).environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
-  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE"]) {
+  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE"]) {
     if (reportEnv.variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
   }
   for (const [model, expectedIndex, hash, range] of [["Quote", "dashboardQuotesByStatus", "status", ""], ["Policy", "dashboardPoliciesByBindDate", "__typename", "datePolicyBound"]]) {
@@ -302,7 +302,6 @@ try {
     const template = Stack.of(table).resolve(table._toCloudFormation());
     const props = Object.values(template.Resources as Record<string, { Properties: typeof paymentProperties }>)[0].Properties;
     const indexName = reportEnv.variables[model === 'Loss' ? 'CARRIER_LOSS_ACCOUNT_INDEX' : model === 'UploadPortal' ? 'UPLOAD_PORTAL_ACCOUNT_INDEX' : `LEAD_DELETION_${model.toUpperCase()}_INDEX`];
-    if (model === 'Loss' && JSON.stringify(reportEnv.variables.CARRIER_LOSS_TABLE) !== JSON.stringify(Stack.of(table).resolve(`Loss-${backend.data.resources.graphqlApi.apiId}-NONE`))) throw new Error('Carrier matching must use the Loss table');
     const index = props.globalSecondaryIndexes.find(item => item.indexName === indexName);
     if (!index || index.keySchema.length !== 1 || index.keySchema[0].attributeName !== "accountId" || index.keySchema[0].keyType !== "HASH" || index.projection.projectionType !== "ALL") throw new Error(`Account lookup must use the existing ${model} account relation index`);
     if (model === 'UploadPortal' && !props.globalSecondaryIndexes.some(item => item.keySchema[0]?.attributeName === 'token')) throw new Error('Upload portal token lookup must be preserved');

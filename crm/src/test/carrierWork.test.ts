@@ -10,7 +10,7 @@ afterEach(() => vi.unstubAllEnvs());
 const input = { accountId: 'a', carrierId: 'market', action: 'add', version: 0 };
 beforeEach(() => {
   vi.clearAllMocks(); vi.stubEnv('COMMUNICATION_TABLE', 'communication'); vi.stubEnv('ACTIVITY_TABLE', 'activity');
-  vi.stubEnv('CARRIER_LOSS_TABLE', 'losses'); vi.stubEnv('CARRIER_LOSS_ACCOUNT_INDEX', 'byAccount');
+  vi.stubEnv('ACCESS_API_ID', 'api-test'); vi.stubEnv('CARRIER_LOSS_ACCOUNT_INDEX', 'byAccount');
   h.query.mockReset().mockResolvedValue({Items:[]});
   h.get.mockResolvedValue(undefined); h.commit.mockResolvedValue(undefined);
   h.account.mockResolvedValue({data:{id:'a'}}); h.carrier.mockResolvedValue({data:{id:'market',appointed:true}});
@@ -40,8 +40,6 @@ it('rejects stale edits and surfaces a competing transaction failure without rep
   h.get.mockResolvedValue({version:1,data:{entries:[]}});
   await expect(carrierWorkOperation('updateCarrierWork',input,'rep')).rejects.toThrow('changed');
   expect(h.commit).not.toHaveBeenCalled();
-  vi.stubEnv('CARRIER_LOSS_TABLE', 'losses'); vi.stubEnv('CARRIER_LOSS_ACCOUNT_INDEX', 'byAccount');
-  h.query.mockReset().mockResolvedValue({Items:[]});
   h.get.mockResolvedValue(undefined); h.commit.mockRejectedValue(new Error('Refresh before saving'));
   await expect(carrierWorkOperation('updateCarrierWork',input,'rep')).rejects.toThrow('Refresh');
 });
@@ -69,7 +67,7 @@ it('queries only the account loss partition through every page and returns only 
   expect(h.query).toHaveBeenCalledTimes(2);
   for (const [command] of h.query.mock.calls) {
     expect(command.constructor.name).toBe('QueryCommand');
-    expect(command.input).toMatchObject({TableName:'losses',IndexName:'byAccount',KeyConditionExpression:'accountId = :account',ExpressionAttributeValues:{':account':'a'},ProjectionExpression:'accountId, dateOfLoss, amountPaid, amountReserved'});
+    expect(command.input).toMatchObject({TableName:'Loss-api-test-NONE',IndexName:'byAccount',KeyConditionExpression:'accountId = :account',ExpressionAttributeValues:{':account':'a'},ProjectionExpression:'accountId, dateOfLoss, amountPaid, amountReserved'});
     expect(command.input).not.toHaveProperty('FilterExpression');
   }
   expect(h.query.mock.calls[1][0].input.ExclusiveStartKey).toEqual(cursor);

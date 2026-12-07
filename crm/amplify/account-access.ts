@@ -106,7 +106,6 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
   }));
   const lossIndex = indexes[modelIndexKey('Loss', 'accountId')];
   if (!lossIndex) throw new Error('Missing Loss.accountId index for carrier matching');
-  backend.communications.addEnvironment('CARRIER_LOSS_TABLE', tables.Loss);
   backend.communications.addEnvironment('CARRIER_LOSS_ACCOUNT_INDEX', lossIndex);
   backend.communications.resources.lambda.addToRolePolicy(new PolicyStatement({
     actions: ['dynamodb:Query'], resources: [`${Stack.of(api).formatArn({ service: 'dynamodb', resource: 'table', resourceName: tables.Loss })}/index/${lossIndex}`],

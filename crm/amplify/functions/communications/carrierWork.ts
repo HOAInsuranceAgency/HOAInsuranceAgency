@@ -12,11 +12,11 @@ export async function carrierWorkOperation(operation: string, input: Record<stri
   const previous = await get<{ entries: CarrierWorkEntry[] }>(key);
   const entries = previous?.data.entries ?? [];
   if (operation === 'carrierWork') {
-    const table = process.env.CARRIER_LOSS_TABLE, index = process.env.CARRIER_LOSS_ACCOUNT_INDEX;
-    if (!table || !index) throw new Error('Account loss lookup is not configured.');
+    const apiId = process.env.ACCESS_API_ID, index = process.env.CARRIER_LOSS_ACCOUNT_INDEX;
+    if (!apiId || !index) throw new Error('Account loss lookup is not configured.');
     const losses = await collectCompletePages<CarrierLossFact>(async cursor => {
       const result = await db.send(new QueryCommand({
-        TableName: table, IndexName: index,
+        TableName: `Loss-${apiId}-NONE`, IndexName: index,
         KeyConditionExpression: 'accountId = :account',
         ExpressionAttributeValues: { ':account': accountId },
         ProjectionExpression: 'accountId, dateOfLoss, amountPaid, amountReserved',
