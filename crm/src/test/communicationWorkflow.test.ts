@@ -1911,6 +1911,64 @@ describe("second review: adverse ordering and recovery", () => {
     for (let n = 0; n < 4; n++) { await runOperation((await get<Operation>(op.id))!); delays.push(Date.parse(record(op.id).dueAt) - Date.now()); vi.setSystemTime(record(op.id).dueAt); }
     expect(delays).toEqual([60000, 120000, 240000, 480000]); expect(record(op.id).data.attempts).toBe(0);
   });
+  it.each([401, 403])("keeps Seen polling scheduled through a prolonged %s authorization hold, then recovers with a read", async status => {
+    await lead(); h.c.paused = true;
+    const comm = await inbound("auth-held-seen", NOW, { direction: "OUTBOUND", status: "SENT" });
+    const current = (await get<Communication>(comm.id))!;
+    await save(row("COMMUNICATION", current.id, { ...current.data, attempts: 11 }, { accountId: current.accountId, previous: current, dueAt: NOW }), current);
+    const { ProviderError } = await import("../../amplify/functions/communications/providers");
+    const { handler: tick } = await import("../../amplify/functions/communications/worker");
+    h.front.mockRejectedValue(new ProviderError("front authorization is waiting for repair", status, false, 120));
+    for (let n = 0; n < 13; n++) {
+      const at = Date.now();
+      expect(await tick()).toMatchObject({ failed: 1 });
+      expect(record(comm.id).data.attempts).toBe(11);
+      expect(record(comm.id).dueAt).toBe(new Date(at + 120_000).toISOString());
+      expect(record(comm.id).data.seenError).toContain("authorization");
+      vi.setSystemTime(record(comm.id).dueAt);
+    }
+    expect(record(`issue:${comm.id}`).data.resolved).toBe(false);
+    h.front.mockResolvedValue({ _results: [{ first_seen_at: Date.parse(NOW) / 1000 }] });
+    const recoveredAt = new Date().toISOString();
+    expect(await tick()).toMatchObject({ failed: 0 });
+    expect(record(comm.id).data).toMatchObject({ status: "SENT", seenAt: NOW, seenCheckedAt: recoveredAt, attempts: 11 });
+    expect(record(comm.id).data.seenError).toBeUndefined();
+    expect(Date.parse(record(comm.id).dueAt)).toBe(Date.parse(recoveredAt) + 900_000);
+    expect(h.front.mock.calls.every(([path, method]) => path === "/messages/auth-held-seen/seen" && method === undefined)).toBe(true);
+    expect(entries("OPERATION")).toHaveLength(0); expect(entries("TASK")).toHaveLength(0);
+  });
+  it("keeps captured history retryable through authorization repair without restarting its cursor", async () => {
+    await lead(); h.c.paused = true;
+    const job = await save(row("CONVERSATION_BACKFILL", "backfill:auth-held", { conversationId: "cnv_a", next: "https://api2.frontapp.com/conversations/cnv_a/messages?cursor=existing", attempts: 11 }, { accountId: "a1", dueAt: NOW }));
+    const { ProviderError } = await import("../../amplify/functions/communications/providers");
+    const { handler: tick } = await import("../../amplify/functions/communications/worker");
+    h.front.mockRejectedValue(new ProviderError("front authorization needs repair", 401, false, 60));
+    for (let n = 0; n < 13; n++) {
+      expect(await tick()).toMatchObject({ failed: 1 });
+      expect(record(job.id).data).toMatchObject({ next: job.data.next, attempts: 11 });
+      expect(record(job.id).dueAt).toBeTruthy(); vi.setSystemTime(record(job.id).dueAt);
+    }
+    h.front.mockResolvedValue({ _results: [] });
+    expect(await tick()).toMatchObject({ failed: 0 });
+    expect(record(job.id).data.completedAt).toBe(new Date().toISOString());
+    expect(record(job.id).data.attempts).toBe(0); expect(record(job.id).dueAt).toBeUndefined();
+    expect(h.front.mock.calls.every(([path, method]) => path === job.data.next && method === undefined)).toBe(true);
+    expect(entries("OPERATION")).toHaveLength(0);
+  });
+  it.each(["ordinary", "scope", "server"])("retains the ordinary retry cap for a %s Seen-read failure", async kind => {
+    await lead(); h.c.paused = true;
+    const comm = await inbound("capped-seen", NOW, { direction: "OUTBOUND", status: "SENT" });
+    const current = (await get<Communication>(comm.id))!;
+    await save(row("COMMUNICATION", current.id, { ...current.data, attempts: 11 }, { accountId: current.accountId, previous: current, dueAt: NOW }), current);
+    const { ProviderError } = await import("../../amplify/functions/communications/providers");
+    const error = kind === "scope" ? new FrontScopeError("Scoped access denied") : kind === "server" ? new ProviderError("front returned 502", 502, false) : new Error("Malformed Seen response");
+    h.front.mockRejectedValue(error);
+    const { handler: tick } = await import("../../amplify/functions/communications/worker");
+    expect(await tick()).toMatchObject({ failed: 1 });
+    expect(record(comm.id).data.attempts).toBe(12); expect(record(comm.id).dueAt).toBeUndefined();
+    expect(record(`issue:${comm.id}`).data.resolved).toBe(false);
+    expect(h.front.mock.calls.some(([, method]) => method === "POST")).toBe(false);
+  });
   it("shares an authorization cooldown and releases it when credentials change", async () => {
     const { authorizationDelay, authorizationFailed, authorizationRestored } = await import("../../amplify/functions/communications/budget");
     expect(await authorizationFailed("front", "old-fingerprint")).toBe(60);
