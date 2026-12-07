@@ -15,10 +15,10 @@ import { useAsyncResource } from "./lib/useAsyncResource";
 import { loadProducerLicenses, type SavedProducerLicense } from "./lib/producerOnboarding";
 import CopyValue from "./components/CopyValue";
 import {
-  AGENCY_SETTINGS_ID,
   EMPTY_IDENTIFIERS,
   type AgencyIdentifiers as AgencyIdentifierValues,
 } from "./lib/agencySettings";
+import { subscribeAgencyIdentifiers } from './lib/agencyIdentifiersSubscription';
 import {
   AdminContext,
   OwnerContext,
@@ -356,24 +356,7 @@ const NAV_ITEMS = [
 function AgencyIdentifiers() {
   const [ids, setIds] = useState<AgencyIdentifierValues>(EMPTY_IDENTIFIERS);
 
-  useEffect(() => {
-    const sub = client.models.AgencySettings.observeQuery({
-      filter: { id: { eq: AGENCY_SETTINGS_ID } },
-    }).subscribe({
-      next: ({ items }) => {
-        const row = items[0];
-        setIds({
-          agencyNpn: row?.agencyNpn ?? "",
-          drlpNpn: row?.drlpNpn ?? "",
-          agencyEin: row?.agencyEin ?? "",
-        });
-      },
-      // A failed subscription leaves the block hidden, which is what it looks
-      // like before anyone has set them — no error belongs in the sidebar.
-      error: () => setIds(EMPTY_IDENTIFIERS),
-    });
-    return () => sub.unsubscribe();
-  }, []);
+  useEffect(() => subscribeAgencyIdentifiers(client.models.AgencySettings, setIds), []);
 
   if (!ids.agencyNpn && !ids.drlpNpn && !ids.agencyEin) return null;
 
