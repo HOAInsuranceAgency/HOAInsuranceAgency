@@ -30,6 +30,7 @@ The original checkout and full sales-workflow batch are preserved. Source hashes
 ### December 7 review corrections
 
 - Restores the selected saved-view ID within the existing user/role/list browser scope, alongside a normalized filter signature. Reloading or returning preserves unsaved filters; restoring the selection never applies an older saved filter set. Reset/deletion, unavailable storage, failed reads, role changes and unrelated copied URLs are covered.
+- Background refresh failures now show a warning and retry action while retaining the last authorized view list and selection. An additional 26 saved-view/live-refresh tests passed, including failure followed by a successful refresh of another device's rename.
 - Uses shared compact controls for inline editing and column actions, plus a shared filter-chip variant. The control architecture checks now cover both the header and merged list changes without exceptions.
 - Updated the commercial-list regression to explicitly select optional financial/source columns and an actual salesperson filter before checking exports. Incomplete-package visibility and non-admin export restrictions remain covered.
 - 485 focused tests passed across nine files. Frontend/backend TypeScript, CRM production build and preview isolation checks passed. Browser review confirmed selected-view restoration after reload, preservation/update of unsaved filters, and the column-picker appearance.

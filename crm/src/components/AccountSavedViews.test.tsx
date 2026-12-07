@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { normalizeAccountView, type SavedAccountView } from '../../../shared/accountViews';
 import { accountViewKey } from '../lib/accountListView';
+import { liveUpdates } from '../lib/liveUpdates';
 const h=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock('../lib/communications',()=>({communicationRequest:h.request}));
 import AccountSavedViews from './AccountSavedViews';
@@ -145,4 +146,27 @@ it('still saves and updates views when browser storage is disabled', async () =>
   page.rerender(scopedPage(edited));
   fireEvent.click(screen.getByRole('button', { name: 'Update saved view' }));
   await waitFor(() => expect(stored.views[0].view).toEqual(edited));
+});
+
+it('shows a failed background refresh and lets the rep retry without losing the selected view', async () => {
+  const stop = liveUpdates.start('saved-view-review');
+  try {
+    const apply = vi.fn();
+    render(scopedPage(current(), apply));
+    await saveNamed('MA renewals');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Update saved view' })).toBeEnabled());
+    const id = stored.views[0].id;
+    stored.views[0].name = 'Renamed on another device';
+    stored.version++;
+    h.request.mockRejectedValueOnce(new Error('Saved views temporarily unavailable'));
+    act(() => liveUpdates.invalidate());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved views temporarily unavailable');
+    expect(screen.getByRole('option', { name: 'MA renewals' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue(id);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh saved views' }));
+    await screen.findByRole('option', { name: 'Renamed on another device' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue(id);
+    expect(apply).not.toHaveBeenCalled();
+  } finally { stop(); }
 });

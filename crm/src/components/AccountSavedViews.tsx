@@ -262,9 +262,9 @@ export default function AccountSavedViews({
         admin={admin}
         onApply={onApply}
       />
-      {(error || resource.error) && (
+      {(error || resource.error || resource.refreshError) && (
         <p role="alert">
-          {error || resource.error}{" "}
+          {error || resource.error || resource.refreshError}{" "}
           <Button variant="link" onClick={() => void resource.refetch()}>
             Refresh saved views
           </Button>
