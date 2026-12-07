@@ -192,3 +192,15 @@ it('requires closure evidence before replacing a saved IPFS collection with an H
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ ipfsAmountFinanced: null, ipfsReleaseReference: 'Closed TEST-123' }));
 });
+
+it('prefills the shortlisted carrier for a new quote and preserves existing quotes', async () => {
+  const carriers=[{id:'shortlisted',name:'Selected carrier'},{id:'existing',name:'Existing carrier'}] as Parameters<typeof CoverageForm>[0]['carriers'];
+  h.create.mockResolvedValue({data:{id:'new'}});
+  const view=render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={null} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
+  expect(screen.getByLabelText('Carrier')).toHaveValue('shortlisted');
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
+  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({accountId:'a',carrierId:'shortlisted'}));
+  view.unmount();
+  render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={{id:'q',carrierId:'existing'} as Parameters<typeof CoverageForm>[0]['existing']} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
+  expect(screen.getByLabelText('Carrier')).toHaveValue('existing');
+});

@@ -611,6 +611,23 @@ describe('admin-controlled salesperson access', () => {
     expect(await producer(['STAFF']).canAccount('b')).toBe(false);
     expect(await user().canAccount('b')).toBe(false);
   });
+  it('scopes carrier work to visible accounts and requires edit permission to change the shortlist', async () => {
+    const read = { readOperation: 'carrierWork', input: { accountId: 'b' } };
+    const write = { operation: 'updateCarrierWork', input: { accountId: 'b', carrierId: 'carrier', action: 'add', version: 0 } };
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure();
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'COLLABORATE' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'EDIT' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', { ...write, input: { ...write.input, accountId: '' } })).rejects.toThrow(AccessDenied);
+    configure({ visibility: 'ASSIGNED' });
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(producer(), 'communicationWrite', { ...write, input: { ...write.input, accountId: 'a' } })).resolves.toBeUndefined();
+  });
   it('scopes lead status reads and requires edit access for status writes', async () => {
     const read = { readOperation: 'leadProgress', input: { accountId: 'b' } };
     const write = { operation: 'saveLeadProgress', input: { accountId: 'b', leadProgress: 'CONTACTED', version: 0 } };

@@ -63,7 +63,7 @@ function safeCommunication(data: Communication): Communication {
 }
 export const handler = async (event: { arguments: { operation?: string; readOperation?: string; input?: unknown }; identity?: AppSyncIdentityCognito; request?: RoleRequest }) => {
   try {
-    const previewReads = new Set(["accountPermissions", "salespersonAccessSettings", "leadProgress", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
+    const previewReads = new Set(["carrierWork", "accountPermissions", "salespersonAccessSettings", "leadProgress", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
     assertPreviewRead(!!event.arguments.readOperation && previewReads.has(event.arguments.readOperation));
     const actor = event.identity?.sub;
     if (!actor) throw new Error("Sign in to the CRM to continue");
@@ -86,6 +86,9 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       const next = row('ACCESS_SETTINGS', SALESPERSON_ACCESS_KEY, { policy, updatedBy: actor }, { previous });
       await commit([put(next, previous), put(row('ACCESS_SETTINGS_AUDIT', `access-settings-audit:${randomUUID()}`, { actor, before: previous?.data.policy ?? DEFAULT_SALESPERSON_ACCESS, after: policy }))]);
       return { ok: true, policy, version: next.version, updatedAt: next.updatedAt, updatedBy: actor };
+    }
+    if (op === 'carrierWork' || op === 'updateCarrierWork') {
+      return { ok: true, ...await (await import('./carrierWork')).carrierWorkOperation(op, input, actor) };
     }
     if (op === 'accountViews' || op === 'saveAccountViews') {
       return { ok: true, ...await (await import('./accountViews')).accountViewsOperation(op,input,actor,activeRole(event.identity,event.request) ?? 'NONE',admin) };

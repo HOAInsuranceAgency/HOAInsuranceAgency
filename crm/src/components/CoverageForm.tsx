@@ -51,6 +51,7 @@ export default function CoverageForm({
   accountId,
   carriers,
   existing,
+  initialCarrierId = "",
   onSaved,
   onCancel,
 }: {
@@ -58,6 +59,7 @@ export default function CoverageForm({
   accountId: string;
   carriers: Carrier[];
   existing: Quote | Policy | null;
+  initialCarrierId?: string;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -70,7 +72,7 @@ export default function CoverageForm({
   const asPolicy = existing as Policy | null;
 
   const { form, setF, patch, markSaved } = useFormState({
-    carrierId: existing?.carrierId ?? "",
+    carrierId: existing?.carrierId ?? initialCarrierId,
     renewalPolicyId: (existing as Quote | null)?.renewalPolicyId ?? "",
     offerExpiresAt: (existing as Quote | null)?.offerExpiresAt ?? "",
     policyNumber: asPolicy?.policyNumber ?? "",

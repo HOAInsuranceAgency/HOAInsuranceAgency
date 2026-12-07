@@ -1,4 +1,5 @@
 import { accounts, communicationRequest as baseRequest, scenario as baseScenario } from '../lead-list-preview/fixtures';
+import type { CarrierWork } from '../../../shared/carrierWork';
 import { emptyCommercialPlan } from '../../../shared/quotePackages';
 export const scenario = baseScenario;
 type Row = Record<string, any>;
@@ -13,12 +14,21 @@ const rows: Record<string, Row[]> = {
   Building: [{id:'building-1',accountId:'maple',label:'Main residential building',streetAddress:'125 Sample Drive',sqft:84000,individualBuildingValue:24000000,city:'Worcester',state:'MA',zip:'01608',yearBuilt:1998,unitCount:84}],
   Document: [],
   Carrier: [{ id:'market-one', name:'Harbor Mutual (fictional)', appointed:true, marketType:'DIRECT_CARRIER', states:['MA','RI'], primaryUnderwriterName:'Taylor Reed (fictional)', primaryUnderwriterEmail:'taylor@example.invalid', notes:'Fictional appointment for layout review.' }],
+  AppetiteGuide: [
+    {id:'appetite-one',carrierId:'market-one',states:['MA','RI'],linesWritten:['Commercial Property','General Liability'],minValue:1000000,maxValue:30000000,minConstructionYear:1980,notes:'Condominium associations. Confirm current underwriting terms before submitting.',bestFitBusiness:'Well-maintained associations'},
+    {id:'appetite-two',carrierId:'market-two',states:['MA'],linesWritten:['Commercial Property','General Liability'],maxRentalPct:20,maxLosses:1,notes:'Five-year loss runs and rental occupancy are required.'},
+    {id:'appetite-three',carrierId:'market-three',states:['RI'],linesWritten:['General Liability'],maxValue:10000000},
+  ],
   Party: [{ id:'management',kind:'ORGANIZATION',name:'Maple Community Management (fictional)',email:'manager@example.invalid',phone:'6175550101',categories:['MANAGEMENT_COMPANY'],archived:false,notes:'Coordinates board meetings and renewal documents.',version:1 }],
   AgencySettings: [{ id:'AGENCY',agencyNpn:'00000000',drlpNpn:'00000000',agencyEin:'00-0000000' }],
   Invoice: [{ id:'invoice-sent',accountId:'maple',number:'SAMPLE-SENT',status:'SENT',issuedAt:'2026-12-01',dueAt:'2026-12-15' },{id:'invoice-failed',accountId:'maple',number:'SAMPLE-FAILED',status:'SENT',stripePaymentIntentId:'pi_fictional_failed',issuedAt:'2026-12-01',dueAt:'2026-12-15'}],
   InvoiceLine: [{id:'line-sent',invoiceId:'invoice-sent',kind:'PREMIUM',description:'Fictional premium',retailAmount:1200,costAmount:960},{id:'line-failed',invoiceId:'invoice-failed',kind:'PREMIUM',description:'Fictional premium',retailAmount:850,costAmount:680}],
   Activity: [{id:'activity-1',entityId:'maple',occurredAt:'2026-12-07T14:00:00Z',summary:'Property details reviewed (fictional)',actorName:'Alex Sales'}],
 };
+rows.Carrier.push(
+  {id:'market-two',name:'Northfield Specialty (fictional)',appointed:true,marketType:'DIRECT_CARRIER',states:['MA']},
+  {id:'market-three',name:'Coastal Markets (fictional)',appointed:true,marketType:'DIRECT_CARRIER',states:['RI']},
+);
 const modelNames = ['Account','Contact','PriorCarrier','Loss','Building','Blanket','GlApplication','GlClassCode','DoApplication','DoCoveragePart','Quote','Policy','Invoice','InvoiceLine','Certificate','Document','PfLoan','Activity','Party','HoneycombSubmission','HoneycombEstimate','UserProfile','Carrier','AppetiteGuide','AgencySettings','Commission'];
 function editable() { if(scenario==='read-only') throw new Error('This example is read-only.'); }
 function model(name: string) {
@@ -39,9 +49,25 @@ export const client = {
   mutations:new Proxy({}, {get:()=>unavailable}),
 };
 const notes: Row[] = [{id:'note-initial',channel:'NOTE',direction:'INTERNAL',at:'2026-12-07T14:15:00Z',text:'Board requested a follow-up on the renewal (fictional).'}];
+let work: CarrierWork = { accountId: 'maple', entries: [], version: 0 };
 let uploadLinkVersion = 0;
 let uploadLinkExpiry = '2027-01-30T15:00:00Z';
 export async function communicationRequest(operation:string,input:Row={}) {
+  if(operation==='carrierWork' || operation==='updateCarrierWork') {
+    if(input.accountId!=='maple') throw new Error('Fictional account not found.');
+    if(operation==='updateCarrierWork') {
+      editable();
+      if(input.version!==work.version)throw new Error('Carrier work changed. Refresh before saving.');
+      if(input.action==='add' && !rows.Carrier.some(c=>c.id===input.carrierId && c.appointed)) throw new Error('Choose an appointed carrier.');
+      const entries=input.action==='remove' ? work.entries.filter(e=>e.carrierId!==input.carrierId) : work.entries.some(e=>e.carrierId===input.carrierId) ? work.entries : [...work.entries,{carrierId:input.carrierId,addedAt:new Date().toISOString(),addedBy:'rep-alex'}];
+      work={...work,entries,version:work.version+1};
+    }
+    return {work:copy(work)};
+  }
+  if(operation==='commercialTable') {
+    const result=await baseRequest(operation,input);
+    return {...result,items:result.items.map((item:Row)=>({...item,plan:{...item.plan,requiredLines:['Commercial Property','General Liability']}}))};
+  }
   if(operation==='context') {
     const current=await baseRequest('leadProgress',{accountId:'maple'});
     const people=await baseRequest('team');

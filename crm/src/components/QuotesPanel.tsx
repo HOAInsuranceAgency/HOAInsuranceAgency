@@ -1,4 +1,5 @@
 import { usesIpfs } from "../../../shared/ipfsCollection";
+import SuggestedCarriers from './SuggestedCarriers';
 import RecordTabStatus from "./RecordTabStatus";
 import { useAccountPermissions } from './AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
@@ -81,7 +82,10 @@ function QuotesPanelContent({
   onAccountChange: (a: Account) => void;
 }) {
   const today = useAgencyDay();
+  const [newCarrier, setNewCarrier] = useState("");
+  const editorRef = useRef<HTMLDivElement>(null);
   const [showForm, setShowForm] = useState(false);
+  useEffect(() => { if (newCarrier && showForm) editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [newCarrier, showForm]);
   const [editing, setEditing] = useState<Quote | null>(null);
   const permissions = useAccountPermissions();
   const [binding, setBinding] = useState<Quote | null>(null);
@@ -178,6 +182,7 @@ function QuotesPanelContent({
         { label: "Quoted / presented", value: quotes.filter(q => q.status === "QUOTED" || q.status === "PRESENTED").length },
         { label: "Bound", value: quotes.filter(q => q.status === "BOUND").length },
       ]}>{quotes.length ? "Review the recorded offers and terms below before updating the client's package." : "Add a carrier quote, review its terms, then build the client's package."}</RecordTabStatus>}
+      {!showForm && !editing && <SuggestedCarriers account={account} onEnterQuote={carrierId => { setNewCarrier(carrierId); setShowForm(true); }} />}
       <QuotePackages
         accountId={account.id}
         quotes={quotes}
@@ -194,6 +199,7 @@ function QuotesPanelContent({
             disabled={!permissions.edit}
             onClick={() => {
               setEditing(null);
+              setNewCarrier("");
               setShowForm(!showForm);
             }}
           >
@@ -207,13 +213,14 @@ function QuotesPanelContent({
         </div>
 
         {(showForm || editing) && (
-          <div className="quotes-editor">
+          <div className="quotes-editor" ref={editorRef}>
             <CoverageForm
-              key={editing?.id ?? "new"}
+              key={editing?.id ?? `new:${newCarrier}`}
               kind="quote"
               accountId={account.id}
               carriers={carriers}
               existing={editing}
+              initialCarrierId={newCarrier}
               onSaved={() => {
                 setShowForm(false);
                 setEditing(null);

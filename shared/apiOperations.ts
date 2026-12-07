@@ -1,5 +1,7 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
+  carrierWork: 'read',
+  updateCarrierWork: 'write',
   accountPermissions: 'read',
   documentUploadLink: 'read',
   renewDocumentUploadLink: 'write',

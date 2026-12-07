@@ -1,3 +1,4 @@
+vi.mock('../components/SuggestedCarriers', () => ({ default: () => null }));
 // AccountPermissions is independently tested; layout tests keep their existing workflow mocks.
 vi.mock('../components/AccountPermissions', () => ({ AccountPermissions: ({children}: {children: import('react').ReactNode}) => children, AccountEditBoundary: ({children}: {children: import('react').ReactNode}) => children, useAccountPermissions: () => ({assigned:true, edit:true, collaborate:true, send:true, invoice:true, bind:true}) }));
 import { useState } from "react";
