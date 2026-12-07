@@ -121,7 +121,7 @@ import { archiveAllowed } from "../../amplify/functions/communications/cleanup";
 import { remainingDelay, rememberBudget } from "../../amplify/functions/communications/budget";
 import { assignedEmailProducer, enqueueOperation, runOperation, type Operation } from "../../amplify/functions/communications/operations";
 import { ProducerEmailSetupError } from "../../amplify/functions/communications/producerEmail";
-import { permittedConversation, FrontScopeError, FrontPersonalAccessError } from "../../amplify/functions/communications/providers";
+import { permittedConversation, FrontScopeError, FrontPersonalAccessError, FrontSeenAccessError } from "../../amplify/functions/communications/providers";
 import { dialpadEvent, processEvent, ingestFrontMessage } from "../../amplify/functions/communications/events";
 import { renderIntakeBrief } from "../../amplify/functions/lead-intake/brief";
 const emailIdentity = (id = "brian") => ({ frontId: `tea_${id}`, channelId: `cha_${id}`, senderEmail: `${id}@protectmyhoa.com`, signatureId: `sig_${id}`, signatureMode: "FRONT" as const });
@@ -1936,6 +1936,56 @@ describe("second review: adverse ordering and recovery", () => {
     expect(Date.parse(record(comm.id).dueAt)).toBe(Date.parse(recoveredAt) + 900_000);
     expect(h.front.mock.calls.every(([path, method]) => path === "/messages/auth-held-seen/seen" && method === undefined)).toBe(true);
     expect(entries("OPERATION")).toHaveLength(0); expect(entries("TASK")).toHaveLength(0);
+  });
+  it.each([0, 11])("keeps a local Seen403 visible beyond twelve cycles without spending attempts from %s", async attempts => {
+    await lead(); h.c.paused = true;
+    const comm = await inbound("msg_seen_denied", NOW, { direction: "OUTBOUND", status: "SENT", seenRequestedAt: NOW });
+    const current = (await get<Communication>(comm.id))!;
+    await save(row("COMMUNICATION", current.id, { ...current.data, attempts }, { accountId: current.accountId, previous: current, dueAt: NOW }), current);
+    const denial = new FrontSeenAccessError(); h.front.mockRejectedValue(denial);
+    const { handler: tick } = await import("../../amplify/functions/communications/worker");
+    for (let n = 0; n < 13; n++) {
+      const at = Date.now(); expect(await tick()).toMatchObject({ failed: 1 });
+      expect(record(comm.id).data).toMatchObject({ attempts, seenError: denial.message, seenRequestedAt: NOW });
+      expect(record(comm.id).data.seenCheckedAt).toBeUndefined(); expect(record(comm.id).data.seenAt).toBeUndefined();
+      expect(record(comm.id).dueAt).toBe(new Date(at + 3600_000).toISOString());
+      expect(record(`issue:${comm.id}`).data).toMatchObject({ message: denial.message, resolved: false });
+      vi.setSystemTime(record(comm.id).dueAt);
+    }
+    const { handler } = await import("../../amplify/functions/communications/handler");
+    const context = await handler({ arguments: { readOperation: "context", input: { accountId: "a1", includeTeam: false } }, identity: { sub: "brian", groups: [] } as never });
+    expect(context).toMatchObject({ ok: true, trackingHealthy: false,
+      communications: expect.arrayContaining([expect.objectContaining({ id: comm.id, seenError: denial.message })]),
+      issues: expect.arrayContaining([expect.objectContaining({ id: `issue:${comm.id}`, message: denial.message, resolved: false })]) });
+    h.front.mockResolvedValue({ _results: [] }); const recoveredAt = new Date().toISOString();
+    expect(await tick()).toMatchObject({ failed: 0 });
+    expect(record(comm.id).data).toMatchObject({ attempts, seenCheckedAt: recoveredAt });
+    expect(record(comm.id).data.seenError).toBeUndefined(); expect(record(comm.id).data.seenRequestedAt).toBeUndefined();
+    // Containment preserves the existing warning lifecycle; it does not claim
+    // an unrelated issue was resolved just because a later read succeeded.
+    expect(record(`issue:${comm.id}`).data.resolved).toBe(false);
+    expect(h.front.mock.calls.every(([path, method]) => path === "/messages/msg_seen_denied/seen" && method === undefined)).toBe(true);
+    expect(entries("OPERATION")).toHaveLength(0); expect(entries("TASK")).toHaveLength(0);
+  });
+  it("does not overwrite a concurrent manual requeue after a local Seen403", async () => {
+    await lead(); h.c.paused = true;
+    const comm = await inbound("msg_seen_race", NOW, { direction: "OUTBOUND", status: "SENT" });
+    const current = (await get<Communication>(comm.id))!;
+    await save(row("COMMUNICATION", current.id, { ...current.data, attempts: 0 }, { accountId: current.accountId, previous: current, dueAt: NOW }), current);
+    let requeued: Row<Communication>;
+    h.front.mockImplementationOnce(async () => {
+      const latest = (await get<Communication>(comm.id))!;
+      requeued = await save(row("COMMUNICATION", latest.id, { ...latest.data, seenRequestedAt: NOW, attempts: 0 },
+        { accountId: latest.accountId, previous: latest, dueAt: new Date(Date.now() + 60_000).toISOString() }), latest);
+      throw new FrontSeenAccessError();
+    });
+    const { handler: tick } = await import("../../amplify/functions/communications/worker");
+    expect(await tick()).toMatchObject({ failed: 1 });
+    expect(record(comm.id)).toEqual(requeued!);
+    expect(record(comm.id).data.seenCheckedAt).toBeUndefined();
+    expect(record(`issue:${comm.id}`)).toBeUndefined();
+    expect(h.front).toHaveBeenCalledExactlyOnceWith("/messages/msg_seen_race/seen");
+    expect(entries("OPERATION")).toHaveLength(0);
   });
   it("keeps captured history retryable through authorization repair without restarting its cursor", async () => {
     await lead(); h.c.paused = true;
