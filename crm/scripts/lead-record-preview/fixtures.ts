@@ -62,7 +62,7 @@ export async function communicationRequest(operation:string,input:Row={}) {
       const entries=input.action==='remove' ? work.entries.filter(e=>e.carrierId!==input.carrierId) : work.entries.some(e=>e.carrierId===input.carrierId) ? work.entries : [...work.entries,{carrierId:input.carrierId,addedAt:new Date().toISOString(),addedBy:'rep-alex'}];
       work={...work,entries,version:work.version+1};
     }
-    return {work:copy(work)};
+    return {work:copy(work),losses:copy(rows.Loss.filter(loss=>loss.accountId===input.accountId))};
   }
   if(operation==='commercialTable') {
     const result=await baseRequest(operation,input);

@@ -1,5 +1,7 @@
-import type { CarrierWorkEntry } from '../../../../shared/carrierWork';
-import { audit, commit, get, put, row } from './store';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { collectCompletePages } from '../storage/pages';
+import type { CarrierLossFact, CarrierWorkEntry } from '../../../../shared/carrierWork';
+import { audit, commit, db, get, put, row } from './store';
 import { dataClient } from './data';
 
 /** Account access and edit capability are enforced by the CRM gateway. */
@@ -9,7 +11,25 @@ export async function carrierWorkOperation(operation: string, input: Record<stri
   const key = `carrier-work:${accountId}`;
   const previous = await get<{ entries: CarrierWorkEntry[] }>(key);
   const entries = previous?.data.entries ?? [];
-  if (operation === 'carrierWork') return { work: { accountId, entries, version: previous?.version ?? 0 } };
+  if (operation === 'carrierWork') {
+    const table = process.env.CARRIER_LOSS_TABLE, index = process.env.CARRIER_LOSS_ACCOUNT_INDEX;
+    if (!table || !index) throw new Error('Account loss lookup is not configured.');
+    const losses = await collectCompletePages<CarrierLossFact>(async cursor => {
+      const result = await db.send(new QueryCommand({
+        TableName: table, IndexName: index,
+        KeyConditionExpression: 'accountId = :account',
+        ExpressionAttributeValues: { ':account': accountId },
+        ProjectionExpression: 'accountId, dateOfLoss, amountPaid, amountReserved',
+        ExclusiveStartKey: cursor, Limit: 100,
+      }));
+      const items = (result.Items ?? []).map(item => {
+        if (item.accountId !== accountId) throw new Error('Could not verify account loss history.');
+        return { dateOfLoss: item.dateOfLoss, amountPaid: item.amountPaid, amountReserved: item.amountReserved } as CarrierLossFact;
+      });
+      return { items, next: result.LastEvaluatedKey };
+    }, { maxPages: 20, maxRows: 2000, error: () => new Error('Could not load complete account loss history.') });
+    return { work: { accountId, entries, version: previous?.version ?? 0 }, losses };
+  }
   if (operation !== 'updateCarrierWork') throw new Error('Unknown carrier work action.');
   if (!Number.isInteger(input.version) || input.version !== (previous?.version ?? 0)) throw new Error('Carrier work changed. Refresh before saving.');
   const carrierId = typeof input.carrierId === 'string' ? input.carrierId : '';

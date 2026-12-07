@@ -65,7 +65,7 @@ export interface NewLeadFields {
 }
 
 export interface CommunicationReadContracts {
-  carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork }>;
+  carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork; losses: import('../../../shared/carrierWork').CarrierLossFact[] }>;
   documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   accountViews: Operation<{stage:'LEAD'|'CLIENT'}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
   leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: LeadSnooze }>;

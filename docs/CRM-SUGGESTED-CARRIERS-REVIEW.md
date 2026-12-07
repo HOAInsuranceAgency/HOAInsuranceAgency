@@ -8,7 +8,7 @@ Updated December 7, 2026. Ethan approved consolidating checklist items **11 and 
 - Latest main checked: `936074f7f86f4c6052f8b54d8ea77130b95a4e27`.
 - PR #229's previous head: `820b9eec2415fa0f3aec012725e4db353368cf3a`, which already contains that main baseline.
 - The approved local carrier commit `93239bf` was incorporated without conflicts. The separate `codex/suggested-carriers` review branch/preview remains available.
-- Dependencies: existing #229 lead layout/access controls; existing Communication and Activity storage and quote editor. No new tables, indexes, environment settings or migrations.
+- Dependencies: existing #229 lead layout/access controls; existing Communication and Activity storage and quote editor. No new tables, indexes or migrations. Account-scoped loss reads require CARRIER_LOSS_TABLE, CARRIER_LOSS_ACCOUNT_INDEX and an exact Query grant on the existing Loss.accountId index.
 - Review this scope together with [the consolidated checklist](CONSOLIDATED-CRM-DESIGN-REVIEW.md).
 
 ## Included
@@ -30,7 +30,7 @@ Open **http://127.0.0.1:8917/accounts/maple?tab=quotes**. This is the real recor
    - Coastal Markets shows known state/value mismatches and the requested coverage absent from its guide.
 2. Use Show to switch among matches, needs information and outside criteria. Expand Underwriting notes.
 3. Add Harbor Mutual to carrier work. Confirm the count changes and Enter quote appears. Use Show → Carrier work to see the shortlist.
-4. Choose Enter quote. The carrier is preselected; this alone saves no quote. Enter a fictional premium and coverage, then Save quote. The recorded quote appears under Quotes.
+4. Choose Enter quote. The carrier and its default commission rate are preselected; this alone saves no quote. Existing and manually entered commission rates remain unchanged. Enter a fictional premium and coverage, then Save quote. The recorded quote appears under Quotes.
 5. Return to Overview. Its compact Suggested carriers summary lists the shortlisted carrier. Review carriers returns to Quotes.
 6. Remove Harbor from carrier work. The quote remains; removing a shortlist entry does not delete quotes or submissions.
 7. Open **http://127.0.0.1:8917/accounts/maple?tab=quotes&scenario=read-only**. Suggestions are visible; Add to carrier work and quote creation are disabled.
@@ -44,7 +44,7 @@ node node_modules/vite/bin/vite.js --config scripts/lead-record-preview/vite.con
 
 ## Validation
 
-- 752 tests passed across 10 focused suites: carrier assessment, transactional shortlist changes, shortlist UI, quote integration, quote form, account layout, account permissions/gateway, communication workflows, and shared control architecture.
+- 760 tests passed across 10 focused suites: carrier assessment, transactional shortlist changes, account-index loss pagination/isolation/failures, shortlist UI, quote integration, quote form/default commission preservation, account layout, account permissions/gateway, communication workflows, and shared control architecture.
 - Frontend/backend type checks, CRM build and isolated preview build passed; only the existing bundle-size warnings remain.
 - Module boundary check and diff whitespace check passed.
 - Browser review: shortlist add → carrier prefill → save fictional quote → Overview reflects shortlist; read-only changes disabled; narrow and desktop layout inspected.

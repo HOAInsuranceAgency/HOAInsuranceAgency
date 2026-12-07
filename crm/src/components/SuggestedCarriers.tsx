@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { client, type Account, type AppetiteGuide, type Carrier, type Loss } from '../lib/client';
+import { client, type Account, type AppetiteGuide, type Carrier } from '../lib/client';
 import { listAllPages } from '../../../shared/pagination';
 import { communicationRequest } from '../lib/communications';
 import { useAsyncResource } from '../lib/useAsyncResource';
@@ -23,15 +23,14 @@ function SuggestedCarriersContent({ account, compact = false, onOpen, onEnterQuo
   const lock = useRef(false), saved = useRef<CarrierWork | null>(null);
   useLiveUpdateBlock(busy);
   const resource = useAsyncResource(async () => {
-    const [carriers, guides, losses, commercial, shortlist] = await Promise.all([
+    const [carriers, guides, commercial, shortlist] = await Promise.all([
       listAllPages<Carrier>(nextToken => client.models.Carrier.list({ nextToken })),
       listAllPages<AppetiteGuide>(nextToken => client.models.AppetiteGuide.list({ nextToken })),
-      listAllPages<Loss>(nextToken => client.models.Loss.list({ filter: { accountId: { eq: account.id } }, nextToken })),
       communicationRequest('commercialTable', { accountIds: [account.id] }),
       communicationRequest('carrierWork', { accountId: account.id }),
     ]);
     const work = saved.current && saved.current.version > shortlist.work.version ? saved.current : shortlist.work;
-    return { carriers, guides, losses, lines: commercial.items.find(item => item.accountId === account.id)?.plan?.requiredLines ?? [], work };
+    return { carriers, guides, losses: shortlist.losses, lines: commercial.items.find(item => item.accountId === account.id)?.plan?.requiredLines ?? [], work };
   }, [account.id], { initialData: null, errorMessage: 'Could not load saved carrier criteria.', clearDataOnError: () => true, live: true });
   async function update(carrierId: string, action: 'add' | 'remove') {
     if (lock.current || !resource.data || !permissions.edit) return;

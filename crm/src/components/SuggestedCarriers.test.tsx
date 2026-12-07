@@ -18,7 +18,7 @@ beforeEach(()=>{
   h.request.mockImplementation(async(op:string,input:{accountId:string;carrierId:string;action:string;version:number})=>{
     if(op==='commercialTable') return {items:[{accountId:'a',plan:{requiredLines:['Property']}}]};
     if(op==='updateCarrierWork') { entries=input.action==='add'?[{carrierId:input.carrierId,addedAt:'2026-12-07',addedBy:'rep'}]:[];version++; }
-    return {work:{accountId:input.accountId,entries:[...entries],version}};
+    return {work:{accountId:input.accountId,entries:[...entries],version},losses:[]};
   });
 });
 it('shows reasons, adds internally, prefills quote handoff and removes without sending',async()=>{
@@ -28,6 +28,7 @@ it('shows reasons, adds internally, prefills quote handoff and removes without s
   fireEvent.click(screen.getByRole('button',{name:'Add to carrier work'}));
   fireEvent.click(await screen.findByRole('button',{name:'Enter quote'}));
   expect(enter).toHaveBeenCalledWith('market');
+  expect(h.losses).not.toHaveBeenCalled();
   expect(h.request).toHaveBeenCalledWith('updateCarrierWork',{accountId:'a',carrierId:'market',action:'add',version:0},true);
   fireEvent.click(screen.getByRole('button',{name:'Remove from work'}));
   await screen.findByRole('button',{name:'Add to carrier work'});
@@ -76,7 +77,8 @@ it('does not carry the previous account shortlist into a different account',asyn
   expect(h.request).toHaveBeenLastCalledWith('updateCarrierWork',expect.objectContaining({accountId:'b',version:0}),true);
 });
 it('fails visibly when a required source cannot load instead of calling carriers a match',async()=>{
-  h.losses.mockRejectedValue(new Error('Loss history unavailable'));
+  const base=h.request.getMockImplementation()!;
+  h.request.mockImplementation(async(op,...args)=>{if(op==='carrierWork')throw new Error('Loss history unavailable');return base(op,...args);});
   render(<SuggestedCarriers account={account}/>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Loss history unavailable');
   expect(screen.queryByRole('button',{name:'Add to carrier work'})).not.toBeInTheDocument();

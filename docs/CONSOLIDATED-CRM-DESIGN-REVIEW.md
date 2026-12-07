@@ -1,13 +1,13 @@
 # Consolidated CRM design review
 
-Updated December 7, 2026 on `codex/lead-status-header` for PR #229. The approved Suggested carriers and Add to carrier work slice (items 11–12, local commit `93239bf`) is incorporated into the consolidated review. Latest main `936074f` is already included. This update does not authorize a merge or deployment.
+Updated December 7, 2026 on `codex/lead-status-header` for PR #229. The approved Suggested carriers and Add to carrier work slice (items 11â€“12, local commit `93239bf`) is incorporated into the consolidated review. Latest main `936074f` is already included. This update does not authorize a merge or deployment.
 
 ## Scope and checklist
 
 | Checklist | Included in consolidated #229 |
 | --- | --- |
-| 01–02 Lead lists and toolbar | Filters, columns, drag-and-drop ordering, header sorting, inline edits, multiple private saved views and organized toolbar |
-| 03–04 Lead statuses and header | Approved statuses, required follow-up rules, controlled Bound state and compact header |
+| 01â€“02 Lead lists and toolbar | Filters, columns, drag-and-drop ordering, header sorting, inline edits, multiple private saved views and organized toolbar |
+| 03â€“04 Lead statuses and header | Approved statuses, required follow-up rules, controlled Bound state and compact header |
 | 05 Integrated record tabs | Shared branded workspace tabs, existing actions and access retained |
 | 06 Overview and next step | Recent communications/record changes and status/follow-up guidance; compact carrier summary. Detailed package/binding/handoff progress remains in the later workflow batch |
 | 07 Lead record tab presentation | Organized property, prior coverage, losses and submissions; quote/document/invoice/certificate summaries; internal note entry before history |
@@ -44,7 +44,7 @@ The preview uses fictional records and local adapters. Changes reset on reload. 
 ## Verification and release boundaries
 
 - 344 focused tests passed across 18 files, including shared control architecture, upload-link access and renewal, invoice transitions/retry, failed-invoice finance display/export, draft preservation, Overview guidance/errors and the prior Submissions refresh regression.
-- The carrier integration passed 752 focused tests across 10 suites, covering matching, shortlist transactions, concurrency, account permissions, quote prefill/save, account navigation and shared control architecture. Frontend/backend types, CRM/Front sidebar/fictional preview builds and module boundaries passed again on the consolidated branch before push.
+- The carrier integration and review corrections passed 760 focused tests across 10 suites, covering matching, shortlist transactions, concurrency, account permissions, quote prefill/save, account navigation and shared control architecture. Frontend/backend types, CRM/Front sidebar/fictional preview builds and module boundaries passed again on the consolidated branch before push.
 - Module boundaries passed.
 - Browser review confirmed overview rendering, link renewal, failed-invoice display, carrier draft retention, Settings draft retention and relationship navigation.
 - Frontend and backend type checks, the CRM build and Front sidebar build passed. Verification used the repository's temporary offline configuration and restored the prior build output. No deployed configuration was used. Vite reports the existing large-bundle advisory.
@@ -59,7 +59,7 @@ The preview uses fictional records and local adapters. Changes reset on reload. 
 - [x] Prior review fixes retained, including held status reads, saved-view refresh failures and submission refresh behavior.
 - [x] Focused behavior, permissions, types, builds and offline infrastructure checks passed as recorded above.
 - [x] Latest main `936074f` incorporated; approved carrier slice integrated without conflicts.
-- [ ] Fresh full CI pass on the combined published head, including items 11–12. Previous green checks on `820b9ee` are historical evidence only.
+- [ ] Fresh full CI pass on the combined published head, including items 11â€“12. Previous green checks on `820b9ee` are historical evidence only.
 - [ ] New review findings resolved and Jake's code-owner approval received.
 - [ ] Authorized staging deployment and smoke tests: private views across devices/roles; follow-up validation; record actions; carrier matching, shortlist persistence/isolation, conflict recovery and prefilled quote creation under real roles; upload link creation/renewal and upload limits; invoice sent/processing/failed/paid transitions and retry behavior.
 - [ ] Final production release approval and coordinated backend/frontend deployment.
@@ -69,3 +69,7 @@ Release the backend changes with the frontend: the upload-link operations requir
 Review corrections: Settings regression tests now follow the Agency details/Broker fees navigation and verify hidden retained drafts. Failed-payment guidance uses the existing Send again action, which checks and replaces an inactive payment link. The unused column-label map was removed. Upload-link tests cover account-partition queries, pagination and failure without mutation; infrastructure synthesis verifies the existing index, exact query grant and preserved token lookup.
 
 Carrier suggestions use recorded appetite, not a guarantee of eligibility. Incomplete loss history remains unknown; known losses can still establish a breach. Partial coverage fits identify the other requested coverages. Underwriter confirmation remains required. The new `carrierWork` / `updateCarrierWork` operations use existing Communication and Activity storage; no new table, index or migration is introduced. Release their backend contracts and permission checks with the corresponding frontend.
+
+December 7 automated-review corrections: carrier matching now queries only the current account's existing Loss.accountId index, with complete bounded pagination and visible failure instead of a partial assessment. CARRIER_LOSS_TABLE, CARRIER_LOSS_ACCOUNT_INDEX and the exact index Query grant ship with the frontend. New shortlisted quotes inherit the carrier commission default, including delayed carrier loading, while preserving existing null/zero/negotiated rates and manual edits. Regression checks cover partition isolation, pagination, failed/cyclic/over-budget reads and saved commission values.
+
+Release readiness distinction: #229 targets main (`936074f`). The separate staging release branch `codex-hoa-staging-migration` was checked at `82d49ab` on December 7. A dry-run comparison against the PR's `2922072` baseline found 189 conflicted paths; no branch merge or deployment was performed. Passing the staging configuration synthesis does not reconcile that branch or establish deployed staging acceptance. Coordinate staging integration and live acceptance separately before final production release approval.

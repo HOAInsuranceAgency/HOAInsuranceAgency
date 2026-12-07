@@ -8,3 +8,10 @@ export interface CarrierWork {
   version: number;
   entries: CarrierWorkEntry[];
 }
+
+/** Only the loss facts needed to assess saved carrier appetite. */
+export interface CarrierLossFact {
+  dateOfLoss?: string | null;
+  amountPaid?: number | null;
+  amountReserved?: number | null;
+}
