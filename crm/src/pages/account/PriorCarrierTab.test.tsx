@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +46,11 @@ const rows = () => [
 ];
 
 const renderTab = () => render(<PriorCarrierTab accountId="a1" />);
-const toolbar = () => within(document.querySelector(".toolbar") as HTMLElement);
+const toolbar = () => {
+  const disclosure=document.querySelector(".child-rows-add") as HTMLDetailsElement;
+  if(!disclosure.open) fireEvent.click(screen.getByText("Add prior coverage"));
+  return within(disclosure.querySelector(".child-rows-add-body") as HTMLElement);
+};
 
 beforeEach(() => {
   PriorCarrier.list.mockReset();
@@ -88,6 +92,7 @@ describe("add", () => {
     await user.selectOptions(toolbar().getByRole("combobox"), "D&O");
     await user.type(toolbar().getByPlaceholderText("Travelers"), "Hanover");
     await user.type(toolbar().getAllByRole("textbox")[1], "DO-9");
+    toolbar();
     await user.click(screen.getByText("+ Add prior carrier"));
 
     expect(PriorCarrier.create).toHaveBeenCalledWith(
@@ -108,11 +113,13 @@ describe("add", () => {
     renderTab();
     await screen.findByText("Travelers");
 
+    toolbar();
     const dates = document.querySelectorAll<HTMLInputElement>(
-      ".toolbar input[type=date]"
+      ".child-rows-add-body input[type=date]"
     );
     await user.type(dates[0], "2026-06-01");
     await user.type(dates[1], "2025-06-01");
+    toolbar();
     await user.click(screen.getByText("+ Add prior carrier"));
 
     expect(
@@ -148,4 +155,15 @@ describe("edit", () => {
       "extractionSourceKey"
     );
   });
+});
+it('keeps add-entry fields out of the way until requested and preserves the draft on collapse',async()=>{
+ renderTab();await screen.findByText('Travelers');
+ expect(screen.getByRole('textbox',{name:'Carrier'})).not.toBeVisible();
+ fireEvent.click(screen.getByText('Add prior coverage'));
+ const carrier=screen.getByRole('textbox',{name:'Carrier'});
+ fireEvent.change(carrier,{target:{value:'Draft carrier'}});
+ fireEvent.click(screen.getByText('Add prior coverage'));
+ fireEvent.click(screen.getByText('Add prior coverage'));
+ expect(screen.getByRole('textbox',{name:'Carrier'})).toHaveValue('Draft carrier');
+ expect(PriorCarrier.create).not.toHaveBeenCalled();
 });

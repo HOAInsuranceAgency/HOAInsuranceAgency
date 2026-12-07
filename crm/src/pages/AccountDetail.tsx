@@ -4,6 +4,7 @@ import LeadProgressSelect from "../components/LeadProgressSelect";
 import { AccountPermissions, AccountEditBoundary } from '../components/AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { Button } from "../components/ui/Button";
+import { ControlSizeProvider } from "../components/ui/ControlDensity";
 import { Tabs, TabPanel } from "../components/ui/Tabs";
 import AccountRelationships from "../components/AccountRelationships";
 import SubmissionsPanel from "../components/SubmissionsPanel";
@@ -212,16 +213,34 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         {account.convertedAt && ` · client since ${fmtDate(account.convertedAt.slice(0, 10))}`}
       </p>
 
-      <Tabs id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
-      <TabPanel tabsId="account-detail" value={activeTab}>
+      <div className="account-workspace-frame">
+      <Tabs variant="workspace" id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
+      <TabPanel className="account-workspace-panel" tabsId="account-detail" value={activeTab}>
       {activeTab === "overview" && (
         <div className="account-overview">
-          {isAdmin && account.stage === "LEAD" && <LeadAssignment key={account.id} account={account} />}
-          <AccountEditBoundary><OverviewTab key={account.id} account={account} onChange={setAccount} /></AccountEditBoundary>
-          <AccountRelationships key={account.id} accountId={account.id} onChanged={() => setContactRevision(n => n + 1)} />
-          <div id="contacts"><ContactsCard key={`${account.id}:${contactRevision}`} accountId={account.id} /></div>
-          <PropertyPanel key={account.id} account={account} onChange={setAccount} />
-          {account.stage === "LEAD" && <AccountEditBoundary permission="assigned"><DeleteLeadZone account={account} /></AccountEditBoundary>}
+          <div className="account-workspace-sections">
+            <div className="account-work-main">
+              <details className="account-section" open>
+                <summary>Account details <small>Identity, renewal and notes</small></summary>
+                <AccountEditBoundary><OverviewTab key={account.id} account={account} onChange={setAccount} /></AccountEditBoundary>
+              </details>
+              <details className="account-section">
+                <summary>Property details <small>Construction, occupancy and exposures</small></summary>
+                <PropertyPanel key={account.id} account={account} onChange={setAccount} />
+              </details>
+            </div>
+            <ControlSizeProvider size="compact">
+              <div className="account-people-sidebar">
+                {isAdmin && account.stage === "LEAD" && <LeadAssignment key={`assignment:${account.id}`} account={account} />}
+                <AccountRelationships key={`relationships:${account.id}`} accountId={account.id} onChanged={() => setContactRevision(n => n + 1)} />
+                <div id="contacts"><ContactsCard key={`${account.id}:${contactRevision}`} accountId={account.id} /></div>
+              </div>
+            </ControlSizeProvider>
+          </div>
+          {isAdmin && account.stage === "LEAD" && <details className="account-section account-record-tools">
+            <summary>Record administration <small>Delete lead</small></summary>
+            <AccountEditBoundary permission="assigned"><DeleteLeadZone account={account} /></AccountEditBoundary>
+          </details>}
         </div>
       )}
       {activeTab === "property" && <PropertyCoveragePanel key={account.id} accountId={account.id} />}
@@ -248,8 +267,14 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
               sourceCommunicationId={searchParams.get("request") ?? undefined}
             />
           </div>
-          <ExtractionPanel account={account} onChange={setAccount} />
-          <FormsTab account={account} profile={profile} />
+          <details className="account-section">
+            <summary>Extract property information <small>Review data from uploaded documents</small></summary>
+            <ExtractionPanel account={account} onChange={setAccount} />
+          </details>
+          <details className="account-section">
+            <summary>Applications &amp; forms <small>Prepare account forms</small></summary>
+            <FormsTab account={account} profile={profile} />
+          </details>
         </div>
       )}
       {activeTab === "certificates" && (
@@ -257,6 +282,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
       )}
       {activeTab === "activity" && <ActivityTab key={account.id} accountId={account.id} />}
       </TabPanel>
+      </div>
     </AccountPermissions>
   );
 }
