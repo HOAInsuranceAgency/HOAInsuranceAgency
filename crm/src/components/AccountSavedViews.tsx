@@ -5,7 +5,7 @@ import {
 } from "../../../shared/accountViews";
 import "./AccountSavedViews.css";
 import { readNamedAccountViews } from "../lib/namedAccountViews";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type AccountListView,
   type AccountListStage,
@@ -43,7 +43,20 @@ export default function AccountSavedViews({
       clearDataOnError: () => true,
     },
   );
-  const [selected, setSelected] = useState(""),
+  const signature = JSON.stringify(normalizeAccountView(current, stage, admin));
+  // The parent keys this component by the existing user/role/list scope. Keep
+  // selection separate from filters: restoring a name must never apply a view
+  // over unsaved edits, or label an unrelated copied URL as that saved view.
+  const [selected, setSelected] = useState(() => {
+    try {
+      const saved = legacyKey
+        ? JSON.parse(window.localStorage.getItem(`${legacyKey}:selected`) ?? "null")
+        : null;
+      return saved?.signature === signature && typeof saved.id === "string"
+        ? saved.id
+        : "";
+    } catch { return ""; }
+  }),
     [naming, setNaming] = useState<"new" | "rename" | "">(""),
     [name, setName] = useState(""),
     [busy, setBusy] = useState(false),
@@ -55,6 +68,19 @@ export default function AccountSavedViews({
   useLiveUpdateBlock(busy || !!naming);
   const views = resource.data?.views ?? [],
     selectedView = views.find((view) => view.id === selected);
+  useEffect(() => {
+    // A failed or pending read is not evidence that the saved view was deleted.
+    if (!legacyKey || !resource.data) return;
+    try {
+      if (selectedView) {
+        window.localStorage.setItem(`${legacyKey}:selected`, JSON.stringify({
+          id: selectedView.id, signature,
+        }));
+      } else {
+        window.localStorage.removeItem(`${legacyKey}:selected`);
+      }
+    } catch { /* Selection persistence is optional when browser storage is unavailable. */ }
+  }, [legacyKey, resource.data, selectedView, signature]);
   async function save(next: SavedAccountView[], selectId?: string) {
     if (lock.current || !resource.data) return false;
     lock.current = true;

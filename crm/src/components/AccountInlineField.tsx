@@ -131,7 +131,9 @@ export default function AccountInlineField({
         <div className="account-inline-trigger">
           <div className="account-cell-value">{children}</div>
           <Button
-            variant="plain"
+            variant="ghost"
+            controlSize="compact"
+            iconOnly
             aria-label={`Edit ${field.label} for ${accountName}`}
             title={`Edit ${field.label}`}
             onClick={() => void edit()}
@@ -208,6 +210,7 @@ export default function AccountInlineField({
             {ready && fieldKey !== "status" && (
               <Button
                 variant="primary"
+                controlSize="compact"
                 disabled={busy}
                 onClick={() => void save()}
               >
@@ -215,6 +218,7 @@ export default function AccountInlineField({
               </Button>
             )}
             <Button
+              controlSize="compact"
               disabled={busy}
               onClick={() => {
                 setOpen(false);

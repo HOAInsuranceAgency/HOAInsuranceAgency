@@ -14,7 +14,7 @@ Use Administrator, Salesperson, Read-only and Saved-view error links above the l
 2. Open **Columns**, search for a field, select it, and drag a grip on the right to reorder. Name remains first. Arrow keys, Home and End also reorder a focused grip. **Cancel** discards edits; **Apply columns** confirms them.
 3. Click a column heading twice to check both sort directions. There are no separate sort boxes. Hiding the sorted column switches to a visible column.
 4. Open **Filters**, add Units / at least / 50, and apply. Try all/any matching, date ranges and blank values. Remove a filter using its chip.
-5. Choose **Save current view** and name it. Change the filters, save a second view, then switch between them. Also test update, rename and delete. Reload to confirm the saved views are still available. Reset restores the standard layout without deleting saved views.
+5. Choose **Save current view** and name it. Change the filters, save a second view, then switch between them. Also test update, rename and delete. Change a filter without saving, then reload or open a record and return: the selected view name and unsaved edits should remain. **Update saved view** saves those edits without reselecting the view. Reset restores the standard layout without deleting saved views. A different user, role, list or unrelated copied URL must not inherit the previous selection.
 6. Use a pencil beside City, Units, Status or Renewal date. Save or cancel the change. Declined and Follow Up require a future follow-up date. Read-only accounts reject editing. Bound is controlled by the binding workflow.
 7. Choose **Download → CSV spreadsheet** to review the filtered rows and chosen column order. Print/save PDF uses the same selection.
 

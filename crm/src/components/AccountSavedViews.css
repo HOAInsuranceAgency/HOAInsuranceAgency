@@ -44,14 +44,6 @@
   margin-top: 12px;
   font-size: 12px;
 }
-.account-filter-chips > button:not(.ui-button) {
-  border: 1px solid #d9e3ef;
-  border-radius: 6px;
-  padding: 6px 9px;
-  background: #f2f6fb;
-  color: var(--navy);
-  cursor: pointer;
-}
 .account-filter-chips > span {
   color: var(--muted);
 }
@@ -101,10 +93,6 @@
   padding: 7px 4px;
   font-size: 13px;
 }
-.account-field-catalog input {
-  width: 16px;
-  height: 16px;
-}
 .account-selected-columns {
   list-style: none;
   margin: 0;
@@ -133,10 +121,6 @@
 }
 .account-selected-columns small {
   color: var(--muted);
-}
-.account-selected-columns .ui-button {
-  min-height: 30px;
-  padding: 4px 8px;
 }
 .account-view-footer {
   display: flex;
@@ -210,11 +194,6 @@
   gap: 8px;
   align-items: start;
 }
-.account-inline-trigger > .ui-button {
-  padding: 0 3px;
-  min-height: 24px;
-  color: var(--muted);
-}
 .account-inline-editor {
   min-width: 225px;
   max-width: 330px;
@@ -226,10 +205,6 @@
 .account-inline-editor .toolbar {
   margin: 8px 0 0;
   gap: 6px;
-}
-.account-inline-editor .ui-button {
-  min-height: 30px;
-  padding: 5px 9px;
 }
 .account-inline-editor p {
   margin: 6px 0;
@@ -323,18 +298,7 @@
   touch-action: none;
   user-select: none;
   min-width: 32px;
-  min-height: 34px;
-  padding: 5px;
-  color: var(--muted);
   flex: 0 0 auto;
-}
-.account-selected-columns .account-column-grip:hover {
-  background: #eaf1f9;
-  color: var(--navy);
-}
-.account-selected-columns .account-column-grip:focus-visible {
-  outline: 2px solid var(--accent, #2f80d0);
-  outline-offset: -2px;
 }
 .account-column-label {
   flex: 1;

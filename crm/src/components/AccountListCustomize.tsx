@@ -96,7 +96,9 @@ export default function AccountListCustomize({
         <div className="account-filter-chips" aria-label="Applied filters">
           <span>Match {current.filterLogic === "any" ? "any" : "all"}</span>
           {current.filters.map((rule, i) => (
-            <button
+            <Button
+              variant="chip"
+              controlSize="compact"
               key={i}
               type="button"
               onClick={() =>
@@ -110,7 +112,7 @@ export default function AccountListCustomize({
               {ACCOUNT_LIST_FIELDS[rule.field].label}{" "}
               {FILTER_LABELS[rule.operator]} {rule.value}
               <span aria-hidden="true"> ×</span>
-            </button>
+            </Button>
           ))}
           <Button
             variant="link"

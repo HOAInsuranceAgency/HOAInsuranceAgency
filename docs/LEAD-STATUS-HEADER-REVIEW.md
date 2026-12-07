@@ -60,4 +60,6 @@ The full record tabs are covered by integration tests; this focused preview is n
 
 ## Preservation
 
+December 7 review corrections: `leadProgress` is allowed during migration preview/business holds; both transports for `saveLeadProgress` remain blocked. Regression tests verify the stored Submitted status and follow-up date are returned without writes or provider calls. The next-action button uses the shared compact styling. PR #230 was merged into this branch by Jake; combined list corrections and current validation are recorded in [LEAD-LIST-REVIEW.md](LEAD-LIST-REVIEW.md).
+
 The original main checkout and crm-sales-workflow-batch were inventoried before extraction. No resets, stashes, merges or edits were made to their source files. A separate checkout contains this slice. Dependencies are installed separately from the exact main lockfile. Recovery manifests and temporary validation material stay outside this PR's file set.

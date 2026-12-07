@@ -203,7 +203,9 @@ export default function AccountColumnOrder({
             ) : (
               <>
                 <Button
-                  variant="plain"
+                  variant="ghost"
+                  controlSize="compact"
+                  iconOnly
                   className="account-column-grip"
                   aria-label={`Reorder ${ACCOUNT_LIST_FIELDS[key].label}`}
                   aria-describedby={helpId}
@@ -254,7 +256,9 @@ export default function AccountColumnOrder({
                   {ACCOUNT_LIST_FIELDS[key].label}
                 </span>
                 <Button
-                  variant="plain"
+                  variant="ghost"
+                  controlSize="compact"
+                  iconOnly
                   aria-label={`Remove ${ACCOUNT_LIST_FIELDS[key].label} column`}
                   disabled={!!preview}
                   onClick={() =>
