@@ -44,6 +44,13 @@ export async function providerRequest<T = Record<string, unknown>>(provider: "fr
   if (response.status === 403 && provider === "front" && method === "GET" && inboxScopeProbe === "personal") throw new FrontPersonalAccessError("Front access to the salesperson's personal mailbox/signature needs setup in Team connections");
   if (response.status === 403 && provider === "front" && method === "GET" && inboxScopeProbe === true) throw new FrontScopeError("Conversation is unavailable within the Front token's inbox scope");
   if ([401, 403].includes(response.status)) {
+    // Retain only the original status and this fixed request category. A saved
+    // cooldown rejection cannot tell a token failure from a denied Seen read.
+    // Never log the URL, message ID, response body, credentials or Error object.
+    if (provider === "front") {
+      const seenRead = method === "GET" && /^\/messages\/msg_[a-z0-9]+\/seen$/.test(url.pathname);
+      console.warn(JSON.stringify({ event: seenRead ? "front_seen_authorization_failure" : "front_other_authorization_failure", provider_status: response.status }));
+    }
     const delay = await authorizationFailed(provider, fingerprint).catch(() => 60);
     throw new ProviderError(`${provider} authorization needs repair`, response.status, false, delay);
   }
