@@ -1,3 +1,4 @@
+vi.mock('../components/AccountSavedViews', () => ({default:()=>null}));
 import { resetCommercialFixtures } from '../test/fixtures/commercialClient';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';

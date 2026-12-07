@@ -1,3 +1,4 @@
+vi.mock('../components/AccountSavedViews', () => ({default:()=>null}));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -49,8 +50,8 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function Location() { return <output aria-label="Current route">{useLocation().pathname}</output>; }
-function page(stage: 'LEAD' | 'CLIENT' = 'LEAD', admin = false) {
-  return <AdminContext.Provider value={admin}><MemoryRouter initialEntries={[stage === 'LEAD' ? '/leads' : '/clients']}>
+function page(stage: 'LEAD' | 'CLIENT' = 'LEAD', admin = false, columns = '') {
+  return <AdminContext.Provider value={admin}><MemoryRouter initialEntries={[(stage === 'LEAD' ? '/leads' : '/clients') + (columns ? '?columns=' + columns : '')]}>
     <AccountsList stage={stage} /><Location />
   </MemoryRouter></AdminContext.Provider>;
 }
@@ -299,7 +300,7 @@ it('ignores hidden-page events and coalesces the paired focus and visible events
 });
 
 it.each(['snooze', 'estimate'] as const)('preserves the %s draft across return events and refreshes once editing ends', async editor => {
-  render(page());
+  render(page('LEAD', false, 'name,followUp,estimate'));
   await screen.findByRole('button', { name: `Snooze ${willow}` });
   if (editor === 'snooze') {
     fireEvent.click(row(willow).getByRole('button', { name: `Snooze ${willow}` }));
@@ -354,7 +355,7 @@ it('waits for an estimated opportunity save before refreshing', async () => {
   const initial = h.request.getMockImplementation()!;
   let finishSave!: (value: unknown) => void;
   h.request.mockImplementation((op, input) => op === 'saveCommercial' ? new Promise(resolve => { finishSave = resolve; }) : initial(op, input));
-  render(page());
+  render(page('LEAD', false, 'name,followUp,estimate'));
   await screen.findByRole('button', { name: `Snooze ${willow}` });
   fireEvent.click(row(willow).getByRole('button', { name: 'Edit estimated opportunity' }));
   fireEvent.change(row(willow).getByLabelText('Estimated agency commission'), { target: { value: '2400' } });

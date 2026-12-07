@@ -439,9 +439,9 @@ it('preserves inline saves confirmed while account-access validation is still pe
   h.accounts.mockReturnValue(access.promise);
   let refresh!: Promise<void>;
   act(() => { refresh = latest.refetch(); });
-  act(() => latest.setCommercial(commercial(['a'], 5)));
+  act(() => latest.setCommercial({ ...commercial(['a'], 5), entries: { a: { ...commercial(['a'], 5).entries.a, leadProgress: 'QUOTED' } } }));
   await act(async () => { access.resolve({ data: [account('a')] }); await refresh; });
-  expect(latest.data.commercial.entries.a).toMatchObject({ workflowVersion: 5, salespersonId: 'owner-5', plan: { version: 5 }, snooze: { version: 5 } });
+  expect(latest.data.commercial.entries.a).toMatchObject({ workflowVersion: 5, salespersonId: 'owner-5', leadProgress: 'QUOTED', plan: { version: 5 }, snooze: { version: 5 } });
 });
 
 it('invalidates related data when a freshly authorized account has changed since caching', async () => {

@@ -87,6 +87,9 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       await commit([put(next, previous), put(row('ACCESS_SETTINGS_AUDIT', `access-settings-audit:${randomUUID()}`, { actor, before: previous?.data.policy ?? DEFAULT_SALESPERSON_ACCESS, after: policy }))]);
       return { ok: true, policy, version: next.version, updatedAt: next.updatedAt, updatedBy: actor };
     }
+    if (op === 'accountViews' || op === 'saveAccountViews') {
+      return { ok: true, ...await (await import('./accountViews')).accountViewsOperation(op,input,actor,activeRole(event.identity,event.request) ?? 'NONE',admin) };
+    }
     if (op === 'accountPermissions') {
       const accountId = text(input, 'accountId');
       const access = new AccountAccess(identity, async (model, key) => {
