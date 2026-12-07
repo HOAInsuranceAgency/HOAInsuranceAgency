@@ -65,3 +65,12 @@ it('checks email matches and keeps name-check continuation available in the crea
   expect(await screen.findByText(/Jane Landlord/)).toBeVisible();
   expect(h.load).toHaveBeenCalledWith('Different name', {}, 'name-next');
 });
+
+it('recovers a failed directory read without claiming there are no matches', async () => {
+  h.load.mockRejectedValueOnce(new Error('Directory unavailable'));
+  render(<MemoryRouter><Relationships /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Directory unavailable');
+  expect(screen.queryByText(/No relationships found/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Retry relationships'}));
+  expect(await screen.findByRole('link',{name:'Apex Management'})).toBeVisible();
+});

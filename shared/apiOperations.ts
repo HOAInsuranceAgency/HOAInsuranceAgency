@@ -1,6 +1,8 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
   accountPermissions: 'read',
+  documentUploadLink: 'read',
+  renewDocumentUploadLink: 'write',
   salespersonAccessSettings: 'read',
   saveSalespersonAccessSettings: 'write',
   team: 'read',

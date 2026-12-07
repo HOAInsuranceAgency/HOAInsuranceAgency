@@ -1,4 +1,5 @@
 import type { LeadSnooze } from "../../../shared/leadSnooze";
+import LeadRecordBrief from "../components/LeadRecordBrief";
 import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
 import LeadProgressSelect from "../components/LeadProgressSelect";
 import { AccountPermissions, AccountEditBoundary } from '../components/AccountPermissions';
@@ -220,6 +221,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         <div className="account-overview">
           <div className="account-workspace-sections">
             <div className="account-work-main">
+              {account.stage === "LEAD" && <LeadRecordBrief key={account.id} accountId={account.id} onNavigate={selectTab} />}
               <details className="account-section" open>
                 <summary>Account details <small>Identity, renewal and notes</small></summary>
                 <AccountEditBoundary><OverviewTab key={account.id} account={account} onChange={setAccount} /></AccountEditBoundary>

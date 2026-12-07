@@ -1,0 +1,11 @@
+.document-upload-link { display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: 20px; row-gap: 6px; align-items: center; padding: 16px 18px; }
+.document-upload-link h3 { grid-column: 1; margin: 0; font-size: 14px; }
+.document-upload-link .document-upload-expiry { grid-column: 1; grid-row: 2; margin: 0; }
+.document-upload-link .inline-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; gap: 8px; }
+.document-upload-link > [role], .document-upload-link > .field, .document-upload-help { grid-column: 1 / -1; }
+.document-upload-help > summary { cursor: pointer; font-size: 12px; color: var(--muted); width: fit-content; }
+.document-upload-help p { margin: 8px 0 0; line-height: 1.5; }
+@media(max-width: 900px) {
+ .document-upload-link { grid-template-columns: minmax(0,1fr); }
+ .document-upload-link .inline-actions { grid-column: 1; grid-row: auto; margin: 6px 0; }
+}

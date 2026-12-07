@@ -1,3 +1,4 @@
+import { invoiceDisplayStatus } from '../../../../shared/invoicePaymentStatus';
 import { accountPath } from '../../../../shared/crmRoutes';
 import { Table } from "../../components/ui/Table";
 import { ReportDownload } from "../../components/ReportDownload";
@@ -96,7 +97,7 @@ export default function FinanceTab() {
           amount: cents == null ? null : cents / 100,
           dueAt: i.dueAt ?? null,
           days: i.dueAt ? daysUntil(i.dueAt) : null,
-          status: i.status,
+          status: invoiceDisplayStatus(i),
           awaitingFinancing: isFinancingInvoice(i),
         };
       }),

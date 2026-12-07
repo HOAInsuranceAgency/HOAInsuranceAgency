@@ -588,6 +588,16 @@ describe('relationship access boundaries', () => {
 
 
 describe('admin-controlled salesperson access', () => {
+  it('scopes upload links to visible accounts and requires edit permission for renewal', async () => {
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+    await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+    configure({ level: 'READ' });
+    await expect(authorizeCustom(producer(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'b' } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+    configure({ level: 'EDIT' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'b' } })).resolves.toBeUndefined();
+  });
   const producer = (groups = ['PRODUCER']) => new AccountAccess({ sub: 'alice', groups }, reader);
   function configure(patch: Record<string, unknown> = {}) {
     records['Account:b'].stage = 'LEAD';

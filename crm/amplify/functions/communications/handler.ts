@@ -90,6 +90,10 @@ export const handler = async (event: { arguments: { operation?: string; readOper
     if (op === 'accountViews' || op === 'saveAccountViews') {
       return { ok: true, ...await (await import('./accountViews')).accountViewsOperation(op,input,actor,activeRole(event.identity,event.request) ?? 'NONE',admin) };
     }
+    if (op === 'documentUploadLink' || op === 'renewDocumentUploadLink') {
+      const { documentUploadLinkOperation } = await import('./documentUploadLink');
+      return { ok: true, ...await documentUploadLinkOperation(op, input, actor) };
+    }
     if (op === 'accountPermissions') {
       const accountId = text(input, 'accountId');
       const access = new AccountAccess(identity, async (model, key) => {

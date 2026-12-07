@@ -9,6 +9,7 @@ import { AdminContext } from "../lib/auth";
 
 const mocks = vi.hoisted(() => ({ getAccount: vi.fn(), listActivity: vi.fn(), scrollIntoView: vi.fn(), request: vi.fn(), accountChanges: new Map<string, (account: unknown) => void>() }));
 vi.mock("../lib/communications", () => ({ communicationRequest: mocks.request }));
+vi.mock("../components/LeadRecordBrief", () => ({ default: ({accountId}: {accountId: string}) => <div data-testid="lead-record-brief">Lead work summary {accountId}</div> }));
 vi.mock("aws-amplify/data", () => ({
   generateClient: () => ({ models: {
     Account: { get: mocks.getAccount },

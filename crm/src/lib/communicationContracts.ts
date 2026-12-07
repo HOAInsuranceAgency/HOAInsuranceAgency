@@ -65,6 +65,7 @@ export interface NewLeadFields {
 }
 
 export interface CommunicationReadContracts {
+  documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   accountViews: Operation<{stage:'LEAD'|'CLIENT'}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
   leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: LeadSnooze }>;
   accountPermissions: Operation<{ accountId: string }, { assigned: boolean; level: 'OWN' | SalespersonAccessPolicy['level']; edit: boolean; collaborate: boolean; send: boolean; invoice: boolean; bind: boolean }>;
@@ -99,6 +100,7 @@ export interface CommunicationReadContracts {
   lastContacts: Operation<{ accounts: { accountId: string; nextToken?: string }[] }, { items: { accountId: string; contact: ContactStamp | null; complete: boolean; nextToken?: string }[] }>;
 }
 export interface CommunicationWriteContracts {
+  renewDocumentUploadLink: Operation<{ accountId: string; portalId: string | null; version: number }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   saveAccountViews: Operation<{stage:'LEAD'|'CLIENT';version:number;views:import('../../../shared/accountViews').SavedAccountView[]}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
   saveLeadProgress: Operation<{ accountId: string; leadProgress: import("../../../shared/leadProgress").LeadProgress; version: number; followUpOn?: string; snoozeVersion?: number; note?: string }, { workflow: LeadWorkflow; snooze: LeadSnooze }>;
   saveSalespersonAccessSettings: Operation<{ policy: SalespersonAccessPolicy; version: number }, { policy: SalespersonAccessPolicy; version: number; updatedAt: string; updatedBy: string }>;

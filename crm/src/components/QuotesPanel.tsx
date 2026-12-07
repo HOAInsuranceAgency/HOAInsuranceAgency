@@ -1,4 +1,5 @@
 import { usesIpfs } from "../../../shared/ipfsCollection";
+import RecordTabStatus from "./RecordTabStatus";
 import { useAccountPermissions } from './AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { readBrokerFeeStatus, bindCommissionPolicy, type BrokerFeeStatus } from '../lib/brokerFees';
@@ -171,6 +172,12 @@ function QuotesPanelContent({
 
   return (
     <div className="quotes-workspace">
+      {quoteRes.loaded && !quoteRes.error && !quoteRes.refreshError && <RecordTabStatus label="Quote work summary" metrics={[
+        { label: "Recorded quotes", value: quotes.length },
+        { label: "Draft / submitted", value: quotes.filter(q => q.status === "DRAFT" || q.status === "SUBMITTED").length },
+        { label: "Quoted / presented", value: quotes.filter(q => q.status === "QUOTED" || q.status === "PRESENTED").length },
+        { label: "Bound", value: quotes.filter(q => q.status === "BOUND").length },
+      ]}>{quotes.length ? "Review the recorded offers and terms below before updating the client's package." : "Add a carrier quote, review its terms, then build the client's package."}</RecordTabStatus>}
       <QuotePackages
         accountId={account.id}
         quotes={quotes}

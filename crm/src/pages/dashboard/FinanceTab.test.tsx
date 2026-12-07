@@ -63,6 +63,20 @@ it('shows incomplete overlapping A/R and exports the portfolio salesperson', asy
   }), expect.any(Object), 'csv');
 });
 
+it('shows a failed invoice as outstanding and exports its payment failure status', async () => {
+  h.rows.Invoice[0].stripePaymentIntentId = 'pi_failed';
+  render(<MemoryRouter><FinanceTab /></MemoryRouter>);
+  const row = (await screen.findByText('INV-1')).closest('tr')!;
+  expect(within(row).getByText('Payment failed')).toBeVisible();
+  expect(within(row).getByText('$1,000')).toBeVisible();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Download A/R aging' }), { target: { value: 'csv' } });
+  expect(h.saveReport).toHaveBeenCalledWith(expect.objectContaining({
+    sections: expect.arrayContaining([expect.objectContaining({
+      rows: expect.arrayContaining([expect.arrayContaining(['PAYMENT_FAILED'])]),
+    })]),
+  }), expect.any(Object), 'csv');
+});
+
 it('does not show or export a misleading unassigned report if attribution fails', async () => {
   h.loadAssignments.mockRejectedValue(new Error('Assignments unavailable'));
   render(<MemoryRouter><FinanceTab /></MemoryRouter>);
