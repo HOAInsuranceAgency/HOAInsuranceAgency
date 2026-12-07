@@ -7,6 +7,12 @@ export class ProviderError extends Error {
   constructor(message: string, public status: number, public uncertain: boolean, public retryAfter = 60) { super(message); }
 }
 export class FrontScopeError extends Error {}
+export class FrontSeenAccessError extends ProviderError {
+  constructor() {
+    super("Front did not allow Seen status for this message; retrying later", 403, false, 3600);
+    this.name = "FrontSeenAccessError";
+  }
+}
 export class FrontPersonalAccessError extends ProviderError {
   constructor(message: string) { super(message, 0, false, 60); }
 }
@@ -17,6 +23,7 @@ export async function providerRequest<T = Record<string, unknown>>(provider: "fr
   const fingerprint = hash(key), authDelay = await authorizationDelay(provider, fingerprint);
   if (authDelay) throw new ProviderError(`${provider} authorization is waiting for repair`, 401, false, authDelay);
   let url = new URL(path.startsWith("http") ? path : `${base}${path}`);
+  const originalFragment = url.hash;
   if (provider === "front" && /^[a-z0-9-]+\.api\.frontapp\.com$/.test(url.hostname) && url.protocol === "https:") url = new URL(url.pathname + url.search, base);
   if (url.origin !== new URL(base).origin || (provider === "dialpad" && !url.pathname.startsWith("/api/v2/"))) throw new Error("Untrusted provider URL");
   const delay = await remainingDelay(provider, path.includes("/seen") || path.includes("/search/"));
@@ -50,6 +57,9 @@ export async function providerRequest<T = Record<string, unknown>>(provider: "fr
     if (provider === "front") {
       const seenRead = method === "GET" && /^\/messages\/msg_[a-z0-9]+\/seen$/.test(url.pathname);
       console.warn(JSON.stringify({ event: seenRead ? "front_seen_authorization_failure" : "front_other_authorization_failure", provider_status: response.status }));
+      // This optional read must remain visibly retryable without pausing or
+      // clearing authorization for unrelated Front work. Its cause is unknown.
+      if (response.status === 403 && seenRead && body === undefined && !url.search && !originalFragment) throw new FrontSeenAccessError();
     }
     const delay = await authorizationFailed(provider, fingerprint).catch(() => 60);
     throw new ProviderError(`${provider} authorization needs repair`, response.status, false, delay);
