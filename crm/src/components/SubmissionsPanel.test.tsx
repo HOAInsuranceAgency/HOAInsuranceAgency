@@ -172,3 +172,34 @@ it("keeps the draft open when a refresh discovers another submission", async () 
   expect(screen.getByLabelText("Legal insured name *")).toHaveValue("Draft being reviewed");
   expect(screen.getByRole("button", { name: "Create partial submission" })).toBeDisabled();
 });
+
+
+it.each(['CREATED', 'EXISTING'])('flags a carrier-declined %s submission for review', async status => {
+  h.list.mockResolvedValue({ data: [{ ...job, status, submissionId: 'declined', submissionStatus: ' Declined ' }] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('1');
+  expect(within(summary).getByText('Review Honeycomb’s declined response before revising the application or choosing another carrier.')).toBeVisible();
+  expect(within(summary).queryByText(/Record the carrier's quote/)).not.toBeInTheDocument();
+  const card = screen.getByRole('article', { name: `Submission effective ${job.effectiveDate}` });
+  expect(within(card).getByText('Declined by Honeycomb')).toBeVisible();
+  expect(within(card).queryByText(/Complete and review the remaining application/)).not.toBeInTheDocument();
+  expect(within(card).getByText(/Review Honeycomb’s declined response/)).toBeVisible();
+  expect(within(card).getByRole('link', { name: /Open in Honeycomb/ })).toHaveAttribute('href', 'https://staging-falcon.honeycombinsurance.com/quotes/declined');
+  expect(h.start).not.toHaveBeenCalled();
+});
+
+it('counts each request needing review once and prioritizes unconfirmed outcomes', async () => {
+  h.list.mockResolvedValue({ data: [
+    { ...job, id: 'declined', status: 'CREATED', submissionStatus: 'declined' },
+    { ...job, id: 'rejected', status: 'REJECTED', submissionStatus: 'declined' },
+    { ...job, id: 'unknown', status: 'UNKNOWN' },
+    { ...job, id: 'incomplete', status: 'CREATED', submissionStatus: 'incomplete' },
+  ] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Saved requests').parentElement).toHaveTextContent('4');
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('3');
+  expect(within(summary).getByText('Check Honeycomb before retrying requests with an unconfirmed outcome.')).toBeVisible();
+  expect(h.start).not.toHaveBeenCalled();
+});

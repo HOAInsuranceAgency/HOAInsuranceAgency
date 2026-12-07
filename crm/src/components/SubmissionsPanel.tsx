@@ -19,6 +19,8 @@ import "./SubmissionsPanel.css";
 type Submission = Schema["HoneycombSubmission"]["type"];
 type Estimate = Schema["HoneycombEstimate"]["type"];
 const labels: Record<string, string> = { PENDING: "Queued", RUNNING: "Creating submission…", CREATED: "Created", EXISTING: "Existing submission linked", REJECTED: "Needs correction", UNKNOWN: "Check Honeycomb before retrying" };
+const declinedByCarrier = (record: Submission) => record.submissionStatus?.trim().toLowerCase() === "declined";
+const declinedGuidance = "Review Honeycomb’s declined response before revising the application or choosing another carrier.";
 const pretty = (value: string) => { try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; } };
 export function initialDetails(account: Account): SubmissionDetails {
   const date = account.currentPolicyExpiration;
@@ -77,8 +79,8 @@ function SubmissionsPanelContent({ account, initialEstimateId }: { account: Acco
     {resource.loaded && resource.data && !resource.error && !resource.refreshError && <RecordTabStatus label="Submission work summary" metrics={[
       {label:"Saved requests",value:records.length},
       {label:"Processing",value:records.filter(r=>['PENDING','RUNNING'].includes(submissionStatus(r))).length},
-      {label:"Need review",value:records.filter(r=>['REJECTED','UNKNOWN'].includes(submissionStatus(r))).length,attention:true},
-    ]}>{!resource.data.enabled ? "Review any saved requests below. New Honeycomb submissions are unavailable until an administrator enables this integration." : account.type !== 'ASSOCIATION' ? "This submission workflow supports association accounts. Review the account type before starting a request." : records.some(r=>submissionStatus(r)==='UNKNOWN') ? "Check Honeycomb before retrying requests with an unconfirmed outcome." : records.some(r=>submissionStatus(r)==='REJECTED') ? "Review the carrier response and correct the flagged submission before retrying." : pending ? "Requests are processing. Review the history below for the latest saved outcome." : records.length ? "Open the linked submission to complete the application in Honeycomb. Record the carrier's quote in Quotes when received." : "Review the property details, create a partial submission, then complete the application in Honeycomb."}</RecordTabStatus>}
+      {label:"Need review",value:records.filter(r=>declinedByCarrier(r) || ['REJECTED','UNKNOWN'].includes(submissionStatus(r))).length,attention:true},
+    ]}>{!resource.data.enabled ? "Review any saved requests below. New Honeycomb submissions are unavailable until an administrator enables this integration." : account.type !== 'ASSOCIATION' ? "This submission workflow supports association accounts. Review the account type before starting a request." : records.some(r=>submissionStatus(r)==='UNKNOWN') ? "Check Honeycomb before retrying requests with an unconfirmed outcome." : records.some(declinedByCarrier) ? declinedGuidance : records.some(r=>submissionStatus(r)==='REJECTED') ? "Review the carrier response and correct the flagged submission before retrying." : pending ? "Requests are processing. Review the history below for the latest saved outcome." : records.length ? "Open the linked submission to complete the application in Honeycomb. Record the carrier's quote in Quotes when received." : "Review the property details, create a partial submission, then complete the application in Honeycomb."}</RecordTabStatus>}
     <p className="hc-notice">{resource.data?.environment === "staging" && "Staging · For testing. "}Partial submissions stay on this account; they do not create a bindable quote or change a Lead to a Client.</p>
     {(resource.error || resource.refreshError) && <p role="alert" className="error-text">{resource.error || resource.refreshError} <Button variant="secondary"  onClick={() => void resource.refetch()}>Retry submissions</Button></p>}
     {!resource.loaded && <p role="status">Loading submissions…</p>}
@@ -152,12 +154,12 @@ function SubmissionCard({ record, enabled, refresh, onRetry, environment }: { re
   const permissions = useAccountPermissions();
   const status = submissionStatus(record), pending = ["PENDING", "RUNNING"].includes(status);
   const link = record.submissionId ? portalUrl(record.submissionId, environment) : undefined;
-  const declined = record.submissionStatus?.toLowerCase() === "declined";
+  const declined = declinedByCarrier(record);
   return <article className="card hc-submission" aria-label={`Submission effective ${record.effectiveDate}`}>
     <div className="hc-heading"><h3>Effective {record.effectiveDate}</h3><span className={`badge ${declined ? "red" : pending ? "blue" : status === "UNKNOWN" || status === "REJECTED" ? "amber" : "green"}`} role={pending ? "status" : undefined}>{declined ? "Declined by Honeycomb" : labels[status] ?? status}</span></div>
     <p className="small muted">Requested {new Date(record.requestedAt).toLocaleString()} · Attempt {record.attempt}{record.estimationId ? ` · Estimate ${record.estimationId}` : ""}</p>
     {pending && <p role="status">{status === "PENDING" ? "Your request is saved and waiting to be processed." : "Honeycomb is creating the partial submission. This may take about a minute."} You can leave this tab and return.</p>}
-    {link && <><p><strong>Honeycomb status: {record.submissionStatus}</strong>{record.readableSubmissionId ? ` · ${record.readableSubmissionId}` : ""}</p><p><ButtonLink variant="secondary"  href={link} target="_blank" rel="noopener noreferrer">Open in Honeycomb ↗</ButtonLink></p><p className="small muted">Complete and review the remaining application in Honeycomb. Status shown here is from creation or manual review.</p></>}
+    {link && <><p><strong>Honeycomb status: {record.submissionStatus}</strong>{record.readableSubmissionId ? ` · ${record.readableSubmissionId}` : ""}</p><p><ButtonLink variant="secondary"  href={link} target="_blank" rel="noopener noreferrer">Open in Honeycomb ↗</ButtonLink></p><p className="small muted">{declined ? declinedGuidance : "Complete and review the remaining application in Honeycomb."} Status shown here is from creation or manual review.</p></>}
     {status === "REJECTED" && <><p>Honeycomb did not create this submission. Review the response and correct the details before retrying.</p>{enabled && record.attempt < 5 && <Button variant="secondary"  onClick={onRetry}>Review and retry</Button>}</>}
     {status === "UNKNOWN" && <><p>Honeycomb may have created this submission. Check the Honeycomb portal or confirm with Honeycomb before recording an outcome below.</p>{enabled && permissions.assigned && <Recovery record={record} refresh={refresh} />}</>}
     {record.issue && <p className="small muted">Result: {record.issue}</p>}
