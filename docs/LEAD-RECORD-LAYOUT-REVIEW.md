@@ -1,6 +1,6 @@
 # Lead record layout and tabs — local review
 
-Prepared December 7, 2026. Local branch: `codex/lead-record-layout`. Nothing has been pushed, merged, or deployed for this slice.
+Reviewed locally December 7, 2026 on `codex/lead-record-layout`. Publication branch: `codex/lead-record-layout-pr`, containing only this layout slice above #229. The local review branch and full batch remain unchanged. No merge or deployment is authorized.
 
 ## Review locally
 
@@ -33,7 +33,8 @@ Excluded: suggested carriers, new quote/package comparison, proposal templates, 
 - #221 changes mounted-state hooks in existing editing components, including QuotesPanel and ExtractionPanel. Those component implementations are not modified in this slice.
 - #222 affects shared workflow helpers and #200 affects blog content; neither overlaps this layout slice.
 - A final recheck also found #232 (Front authentication diagnostics). Its provider, diagnostic-test, and Sentry documentation files do not overlap this slice. Main and #229 remain at the hashes above.
-- Before any later push, recheck main and #229. Once #229 is merged, move only the layout commit onto updated main and rerun the relevant checks. Do not open a main-targeted PR containing the duplicated dependency commits.
+- For publication, #229 remains open at the hash above. The PR branch starts directly at its actual head and contains only the approved layout changes plus these publication notes. Its PR targets `codex/lead-status-header` to keep the review diff focused. The original local preview retains latest-main compatibility changes.
+- Merge sequencing: wait for #229, then move only this slice onto updated main, retarget the PR to main, and rerun checks. Do not merge this PR into the dependency branch or deploy it as part of this publication step.
 
 ## Preservation
 
@@ -41,4 +42,4 @@ The root checkout, full sales-workflow batch, lead-status/header worktree, and l
 
 ## Validation
 
-87 targeted checks pass across record layout/routing/assignment, prior coverage, losses, submissions, shared tabs, and shared-control architecture. Browser checks cover desktop and narrow layouts, the joined frame, disclosure visibility, keyboard navigation, and read-only access. The CRM production build, all 12 fictional preview builds, and module-boundary checks pass. The production build reports the existing large-bundle advisory. Remote CI has not run because this branch has not been pushed.
+87 targeted checks pass across record layout/routing/assignment, prior coverage, losses, submissions, shared tabs, and shared-control architecture. Browser checks cover desktop and narrow layouts, the joined frame, disclosure visibility, keyboard navigation, and read-only access. The CRM production build, all 12 fictional preview builds, and module-boundary checks pass. The production build reports the existing large-bundle advisory. These local checks are repeated on the publication branch; remote CI is tracked on the PR after publication.
