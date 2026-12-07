@@ -3360,3 +3360,30 @@ describe('salesperson access settings', () => {
     expect([...h.records.values()].filter(row=>row.kind==='ACCESS_SETTINGS')).toHaveLength(0);
   });
 });
+
+describe('lead status during migration holds', () => {
+  it.each(['HOA_MIGRATION_PREVIEW', 'HOA_MIGRATION_BUSINESS_HELD'])('allows status reads but no status writes under %s', async flag => {
+    const original = await lead();
+    const workflow = await save(row('WORKFLOW', original.id, { ...original.data, leadProgress: 'SUBMITTED' }, { accountId: 'a1', previous: original }), original);
+    const snooze = await save(row('LEAD_SNOOZE', 'lead-snooze:a1', { accountId: 'a1', followUpOn: '2027-02-01', updatedBy: 'brian' }, { accountId: 'a1' }));
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    const identity = { sub: 'brian', groups: ['PRODUCER'] } as never;
+    const before = structuredClone([...h.records.entries()]);
+    const transactions = h.transactions.length;
+    const previous = process.env[flag];
+    process.env[flag] = 'true';
+    try {
+      const result = await handler({ identity, arguments: { readOperation: 'leadProgress', input: { accountId: 'a1' } } });
+      expect(result).toMatchObject({ ok: true, workflow: { accountId: 'a1', leadProgress: 'SUBMITTED', version: workflow.version }, snooze: { version: snooze.version, followUpOn: '2027-02-01' } });
+      for (const transport of ['operation', 'readOperation']) {
+        expect(await handler({ identity, arguments: { [transport]: 'saveLeadProgress', input: { accountId: 'a1', leadProgress: 'CONTACTED', version: workflow.version } } })).toMatchObject({ ok: false, error: expect.stringContaining('disabled in this migration preview') });
+      }
+      expect(h.transactions).toHaveLength(transactions);
+      expect([...h.records.entries()]).toEqual(before);
+      expect(h.front).not.toHaveBeenCalled();
+      expect(h.dialpad).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+    }
+  });
+});

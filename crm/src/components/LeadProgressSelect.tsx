@@ -75,7 +75,7 @@ export default function LeadProgressSelect({ accountId, onNavigate, onSnoozeChan
       {Object.entries(LEAD_PROGRESS_LABELS).map(([value, label]) => <option key={value} value={value} disabled={value === 'BOUND'}>{label}</option>)}
     </Select></label>
     {inactive && progress !== 'BOUND' && <p className="muted small">Reopen this lead before changing its sales status.</p>}
-    {onNavigate && resource.loaded && !readError && !inactive && <div className="lead-next-action"><Button variant="link" onClick={() => onNavigate(nextActions[progress].tab)}>{nextActions[progress].label}</Button></div>}
+    {onNavigate && resource.loaded && !readError && !inactive && <div className="lead-next-action"><Button variant="link" controlSize="compact" onClick={() => onNavigate(nextActions[progress].tab)}>{nextActions[progress].label}</Button></div>}
     {!draft && <SaveStatus {...status.status} />}
     {readError && <p role="alert">{readError}</p>}
     {!draft && (readError || status.status.state === 'error') && <Button variant="link" onClick={() => void refresh()}>Refresh lead status</Button>}

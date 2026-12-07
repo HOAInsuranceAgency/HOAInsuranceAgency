@@ -24,7 +24,7 @@
 .lead-workspace-facts .account-lead-progress { padding: 0; margin: 0; border: 0; box-shadow: none; }
 .lead-workspace-facts .account-lead-progress label { font-size: 11px; }
 .lead-next-action { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.lead-next-action .ui-button { padding: 0; min-height: 24px; text-align: left; }
+.lead-next-action .ui-button { text-align: left; }
 .preview-modal.lead-status-dialog { width: min(480px, calc(100vw - 32px)); height: auto; max-height: 90vh; }
 .lead-status-form { padding: 20px; display: grid; gap: 16px; }
 .lead-status-form p { margin: 0; }
