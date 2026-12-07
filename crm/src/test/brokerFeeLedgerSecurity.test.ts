@@ -1,6 +1,15 @@
 import { receiptEarnings } from '../../../shared/commissionExceptions';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// Hosting runs this suite with real monitoring configuration. Keep the real
+// business handlers and isolate telemetry before their imports are evaluated.
+vi.mock('../../amplify/functions/monitoring', () => ({
+  captureHandledFailure: vi.fn(),
+  monitorHandler: <T,>(handler: T) => handler,
+  communicationHealthSentryTarget: vi.fn(() => undefined),
+  markRepeatedCommunicationHealthError: vi.fn(),
+}));
+import { captureHandledFailure } from '../../amplify/functions/monitoring';
 import { commissionPolicy, line, statement } from './commissionFixtures';
 import { payrollPreview } from '../../../shared/commissionPayroll';
 import { brokerFeeBalances } from '../lib/brokerFeeReporting';
@@ -52,6 +61,15 @@ import { saveJurisdiction } from '../../amplify/functions/broker-fees/settings';
 import { handler } from '../../amplify/functions/broker-fees/handler';
 import { handler as commissionAction } from '../../amplify/functions/commissions/handler';
 import { AccountAccess } from '../../amplify/functions/crm-access/access';
+
+it.each(['ServiceUnavailableException', 'Unauthorized'])('preserves the real handler error contract for %s behind the telemetry boundary', async name => {
+  const error = Object.assign(new Error('Synthetic session failure'), { name });
+  h.session.mockRejectedValueOnce(error);
+  const result = await handler({ fieldName: 'brokerFeeAction', arguments: { input: { op: 'status', accountId: 'a' } }, ...owner });
+  expect(result).toEqual({ ok: false, error: 'This broker fee request could not be completed. Please retry.' });
+  if (name === 'ServiceUnavailableException') expect(captureHandledFailure).toHaveBeenCalledExactlyOnceWith(error);
+  else expect(captureHandledFailure).not.toHaveBeenCalled();
+});
 
 const clone = <T,>(value: T): T => structuredClone(value);
 const owner = { identity: { sub: 'owner', groups: ['OWNER'] }, request: { headers: { 'x-crm-role': 'OWNER' } } };
