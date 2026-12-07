@@ -1,5 +1,5 @@
 import { invalidateLiveUpdates } from "../test/liveUpdates";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { Profiler } from 'react';
 import type { Account } from "../lib/client";
@@ -15,6 +15,20 @@ beforeEach(() => {
   h.start.mockImplementation(async () => { h.list.mockResolvedValue({ data: [job] }); return { data: JSON.stringify({ ok: true, id: "job", status: "PENDING" }) }; }); h.resolve.mockResolvedValue({ data: { ok: true } });
 });
 afterEach(() => vi.useRealTimers());
+it('shows the review step for an unconfirmed submission instead of suggesting a new request', async () => {
+  h.list.mockResolvedValue({ data: [{ ...job, status: 'UNKNOWN' }] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Check Honeycomb before retrying requests with an unconfirmed outcome.')).toBeVisible();
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('1');
+});
+it('withholds summary counts when the history read fails', async () => {
+  h.list.mockRejectedValue(new Error('History unavailable'));
+  render(<SubmissionsPanel account={account} />);
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('region', { name: 'Submission work summary' })).not.toBeInTheDocument();
+  expect(screen.queryByText('No submission requests recorded yet.')).not.toBeInTheDocument();
+});
 it('preserves an explicit open made before the initial history effect finishes', async () => {
   h.list.mockResolvedValue({ data: [{ ...job, status: 'CREATED', submissionId: 'existing' }] });
   let opened = false;

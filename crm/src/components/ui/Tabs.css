@@ -38,3 +38,43 @@
 .ui-tabs > .ui-tabs__tab:hover:not(:disabled) { color: var(--accent-dark); }
 .ui-tabs > .ui-tabs__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .ui-tabs > .ui-tabs__tab:disabled { opacity: .5; cursor: not-allowed; }
+
+.ui-tabs[data-variant="workspace"] {
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px 0;
+  background: #f6f8fb;
+  border-radius: 10px 10px 0 0;
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--border);
+  scrollbar-width: thin;
+}
+.ui-tabs[data-variant="workspace"] > .ui-tabs__tab {
+  position: relative;
+  min-height: 46px;
+  padding: 11px 15px 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 7px 7px 0 0;
+  color: #536781;
+  font-size: 13px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ui-tabs[data-variant="workspace"] > .ui-tabs__tab:hover:not(:disabled):not([aria-selected='true']) {
+  color: var(--navy);
+  background: #eaf0f7;
+}
+.ui-tabs[data-variant="workspace"] > .ui-tabs__tab[aria-selected='true'] {
+  color: var(--navy);
+  background: var(--panel, #fff);
+  border-color: var(--border);
+  box-shadow: inset 0 3px 0 #d3ac5a;
+}
+
+@media (max-width: 700px) {
+  .ui-tabs[data-variant="workspace"] { padding: 7px 7px 0; gap: 2px; }
+  .ui-tabs[data-variant="workspace"] > .ui-tabs__tab { padding: 10px 13px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-tabs[data-variant="workspace"] > .ui-tabs__tab { transition: none; }
+}

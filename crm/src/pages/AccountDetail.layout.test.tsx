@@ -206,18 +206,22 @@ describe("lead salesperson on Overview", () => {
 describe("account underwriting layout", () => {
   it("keeps general property details and photos on Overview and moves the four coverage sections to their own tab", async () => {
     renderAccount();
-    expect(await screen.findByRole("heading", { name: "Property basics" })).toBeVisible();
+    await screen.findByRole("heading", { name: "Overview information" });
+    fireEvent.click(screen.getByText("Property details"));
+    expect(screen.getByRole("heading", { name: "Property basics" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Site photos & plans" })).toBeVisible();
     for (const name of coverageHeadings) expect(screen.queryByRole("heading", { name })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Property & coverage" }));
     expect(screen.getByLabelText("Current location")).toHaveTextContent("/accounts/alpha?tab=property");
+    for (const section of ["Blanket coverage", "General liability application", "Directors & officers application"]) fireEvent.click(screen.getByText(section));
     for (const name of coverageHeadings) expect(screen.getByRole("heading", { name })).toBeVisible();
     expect(screen.getByLabelText("Buildings draft")).toHaveValue("alpha");
     expect(screen.queryByRole("heading", { name: "Property basics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Site photos & plans" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(screen.getByText("Property details"));
     expect(screen.getByRole("heading", { name: "Property basics" })).toBeVisible();
     for (const name of coverageHeadings) expect(screen.queryByRole("heading", { name })).toBeNull();
   });
@@ -295,4 +299,18 @@ describe("account communications in Activity", () => {
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Account communications" })).not.toBeInTheDocument();
   });
+});
+
+it("keeps a property draft when its section is collapsed and reopened", async () => {
+  renderAccount();
+  await screen.findByRole("heading", { name: "Overview information" });
+  const disclosure = screen.getByText("Property details");
+  fireEvent.click(disclosure);
+  const draft = screen.getByLabelText("Property basics draft");
+  fireEvent.change(draft, { target: { value: "Unsaved property correction" } });
+  fireEvent.click(disclosure);
+  expect(draft).not.toBeVisible();
+  fireEvent.click(disclosure);
+  expect(draft).toBeVisible();
+  expect(draft).toHaveValue("Unsaved property correction");
 });

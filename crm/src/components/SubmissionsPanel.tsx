@@ -1,3 +1,4 @@
+import RecordTabStatus from "./RecordTabStatus";
 import { useAccountPermissions } from './AccountPermissions';
 import { Button, ButtonLink } from "./ui/Button";
 import { readSubmissionSettings, startCarrierSubmission, resolveCarrierSubmission } from '../lib/carrierSubmissions';
@@ -73,6 +74,11 @@ function SubmissionsPanelContent({ account, initialEstimateId }: { account: Acco
     <div className="hc-heading"><div><h2>Submissions</h2><p className="muted">Create a Honeycomb partial submission, then finish it in the carrier portal.</p></div>
       {resource.data?.enabled && account.type === "ASSOCIATION" && <Button variant="primary" disabled={!permissions.edit} onClick={() => { setRetry(undefined); setOpen(true); }}>New submission</Button>}
     </div>
+    {resource.loaded && resource.data && !resource.error && !resource.refreshError && <RecordTabStatus label="Submission work summary" metrics={[
+      {label:"Saved requests",value:records.length},
+      {label:"Processing",value:records.filter(r=>['PENDING','RUNNING'].includes(submissionStatus(r))).length},
+      {label:"Need review",value:records.filter(r=>['REJECTED','UNKNOWN'].includes(submissionStatus(r))).length,attention:true},
+    ]}>{!resource.data.enabled ? "Review any saved requests below. New Honeycomb submissions are unavailable until an administrator enables this integration." : account.type !== 'ASSOCIATION' ? "This submission workflow supports association accounts. Review the account type before starting a request." : records.some(r=>submissionStatus(r)==='UNKNOWN') ? "Check Honeycomb before retrying requests with an unconfirmed outcome." : records.some(r=>submissionStatus(r)==='REJECTED') ? "Review the carrier response and correct the flagged submission before retrying." : pending ? "Requests are processing. Review the history below for the latest saved outcome." : records.length ? "Open the linked submission to complete the application in Honeycomb. Record the carrier's quote in Quotes when received." : "Review the property details, create a partial submission, then complete the application in Honeycomb."}</RecordTabStatus>}
     <p className="hc-notice">{resource.data?.environment === "staging" && "Staging · For testing. "}Partial submissions stay on this account; they do not create a bindable quote or change a Lead to a Client.</p>
     {(resource.error || resource.refreshError) && <p role="alert" className="error-text">{resource.error || resource.refreshError} <Button variant="secondary"  onClick={() => void resource.refetch()}>Retry submissions</Button></p>}
     {!resource.loaded && <p role="status">Loading submissions…</p>}
@@ -84,8 +90,9 @@ function SubmissionsPanelContent({ account, initialEstimateId }: { account: Acco
       onQueued={id => { setQueuedId(id); setOpen(false); setRetry(undefined); void resource.refetch(); }} />}
     {queuedId && !records.some(r => r.id === queuedId) && <p role="status">Request saved. Loading its status… <Button variant="secondary"  onClick={() => void resource.refetch()}>Check status</Button></p>}
     {resource.loaded && <div className="hc-heading"><h3>Submission history</h3></div>}
-    {records.map(record => <SubmissionCard key={record.id} record={record} environment={resource.data?.environment} enabled={resource.data?.enabled === true && permissions.edit} refresh={resource.refetch}
-      onRetry={() => { setRetry(record); setOpen(true); }} />)}
+    {resource.loaded && !resource.error && !records.length && <p className="muted small">No submission requests recorded yet.</p>}
+    <div className="hc-history">{records.map(record => <SubmissionCard key={record.id} record={record} environment={resource.data?.environment} enabled={resource.data?.enabled === true && permissions.edit} refresh={resource.refetch}
+      onRetry={() => { setRetry(record); setOpen(true); }} />)}</div>
   </section>;
 }
 function Composer({ account, estimates, records, retry, initialEstimateId, onCancel, onQueued, blocked, staging }: {
