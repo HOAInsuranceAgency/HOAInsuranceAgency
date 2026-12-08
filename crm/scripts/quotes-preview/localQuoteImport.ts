@@ -23,7 +23,7 @@ export function createLocalQuoteImport(env:{rows:(name:string)=>Row[];source:(pa
   if(!env.rows('Carrier').some(c=>c.id===values.carrierId))throw new Error('Choose an available carrier.');
   const priorReview=history.find(r=>r.documentId===doc.id&&r.sourceVersion===sourceVersion&&r.offer.id===offer.id);
   const fingerprint=JSON.stringify({values,components:offer.includedComponentIds,revision:input.revisionQuoteId??null});
-  if(priorReview){if(priorReview.fingerprint!==fingerprint)throw new Error('This offer was already saved with different values. Edit the saved quote.');return {quoteId:priorReview.quoteId};}
+  if(priorReview){if(priorReview.fingerprint!==fingerprint)throw new Error('This offer was already saved with different values. Edit the saved quote.');if(!env.rows('Quote').some(q=>q.id===priorReview.quoteId&&q.accountId===input.accountId))throw new Error('The previously imported quote was deleted or is unavailable. Upload the PDF again to review it as a new import.');return {quoteId:priorReview.quoteId};}
   const quotes=env.rows('Quote'),original=input.revisionQuoteId?quotes.find(q=>q.id===input.revisionQuoteId&&q.accountId===input.accountId):undefined;
   if(input.revisionQuoteId&&(!original||original.status==='BOUND'||original.ipfsRegisteredPolicyId||original.updatedAt!==input.quoteVersion))throw new Error('Refresh and select a current unbound quote.');
   if(original&&(original.bindAuthorizedAt||Number(original.brokerFee)>0||usesIpfs(original)||env.rows('Invoice').some(i=>i.quoteId===original.id)||env.rows('PfLoan').some(i=>i.quoteId===original.id)))throw new Error('This quote has authorization or billing history. Save a new alternative.');
