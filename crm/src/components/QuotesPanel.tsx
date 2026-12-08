@@ -13,7 +13,8 @@ import { Button } from "./ui/Button";
 import { Table } from "./ui/Table";
 import { Select } from "./ui/Select";
 import { Input } from "./ui/Input";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useMounted } from "../lib/useMounted";
 import QuotePackages from "./QuotePackages";
 import "./QuotesPanel.css";
 import { packageTerms } from '../../../shared/quotePackages';
@@ -595,8 +596,7 @@ function BindForm({
   const currentFeeSigned = Boolean(feeStatus.data?.signedAt && feeStatus.data.amountCents === brokerFeeCents(quote.brokerFee) && feeStatus.data.terms === authorizedQuoteTerms(quote));
   const ipfsReady = !ipfs || Boolean(ipfsAgreementRef.trim() && ipfsConfirmation === ipfsKey && (!hasBrokerFee || currentFeeSigned));
   const bindLock = useRef(false);
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useMounted();
 
   // A quote must carry real terms before it can become a policy.
   const blockers = [

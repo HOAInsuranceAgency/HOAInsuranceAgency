@@ -1,16 +1,16 @@
 # Carrier work and quotes: items 15–20
 
-Local review candidate, prepared December 8, 2026. Nothing has been pushed, merged or deployed.
+Review candidate, prepared December 8, 2026. Publishing authorized after local review; no merge or deployment is authorized.
 
 ## Candidate and baseline
 
 - Branch: `codex/carrier-quotes-review`
 - Worktree: `.worktrees/carrier-quotes-pr`
-- Base: current fetched `origin/main`, `7c04312646f6e1189c1ce0baa0cea88f5fb98b71`.
+- Base refreshed before publication: `origin/main` at `20aa447` (#240), including the previous review baseline `7c04312646f6e1189c1ce0baa0cea88f5fb98b71`.
 - #229 and #211 are merged into main. #237 is merged into the separate staging release branch; its infrastructure configuration is not copied into this candidate.
 - Latest main includes #238's package broker-fee changes. This candidate preserves its ledger and reconciliation protections. PDF revisions cannot overwrite a quote supporting a package fee; both the preflight and transaction check the source ledger.
-- Open #221 overlaps `CoverageForm.tsx` and `QuotesPanel.tsx`. Its mounted-state cleanup is not included here. Recheck that overlap before pushing or merging either branch.
-- Open #236, #240, #241, #222 and #200 had no direct changed-file overlap when checked. #236's public upload checksum work is separate from this account-document workflow.
+- Open #221 targets `staging` and overlaps `CoverageForm.tsx` and `QuotesPanel.tsx`. The quote-list binding form now uses the same `useMounted` helper. Main's newer `CoverageForm` already delegates pending-save and mounted-state protection to `useSaveStatus`; retain that implementation when reconciling #221 rather than restoring its older form. The other five files from #221 are outside this PR.
+- #240 is now merged into main and #241 into the retained staging release branch. #236's public upload checksum work is separate from this account-document workflow.
 
 ## Included checklist
 
