@@ -20,12 +20,12 @@ export default function PackageBrokerFees({accountId}:{accountId:string}) {
       packageFeeRequest({op:'packageList',accountId}),
       listAllPages(nextToken=>client.models.Quote.list({filter:{accountId:{eq:accountId}},nextToken,selectionSet:['id','status','lines','effectiveDate']})),
       listAllPages(nextToken=>client.models.Policy.list({filter:{accountId:{eq:accountId}},nextToken,selectionSet:['id','quoteId','policyNumber','lines','effectiveDate']})),
-      listAllPages(nextToken=>client.models.Document.list({filter:{entityId:{eq:accountId}},nextToken,selectionSet:['id','name']})),
+      listAllPages(nextToken=>client.models.Document.listDocumentByEntityId({entityId:accountId},{filter:{entityType:{eq:'ACCOUNT'}},nextToken,selectionSet:['id','name','s3Key']})),
     ]);
     const boundQuotes=new Set(policies.map(p=>p.quoteId).filter(Boolean));
     const sources=[...policies.map(p=>({key:`P:${p.id}`,label:`Policy · ${p.policyNumber??(p.lines??[]).join(', ')} · ${p.effectiveDate??''}`})),
       ...quotes.filter(q=>!boundQuotes.has(q.id)).map(q=>({key:`Q:${q.id}`,label:`${q.status} · ${(q.lines??[]).join(', ')} · ${q.effectiveDate??''}`}))];
-    return {...result,sources,documents:documents.map(d=>({id:d.id,name:d.name}))};
+    return {...result,sources,documents:documents.filter(d=>d.s3Key&&d.s3Key!=='pending').map(d=>({id:d.id,name:d.name}))};
   },[accountId],{live:true,errorMessage:'Could not load package broker fees.'});
   const [editor,setEditor]=useState<Editor|null>(null),[receipt,setReceipt]=useState<{fee:PackageFeeView;kind:string;amount:string;receivedOn:string;reference:string;documentId:string}|null>(null);
   const [error,setError]=useState(''),[saving,setSaving]=useState(false);const busy=useRef(false);

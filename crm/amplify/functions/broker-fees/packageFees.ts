@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { activeRole, type RoleRequest } from '../crm-access/active-role';
 import { AccountAccess } from '../crm-access/access';
 import { activeTeamUserCheck } from '../crm-access/user-status';
 import { id, type Identity } from '../crm-access/policy';
-import { collectCompletePages } from '../storage/pages';
 import { clientChargeTotals } from '../../../../shared/clientCharges';
 import { assertPackageSources, packageFeeAmount, packageFeeDate, packageFeeView, type PackageBrokerFee, type PackageFeeSource } from '../../../../shared/packageBrokerFees';
-import { db, table, getRow, getModel, getFee, feePut, transact, versionCheck, modelTable, type Write } from './store';
+import { table, getRow, getModel, getFee, feePut, transact, versionCheck, modelTable, type Write } from './store';
+import { packageFeeViews } from './packageFeeReads';
+export { packageFeeViews } from './packageFeeReads';
 
 const text = (value: unknown, max = 300) => typeof value === 'string' && value.trim().length <= max ? value.trim() : '';
 const sourceIds = (value: unknown): string[] => {
@@ -30,22 +30,10 @@ async function sources(fee: Pick<PackageBrokerFee,'quoteIds'|'policyIds'|'accoun
   }
   return rows;
 }
-export async function packageFeeRows(accountId?: string): Promise<PackageBrokerFee[]> {
-  return collectCompletePages<PackageBrokerFee>(async cursor => {
-    const result = await db.send(new QueryCommand({TableName:table(),IndexName:accountId?'account':'kind',
-      KeyConditionExpression:accountId?'accountId = :key':'#kind = :key',
-      ...(accountId?{}:{ExpressionAttributeNames:{'#kind':'kind'}}),
-      ExpressionAttributeValues:{':key':accountId??'PACKAGE_FEE'},ExclusiveStartKey:cursor,Limit:100}));
-    return { items:(result.Items??[]).filter(row=>row.kind==='PACKAGE_FEE') as PackageBrokerFee[],next:result.LastEvaluatedKey };
-  },{maxPages:100,maxRows:5000,error:()=>new Error('Package fees could not be loaded completely.')});
-}
-export async function packageFeeViews(accountId?: string) {
-  const fees = await packageFeeRows(accountId);
-  return Promise.all(fees.map(async fee => packageFeeView(fee,(await sources(fee)).filter(s=>s.model==='Quote').map(s=>s.row))));
-}
 async function evidence(accountId: string, documentId: string) {
   const doc = documentId && await getModel<Record<string,unknown>>('Document',documentId);
   if (!doc || doc.entityType !== 'ACCOUNT' || doc.entityId !== accountId || doc.accountId != null && doc.accountId !== accountId) throw new Error('Select a supporting document attached to this account.');
+  if(typeof doc.s3Key!=='string'||!doc.s3Key.trim()||doc.s3Key==='pending')throw new Error('Wait for the evidence file upload to finish before saving.');
   return versionCheck(modelTable('Document'),doc as {id:string;updatedAt:string});
 }
 function retainDocument(documentId:string):Write {
@@ -63,14 +51,17 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
   const account=await access.requireRecord('Account',accountId);
   if(input.op==='packageList')return {ok:true,packages:await packageFeeViews(accountId)};
   if(!['ADMIN','OWNER'].includes(role??''))throw new Error('Only administrators can reconcile package broker fees.');
-  const actor=event.identity!.sub!,now=new Date().toISOString();
+  const actor=event.identity!.sub!;
+  const accountTime=Date.parse(String(account.updatedAt));
+  if(!Number.isFinite(accountTime))throw new Error('Refresh the account before saving package fees.');
+  const now=new Date(Math.max(Date.now(),accountTime+1)).toISOString();
   const feeId=text(input.id,100);
   if(!/^package-fee:[a-zA-Z0-9_-]{1,70}$/.test(feeId))throw new Error('Use a valid package fee identifier.');
   const previous=await getRow<PackageBrokerFee>(feeId);
   if(previous && (previous.kind!=='PACKAGE_FEE'||previous.accountId!==accountId))throw new Error('Package fee belongs to another account.');
   if(input.version!==(previous?.version??0))throw new Error('Package fee changed. Refresh before saving.');
   const checks:Write[]=[activeTeamUserCheck(actor)];
-  checks.push({Update:{TableName:modelTable('Account'),Key:{id:accountId},UpdateExpression:'SET brokerFeeHistory = :yes',ConditionExpression:'updatedAt = :old',ExpressionAttributeValues:{':yes':true,':old':account.updatedAt}}});
+  checks.push({Update:{TableName:modelTable('Account'),Key:{id:accountId},UpdateExpression:'SET brokerFeeHistory = :yes, updatedAt = :now, lastWriteBy = :actor',ConditionExpression:'updatedAt = :old',ExpressionAttributeValues:{':yes':true,':old':account.updatedAt,':now':now,':actor':actor}}});
   checks.push({ConditionCheck:{TableName:modelTable('Communication'),Key:{id:`deleted-account:${accountId}`},ConditionExpression:'attribute_not_exists(id)'}});
   let next:PackageBrokerFee;
   if(input.op==='savePackage') {
@@ -123,7 +114,7 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
     checks.push(await evidence(accountId,documentId),retainDocument(documentId));
     const receiptId='package-fee-receipt:'+createHash('sha256').update(JSON.stringify([accountId,reference.toLowerCase()])).digest('hex');
     checks.push({Put:{TableName:table(),Item:{id:receiptId,kind:'PACKAGE_FEE_RECEIPT',accountId,feeId},ConditionExpression:'attribute_not_exists(id)'}});
-    if(previous.receipts.length>=200)throw new Error('This package has reached its receipt history limit.');
+    if(previous.receipts.length>=100)throw new Error('This package has reached its receipt history limit.');
     const receivedOn=packageFeeDate(input.receivedOn);
     if(receivedOn>now.slice(0,10))throw new Error('A future payment cannot be recorded as received.');
     next={...previous,version:previous.version+1,updatedAt:now,updatedBy:actor,receipts:[...previous.receipts,{id:randomUUID(),kind:kind as 'RECEIPT'|'REFUND',amountCents,reference,documentId,receivedOn,actor,recordedAt:now}]};

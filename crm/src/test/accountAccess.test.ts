@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fileHead = vi.hoisted(() => vi.fn());
 vi.mock('../../amplify/functions/crm-access/file-signing', () => ({ fileClient: () => ({ send: fileHead }) }));
 const issuedFees = vi.hoisted(() => new Map<string, { issuedInvoiceIds: string[] }>());
+const packageEvidence = vi.hoisted(() => new Set<string>());
 vi.mock("../../amplify/functions/broker-fees/store", async original => ({
   ...await original<typeof import("../../amplify/functions/broker-fees/store")>(),
   getFee: async (quoteId: string) => issuedFees.get(quoteId),
+  getRow: async (key:string) => packageEvidence.has(key)?{id:key}:undefined,
   accountModels: async (model:string,accountId:string)=>Object.entries(records).filter(([key,row])=>key.startsWith(`${model}:`)&&row.accountId===accountId).map(([,row])=>row),
   db:{send:async(command:{input:{ExpressionAttributeValues:Record<string,unknown>}})=>({Items:Object.entries(records).filter(([key,row])=>key.startsWith('InvoiceLine:')&&row.invoiceId===command.input.ExpressionAttributeValues[':invoice']).map(([,row])=>({id:row.id}))})},
 }));
@@ -20,6 +22,7 @@ const admin = () => new AccountAccess({ sub: "admin", groups: ["ADMIN"] }, reade
 beforeEach(() => {
   fileHead.mockReset();
   issuedFees.clear();
+  packageEvidence.clear();
   process.env.ACCESS_INDEXES=JSON.stringify({'InvoiceLine.invoiceId':'original-lines'});
   records = {
     "Communication:team-routing": { data: { members: [{ userId: "manager", salesManager: true }, { userId: "alice", salesManagerId: "manager" }, { userId: "bob", salesManagerId: "other-manager" }] } },
@@ -339,6 +342,13 @@ describe("model writes", () => {
   });
 });
 describe("files", () => {
+  it('preserves package evidence bytes for account owners and administrators',async()=>{
+    packageEvidence.add('package-fee-document:da');
+    for(const actor of [user(),admin()]) {
+      await expect(actor.path('documents/ACCOUNT/a/da/file.pdf','read')).resolves.toBeUndefined();
+      for(const op of ['write','delete'] as const)await expect(actor.path('documents/ACCOUNT/a/da/file.pdf',op)).rejects.toThrow('Package fee evidence');
+    }
+  });
   it("denies former managers copied document, generated, policy, certificate and photo URLs", async () => {
     for (const path of ["documents/ACCOUNT/a/da/file.pdf", "generated/a/form.pdf", "generated/pf/la/premium-finance-agreement.pdf", "certificates/a/cert.pdf", "property-photos/a/coverPhotoKey-cover.jpg"]) {
       await expect(user("manager").path(path, "read")).rejects.toThrow(AccessDenied);

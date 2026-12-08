@@ -1,7 +1,7 @@
 import { beforeEach,expect,it,vi } from 'vitest';
 import { fireEvent,render,screen,waitFor } from '@testing-library/react';
 const h=vi.hoisted(()=>({list:vi.fn(),save:vi.fn(),admin:true}));
-vi.mock('../lib/client',()=>({client:{models:{Quote:{list:async()=>({data:[{id:'q1',status:'QUOTED',lines:['Property'],effectiveDate:'2026-11-05'}]})},Policy:{list:async()=>({data:[]})},Document:{list:async()=>({data:[{id:'d1',name:'Final PFA.pdf'}]})}}},fmtMoney:(n:number)=>`$${n.toFixed(2)}`}));
+vi.mock('../lib/client',()=>({client:{models:{Quote:{list:async()=>({data:[{id:'q1',status:'QUOTED',lines:['Property'],effectiveDate:'2026-11-05'}]})},Policy:{list:async()=>({data:[]})},Document:{listDocumentByEntityId:async()=>({data:[{id:'d1',name:'Final PFA.pdf',s3Key:'documents/ACCOUNT/a1/d1/file.pdf'},{id:'pending',name:'Uploading.pdf',s3Key:'pending'}]})}}},fmtMoney:(n:number)=>`$${n.toFixed(2)}`}));
 vi.mock('../lib/packageBrokerFees',()=>({packageFeeRequest:h.list,savePackageFee:h.save}));
 vi.mock('../lib/auth',()=>({useIsAdmin:()=>h.admin}));
 import PackageBrokerFees from './PackageBrokerFees';
@@ -10,6 +10,7 @@ it('records one package fee without marking collection or sending an invoice',as
   render(<PackageBrokerFees accountId="a1"/>);
   await waitFor(()=>expect(screen.getByRole('button',{name:'Add / reconcile package fee'})).toBeEnabled());
   fireEvent.click(screen.getByRole('button',{name:'Add / reconcile package fee'}));
+  expect(screen.queryByRole('option',{name:'Uploading.pdf'})).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('HOA package broker fee ($)'),{target:{value:'10000'}});
   fireEvent.change(screen.getByLabelText('Effective date'),{target:{value:'2026-11-05'}});
   fireEvent.change(screen.getByLabelText('Financing reference'),{target:{value:'37774432'}});

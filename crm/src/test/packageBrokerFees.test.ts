@@ -16,7 +16,7 @@ import { packageFeeBindingWrites } from '../../amplify/functions/broker-fees/pac
 const event={identity:{sub:'owner',groups:['OWNER']}};
 const input={op:'savePackage',accountId:'a',id:'package-fee:test',version:0,name:'Package',quoteIds:['q1','q2'],policyIds:[],amountCents:1000000,effectiveDate:'2026-11-05',collectionMethod:'IPFS',financingReference:'37774432',documentId:'d',sourceReference:'Final PFA',coverageConfirmed:false};
 const base:PackageBrokerFee={...input,kind:'PACKAGE_FEE',receipts:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',updatedBy:'owner',version:1,collectionMethod:'IPFS'};
-beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a',updatedAt:'one'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,entityType:'ACCOUNT',entityId:'a',accountId:'a',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
+beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a',updatedAt:'2026-12-01T00:00:00Z'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,entityType:'ACCOUNT',entityId:'a',accountId:'a',s3Key:'documents/ACCOUNT/a/d/file.pdf',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
 it('books a package once only after all quotes are bound, without multiplying the fee',()=>{
   const quotes=[{id:'q1',accountId:'a',status:'BOUND'},{id:'q2',accountId:'a',status:'QUOTED'}];
   expect(packageFeeView(base,quotes).booked).toBe(false);
@@ -41,7 +41,15 @@ it('saves an auditable fee and transactional claims for each quote, never an inv
   const writes=h.transact.mock.calls[0][0];
   expect(writes.filter((w:any)=>w.Put?.Item?.kind==='PACKAGE_FEE_SOURCE')).toHaveLength(2);
   expect(writes.some((w:any)=>w.Put?.Item?.kind==='PACKAGE_FEE_AUDIT')).toBe(true);
+  const accountWrite=writes.find((w:any)=>w.Update?.TableName==='Account').Update;
+  expect(accountWrite.UpdateExpression).toContain('updatedAt = :now');
+  expect(Date.parse(accountWrite.ExpressionAttributeValues[':now'])).toBeGreaterThan(Date.parse(accountWrite.ExpressionAttributeValues[':old']));
   expect(writes.some((w:any)=>w.Put?.TableName==='Invoice')).toBe(false);
+});
+it.each(['pending','',undefined])('rejects unfinished evidence before retaining it: %s',async s3Key=>{
+  h.model.mockImplementation(async(model:string,key:string)=>model==='Document'?{id:key,entityId:'a',entityType:'ACCOUNT',s3Key,updatedAt:'one'}:{id:key,accountId:'a',brokerFee:0,updatedAt:'one'});
+  await expect(packageFeeAction(event,input)).rejects.toThrow('upload to finish');
+  expect(h.transact).not.toHaveBeenCalled();
 });
 it('rejects foreign coverage, existing policy fees and stale versions',async()=>{
   h.model.mockResolvedValue({id:'q1',accountId:'other'});

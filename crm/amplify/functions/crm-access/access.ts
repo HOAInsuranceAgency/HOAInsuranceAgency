@@ -458,6 +458,7 @@ export class AccountAccess {
       if (!document || document.entityType !== first || document.entityId !== second) throw new AccessDenied();
       if (operation === "read" && document.s3Key !== path) throw new AccessDenied();
       if (["write","delete"].includes(operation) && document.category === "BROKER_FEE_DISCLOSURE") throw new Error("Signed disclosures cannot be replaced or deleted.");
+      if (["write","delete"].includes(operation) && await getRow(`package-fee-document:${docId}`)) throw new Error('Package fee evidence cannot be replaced or deleted.');
       return;
     }
     if (prefix === "generated" && first === "pf") {
