@@ -12,10 +12,11 @@ vi.mock('../../amplify/functions/broker-fees/store',()=>({
 vi.mock('../../amplify/functions/crm-access/access',()=>({AccountAccess:class{requireRecord=h.access;}}));
 vi.mock('../../amplify/functions/crm-access/user-status',()=>({activeTeamUserCheck:(actor:string)=>({ConditionCheck:{actor}})}));
 import { packageFeeAction } from '../../amplify/functions/broker-fees/packageFees';
+import { packageFeeBindingWrites } from '../../amplify/functions/broker-fees/packageFeeBinding';
 const event={identity:{sub:'owner',groups:['OWNER']}};
 const input={op:'savePackage',accountId:'a',id:'package-fee:test',version:0,name:'Package',quoteIds:['q1','q2'],policyIds:[],amountCents:1000000,effectiveDate:'2026-11-05',collectionMethod:'IPFS',financingReference:'37774432',documentId:'d',sourceReference:'Final PFA',coverageConfirmed:false};
 const base:PackageBrokerFee={...input,kind:'PACKAGE_FEE',receipts:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',updatedBy:'owner',version:1,collectionMethod:'IPFS'};
-beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,entityType:'ACCOUNT',entityId:'a',accountId:'a',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
+beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a',updatedAt:'one'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,entityType:'ACCOUNT',entityId:'a',accountId:'a',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
 it('books a package once only after all quotes are bound, without multiplying the fee',()=>{
   const quotes=[{id:'q1',accountId:'a',status:'BOUND'},{id:'q2',accountId:'a',status:'QUOTED'}];
   expect(packageFeeView(base,quotes).booked).toBe(false);
@@ -71,4 +72,17 @@ it('limits settlements and creates an account-wide unique payment reference',asy
   await expect(packageFeeAction(event,{...payment,amountCents:1000001})).rejects.toThrow('exceeds');
   await expect(packageFeeAction(event,{...payment,kind:'REFUND'})).rejects.toThrow('exceeds');
   await expect(packageFeeAction(event,{...payment,receivedOn:'2099-01-01'})).rejects.toThrow('future');
+});
+it('persists booking in the last policy bind transaction and never unbooks received fees',async()=>{
+  h.get.mockImplementation(async(key:string)=>key.startsWith('package-fee-source:')?{feeId:base.id}:base);
+  h.model.mockImplementation(async(_model:string,key:string)=>({id:key,accountId:'a',status:key==='q1'?'BOUND':'QUOTED'}));
+  const writes=await packageFeeBindingWrites('a','q2','2026-12-08T12:00:00Z');
+  expect(writes[0]).toMatchObject({ConditionCheck:{Key:{id:'package-fee-source:a:q2'},ExpressionAttributeValues:{':fee':base.id}}});
+  expect(writes[1]).toMatchObject({Put:{previous:{version:1},next:{bookedAt:'2026-12-08T12:00:00Z'}}});
+  const booked={...base,bookedAt:'2026-12-08T12:00:00Z'};
+  expect(packageFeeView(booked,[{id:'q1',accountId:'a',status:'QUOTED'}]).booked).toBe(true);
+});
+it('rejects a policy and its originating quote selected together',async()=>{
+  h.model.mockImplementation(async(model:string,key:string)=>model==='Policy'?{id:key,accountId:'a',quoteId:'q1',brokerFee:0,updatedAt:'one'}:{id:key,accountId:'a',brokerFee:0,updatedAt:'one'});
+  await expect(packageFeeAction(event,{...input,policyIds:['p1'],coverageConfirmed:true})).rejects.toThrow('not both');
 });

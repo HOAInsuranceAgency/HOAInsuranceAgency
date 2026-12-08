@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 const h = vi.hoisted(() => ({ list: vi.fn(), retiredTasks: vi.fn() }));
+vi.mock('../lib/packageBrokerFees',()=>({packageFeeRequest:async()=>({packages:[]})}));
 vi.mock('../lib/client', async original => ({
   ...await original<typeof import('../lib/client')>(),
   client: { models: Object.fromEntries([
