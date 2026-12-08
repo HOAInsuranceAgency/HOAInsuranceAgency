@@ -38,6 +38,26 @@ The approved Master Planning CI token records are `1218579` for CRM and `1218580
 
 Configuration changes take effect on the next deployment. Setting Amplify variables alone does not instrument an already deployed bundle or Lambda. Follow the existing retained-staging migration and promotion process; the old `staging` branch is not the current retained staging deployment target. Do not deploy this integration by merging unrelated branch histories.
 
+For the UniversalSearch frontend repair, repository `amplify.yml` selects the
+reviewed CRM hosting driver; repository settings override API buildSpec changes.
+The default driver still guards, type-checks, synthesizes, deploys and verifies
+the retained backend. A temporary CRM branch variable
+`HOA_CRM_FRONTEND_ONLY_RELEASE` instead accepts a strict JSON manifest with
+`schema: 1`, full Git `nativeCommit`, `sourceCommit`, `sourceTree`,
+`baselineCommit`, the reviewed `searchBlob`/`testBlob`, and an `expiresAt` within
+two hours. Present invalid settings fail before deployment. The source must be
+the approved sole-parent patch, with no backend/shared/dependency changes;
+production must build its native reviewed checkout. Retained staging can build
+the same UI patch on its actually serving baseline, excluding unrelated changes
+on the Hosting branch. This path only generates outputs from the existing
+`staging`/`main` backend, validates its identities, and builds the frontend with
+the actual source SHA as its release. Hold both apps' automatic build listeners
+before a production merge, verify final-head 5/5 and CI, pin the resulting merge,
+and restore the complete original branch environment and build controls after
+the release. Confirm the selected build commands, public artifact bytes,
+compiled handler behavior and unchanged retained backend; metadata alone is
+insufficient. Never leave a release manifest or fixed release override behind.
+
 ## Shared organization and Slack alerts
 
 Keep HOA events in the three `hoainsuranceagency-*` projects, with explicit `staging` and `production` environment labels and environment-specific issue grouping. Preserve the original HOA organization, project keys, events, and fallback alerts while validating replacement deployments.

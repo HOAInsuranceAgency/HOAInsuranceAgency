@@ -34,28 +34,28 @@ applications:
         build:
           commands:
             - export HOA_DEPLOY_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-            - node scripts/assert-migration-destination.mjs
             - nvm install 22
             - nvm use 22
-            - npm ci --cache .npm --prefer-offline
-            # `ampx` bundles the handlers with esbuild, which strips types
-            # without checking them, and the frontend's `tsc -b` covers only
-            # `src`. Without this line nothing type-checks amplify/ — a broken
-            # handler deploys clean and fails in production. Runs before
-            # pipeline-deploy so a type error stops the deploy rather than
-            # being reported after it.
-            - npm run typecheck:backend
-            # Validate generated IAM policy sizes and CloudFormation structure
-            # before applying any backend changes.
-            - npm run synth:check
-            - node scripts/deploy-migration-backend.mjs
-            # Verify retained resources, stream cursors and schedules after the
-            # backend update, even if the separate frontend build later fails.
-            - node scripts/assert-migration-destination.mjs
+            # Default: guarded types/synth/backend deploy/retained verification.
+            # An explicit source-pinned frontend release reads existing outputs.
+            - node scripts/build-crm-hosting.mjs
     frontend:
       phases:
         build:
           commands:
+            - |
+              set -euo pipefail
+              if [ "${HOA_CRM_FRONTEND_ONLY_RELEASE+x}" = x ]; then
+                node --input-type=module <<'NODE'
+              import {execFileSync} from 'node:child_process';
+              const p=JSON.parse(process.env.HOA_CRM_FRONTEND_ONLY_RELEASE);
+              const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+              if(Date.parse(p.expiresAt)<=Date.now()||git('rev-parse','HEAD')!==p.sourceCommit||git('rev-parse','HEAD^{tree}')!==p.sourceTree||git('status','--porcelain','--untracked-files=no')) throw Error('Frontend release source drifted.');
+              NODE
+                export AWS_COMMIT_ID=$(git rev-parse HEAD)
+                export SENTRY_RELEASE="$AWS_COMMIT_ID"
+                export VITE_SENTRY_RELEASE="$AWS_COMMIT_ID"
+              fi
             - NODE_OPTIONS=--max-old-space-size=6144 npm run build
             - node ../crm/scripts/prepare-migration-preview.mjs
       artifacts:
