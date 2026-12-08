@@ -50,7 +50,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     }
     if (field === 'bindCommissionPolicy') await access.requireRecordCapability('Quote', id(input.quoteId), 'bind');
     if (['sendInvoice','voidInvoice'].includes(field)) await access.requireRecordCapability('Invoice', id(args.invoiceId), 'invoice');
-    if (field === 'brokerFeeAction' && !['saveJurisdiction','status'].includes(String(input.op))) {
+    if (field === 'brokerFeeAction' && !['saveJurisdiction','status','packageList'].includes(String(input.op))) {
       if (input.invoiceId) await access.requireRecordCapability('Invoice', id(input.invoiceId), 'restricted');
       else await access.requireCapability(id(input.accountId), 'restricted');
     }
@@ -60,6 +60,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   }
   if (field === "brokerFeeAction") {
     const input = object(args.input);
+    if(input.op==='packageReport'){if(!access.admin)throw new AccessDenied();return;}
     if (input.op === "saveJurisdiction") { if (!access.admin) throw new AccessDenied(); return; }
     if (input.op === "confirmInvoicePayment") await access.requireRecord("Invoice", id(input.invoiceId));
     else await access.requireAccount(id(input.accountId));

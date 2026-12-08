@@ -10,7 +10,7 @@ import { assertPreviewRead } from '../migration-readonly';
 interface Event { source?: string; fieldName?: string; info?: { fieldName?: string }; arguments?: Record<string, unknown>; identity?: Identity; request?: { headers?: Record<string, unknown> }; }
 export const handler = async (event: Event) => {
   const field = event.fieldName ?? event.info?.fieldName;
-  assertPreviewRead(field === 'brokerFeeDisclosure' || field === 'brokerFeeAction' && object(event.arguments?.input).op === 'status');
+  assertPreviewRead(field === 'brokerFeeDisclosure' || field === 'brokerFeeAction' && ['status','packageList','packageReport'].includes(String(object(event.arguments?.input).op)));
   if (event.source === 'aws.events') return { ok: true, ...await (await import('./payments')).reconcilePendingPayments() };
   try {
     const args = event.arguments ?? {};
@@ -24,6 +24,7 @@ export const handler = async (event: Event) => {
     await assertUserSession(event.identity);
     const access = new AccountAccess(event.identity, undefined, event.request), input = object(args.input);
     if (field !== 'brokerFeeAction') throw new Error('Unknown broker fee operation.');
+    if (['packageList','packageReport','savePackage','packageReceipt'].includes(String(input.op))) return await (await import('./packageFees')).packageFeeAction(event,input);
     if (input.op === 'confirmInvoicePayment') return await (await import('./manualPayment')).confirmInvoicePayment(event, input);
     if (input.op === 'saveJurisdiction') return await (await import('./settings')).saveJurisdiction(event, input);
     if (input.op !== 'status') throw new Error('Unknown broker fee operation.');

@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
-  invoiceList: vi.fn(), loanList: vi.fn(), feePolicies: vi.fn(), request: vi.fn(), assignments: vi.fn(), forbidden: vi.fn(),
+  invoiceList: vi.fn(), loanList: vi.fn(), feePolicies: vi.fn(), request: vi.fn(), assignments: vi.fn(), forbidden: vi.fn(), packages:vi.fn(),
 }));
 vi.mock('./client', async () => ({
   listAllPages: (await import('../../../shared/pagination')).listAllPages,
@@ -12,6 +12,7 @@ vi.mock('./client', async () => ({
 }));
 vi.mock('./communications', () => ({ communicationRequest: h.request }));
 vi.mock('./dashboardAssignments', () => ({ loadAssignments: h.assignments }));
+vi.mock('./packageBrokerFees',()=>({packageFeeRequest:h.packages}));
 import { loadFinanceDashboard, loadFinancePolicyAnchors, loadFinanceInvoiceAnchors, loadFinanceBrokerFeePolicies, loadRecentFinanceInterest } from './dashboardFinanceLoad';
 
 beforeEach(() => {
@@ -20,6 +21,7 @@ beforeEach(() => {
   h.invoiceList.mockResolvedValue({ data: [] });
   h.loanList.mockResolvedValue({ data: [] });
   h.feePolicies.mockResolvedValue({ data: [] });
+  h.packages.mockResolvedValue({packages:[]});
   h.assignments.mockResolvedValue({ entries: {}, team: [], accounts: [] });
 });
 

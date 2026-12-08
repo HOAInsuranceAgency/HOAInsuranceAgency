@@ -5,6 +5,8 @@ import { loadAssignments } from './dashboardAssignments';
 import { hasFinancingReceivable, openInvoiceReceivables, outstandingPrincipal } from './dashboardFinance';
 import { allWithAuthorizationPriority } from './allWithAuthorizationPriority';
 import type { ReportBrokerFeePolicy } from './brokerFeeReporting';
+import { packageFeeRequest } from './packageBrokerFees';
+import { packageFeeReport } from '../../../shared/packageBrokerFees';
 import { forEachReportPage, mapReportReads, reportBatches, reportCursorGuard } from './dashboardReads';
 
 export interface FinancePaymentReceipt { id: string; accountId: string; postedAt: string; interest: number | null }
@@ -60,13 +62,14 @@ export async function loadFinanceInvoiceAnchors(ids: readonly string[]): Promise
  * status filter so retained fees on cancelled policies remain in the report. */
 export async function loadFinanceBrokerFeePolicies(): Promise<ReportBrokerFeePolicy[]> {
   const check = reportCursorGuard('Broker fee policy pages did not advance; refresh to try again');
-  return listAllPages(nextToken => {
+  const [policies, packages] = await allWithAuthorizationPriority([listAllPages(nextToken => {
     check(nextToken);
     return client.models.Policy.listPolicyByBrokerFeeReportingKey({ brokerFeeReportingKey: 'BROKER_FEE' }, {
       nextToken,
       selectionSet: ['id', 'accountId', 'brokerFee', 'brokerFeeCollected', 'brokerFeeRefunded', 'status'],
     });
-  });
+  }), packageFeeRequest({op:'packageReport'})]);
+  return [...policies,...packages.packages.filter(f=>f.booked).map(packageFeeReport)];
 }
 
 /** Retain the existing invoice/loan snapshot, but read growing ledgers and

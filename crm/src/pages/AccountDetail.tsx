@@ -1,5 +1,6 @@
 import type { LeadSnooze } from "../../../shared/leadSnooze";
 import SuggestedCarriers from '../components/SuggestedCarriers';
+import PackageBrokerFees from '../components/PackageBrokerFees';
 import LeadRecordBrief from "../components/LeadRecordBrief";
 import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
 import LeadProgressSelect from "../components/LeadProgressSelect";
@@ -218,6 +219,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
       <div className="account-workspace-frame">
       <Tabs variant="workspace" id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
       <TabPanel className="account-workspace-panel" tabsId="account-detail" value={activeTab}>
+      {['quotes','policies','invoices'].includes(activeTab) && <PackageBrokerFees key={account.id} accountId={account.id} />}
       {activeTab === "overview" && (
         <div className="account-overview">
           <div className="account-workspace-sections">

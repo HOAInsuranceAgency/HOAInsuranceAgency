@@ -40,7 +40,7 @@ it('installs bounded managed grants without consuming the communications role in
   const app = new App(), root = new Stack(app, 'BrokerFeeDeployment');
   const data = new NestedStack(root, 'Data');
   const api = Object.assign(new Construct(data, 'Api'), { apiId: 'fixture-api-id' });
-  const functions = Object.fromEntries(['brokerFees','communications','commissions','stripeWebhook','sendInvoice','voidInvoice','crmAccess'].map(name => {
+  const functions = Object.fromEntries(['brokerFees','communications','commissions','stripeWebhook','sendInvoice','voidInvoice','crmAccess','ownerProfitability'].map(name => {
     const fn = new Function(data, name, { runtime: Runtime.NODEJS_22_X, handler: 'index.handler', code: Code.fromInline('exports.handler = async () => {};') });
     return [name, { resources: { lambda: fn }, addEnvironment: (key: string, value: string) => fn.addEnvironment(key, value) }];
   }));
@@ -58,7 +58,7 @@ it('installs bounded managed grants without consuming the communications role in
   const resources = root.node.findAll().filter((node): node is CfnResource => node instanceof CfnResource).map(node =>
     Object.values(Stack.of(node).resolve(node._toCloudFormation()).Resources as Record<string, any>)[0]);
   const feePolicies = resources.filter(resource => JSON.stringify(resource.Properties?.PolicyDocument ?? {}).includes('BrokerFeeLedger'));
-  expect(feePolicies).toHaveLength(7);
+  expect(feePolicies).toHaveLength(8);
   expect(feePolicies.every(resource => resource.Type === 'AWS::IAM::ManagedPolicy')).toBe(true);
   for (const policy of feePolicies) {
     expect(policy.Properties.Roles).toHaveLength(1);

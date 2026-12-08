@@ -1,12 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { EmployeeCompensation } from '../../../shared/employeeProfitability';
 
-const h = vi.hoisted(() => ({ send: vi.fn(), batchGet: vi.fn() }));
+const h = vi.hoisted(() => ({ send: vi.fn(), batchGet: vi.fn(), packages:vi.fn() }));
 vi.mock('@aws-sdk/lib-dynamodb', async original => ({
   ...await original<typeof import('@aws-sdk/lib-dynamodb')>(),
   DynamoDBDocumentClient: { from: () => ({ send: h.send }) },
 }));
 vi.mock('../../amplify/functions/communications/dashboardStore', () => ({ reportBatchGet: h.batchGet }));
+vi.mock('../../amplify/functions/broker-fees/packageFees',()=>({packageFeeViews:h.packages}));
 import { createHandler, repository } from '../../amplify/functions/owner-profitability/handler';
 
 const pay: EmployeeCompensation = { userId: 'employee-1', version: 2, terms: [{ from: '2026-01-01', annualSalaryCents: 3_650_000, producerShareBps: 2500 }] };
@@ -21,6 +22,7 @@ const request = (fieldName = 'ownerProfitability', args: Record<string, unknown>
 });
 beforeEach(() => {
   vi.resetAllMocks();
+  h.packages.mockResolvedValue([]);
   for (const key of ['OWNER_COMPENSATION_TABLE', 'POLICY_TABLE', 'USER_PROFILE_TABLE', 'COMMUNICATION_TABLE']) vi.stubEnv(key, key);
 });
 

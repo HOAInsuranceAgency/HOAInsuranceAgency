@@ -7,6 +7,8 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand, Transact
 import { isActiveOwner, type RoleRequest } from '../crm-access/active-role';
 import { reportBatchGet } from '../communications/dashboardStore';
 import { collectCompletePages } from '../storage/pages';
+import { packageFeeViews } from '../broker-fees/packageFees';
+import { packageFeeReport } from '../../../../shared/packageBrokerFees';
 import {
   calculateEmployeeProfitability, validateCompensationRecord, validateProfitabilityWindow, isProfitabilityDate,
   type EmployeeCompensation, type ProfitabilityEmployee, type ProfitabilityPolicy,
@@ -72,10 +74,13 @@ export const repository: ProfitabilityRepository = {
         ExpressionAttributeNames: { ...projection(['data.userId', 'data.salesperson', 'data.name']).ExpressionAttributeNames, '#kind': 'kind' },
         ExpressionAttributeValues: { ':kind': 'ELIGIBILITY' },
       }))),
+      packageFeeViews(),
     ]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
-    const [people, policyRows, payRows, eligibility] = results.map(result => (result as PromiseFulfilledResult<RecordData[]>).value);
+    const [people, policyRows, payRows, eligibility] = results.slice(0,4).map(result => (result as PromiseFulfilledResult<RecordData[]>).value);
+    const packageFees = (results[4] as PromiseFulfilledResult<Awaited<ReturnType<typeof packageFeeViews>>>).value;
+    policyRows.push(...packageFees.filter(f=>f.booked).map(packageFeeReport));
     const producers = new Set(eligibility.flatMap(row => {
       const data = row.data as RecordData | undefined;
       return data?.salesperson === true && text(data.userId) ? [text(data.userId)] : [];
