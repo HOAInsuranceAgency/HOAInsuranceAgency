@@ -1,16 +1,20 @@
 vi.mock('./SuggestedCarriers', () => ({ default: ({ onEnterQuote }: { onEnterQuote: (id: string) => void }) => <button onClick={() => onEnterQuote('carrier-a')}>Test shortlist handoff</button> }));
+import { invalidateLiveUpdates } from "../test/liveUpdates";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { listAllPages } from "../lib/pagination";
+import { listAllPages } from "../../../shared/pagination";
 import type { Account } from "../lib/client";
+import { OwnerContext, AdminContext } from "../lib/auth";
 
-const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn() }));
+const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), remove: vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn(), invoiceUpdate: vi.fn(), documentUpdate: vi.fn(), finance: vi.fn(),
+  permissions: { assigned: true, level: 'OWN', edit: true, collaborate: true, send: true, invoice: true, bind: true } }));
+vi.mock('./AccountPermissions', () => ({ useAccountPermissions: () => h.permissions }));
 vi.mock("./QuotePackages", () => ({ default: () => null }));
 vi.mock("./CoverageForm", () => ({ default: ({ initialCarrierId, onCancel }: { initialCarrierId: string; onCancel: () => void }) => <section aria-label="Quote editor"><output aria-label="Prefilled carrier">{initialCarrierId}</output><button onClick={onCancel}>Cancel quote entry</button></section> }));
 vi.mock("../lib/useAgencyDay", () => ({ useAgencyDay: () => "2026-11-03" }));
 vi.mock("../lib/communications", () => ({ communicationRequest: h.request }));
 vi.mock("../lib/client", () => ({
-  client: { queries: { carrierPaymentPreview: h.preview }, mutations: { bindCommissionPolicy: h.bind, brokerFeeAction: h.fee }, models: { Quote: { list: h.quotes, update: h.update, get: h.getQuote }, Carrier: { list: h.carriers }, Policy: { list: h.policies, create: h.createPolicy }, Account: { update: h.accountUpdate }, Invoice: { list: h.children }, Document: { list: h.children }, PfLoan: { list: h.children } } },
+  client: { queries: { carrierPaymentPreview: h.preview }, mutations: { bindCommissionPolicy: h.bind, brokerFeeAction: h.fee, servicePfLoan: h.finance }, models: { Quote: { list: h.quotes, update: h.update, delete: h.remove, get: h.getQuote }, Carrier: { list: h.carriers }, Policy: { list: h.policies, create: h.createPolicy }, Account: { update: h.accountUpdate }, Invoice: { list: h.children, update: h.invoiceUpdate }, Document: { list: h.children, update: h.documentUpdate }, PfLoan: { list: h.children } } },
   listAllPages: (...args: Parameters<typeof listAllPages>) => listAllPages(...args),
   friendlyError: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
   fmtDate: (value: string) => value || "—",
@@ -34,6 +38,7 @@ function pendingQuotes() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  Object.assign(h.permissions, { assigned: true, level: 'OWN', edit: true, collaborate: true, send: true, invoice: true, bind: true });
   h.preview.mockResolvedValue({ data: { ok: true, carrierTermsVersion: 4, basis: 'COLLECTED' } });
   h.fee.mockResolvedValue({ data: { ok: true, fees: [] } });
   h.bind.mockResolvedValue({ data: { ok: true, policy: { id: "policy-a" }, account: { ...account, stage: "CLIENT" } } });
@@ -77,7 +82,7 @@ describe("quote loading and retries", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Quote status" }), { target: { value: "PRESENTED" } });
     await waitFor(() => expect(h.quotes).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Harbor Mutual")).toBeVisible();
-    expect(screen.getByRole("table", { name: "Carrier quotes" }).parentElement).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("table", { name: "Carrier quotes" }).closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("Loading quotes…")).toBeNull();
     expect(screen.queryByText("No quotes yet")).toBeNull();
     await act(async () => refresh.resolve({ data: [{ ...quote, status: "PRESENTED" }] }));
@@ -133,11 +138,73 @@ async function openBind() {
   await screen.findByText(/Legacy carrier terms: receipt timing is unconfirmed/);
 }
 describe("binding recovery", () => {
+  it.each(['AGENCY', 'DIRECT'])('requires a billing choice before submitting an ordinary %s bind', async billType => {
+    h.quotes.mockResolvedValue({ data: [quote] });
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bind' }));
+    fireEvent.click(screen.getByLabelText('I confirmed the exact premium and agency commission percentage.'));
+    const billing = screen.getByLabelText('Bill type (required)');
+    const submit = screen.getByRole('button', { name: 'Confirm bind' });
+    expect(billing).toHaveValue('');
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(h.bind).not.toHaveBeenCalled();
+
+    fireEvent.change(billing, { target: { value: billType } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(h.bind).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(h.bind.mock.calls[0][0].input)).toMatchObject({ billType });
+  });
+
+  it('uses the existing billing choice on an ordinary quote', async () => {
+    h.quotes.mockResolvedValue({ data: [{ ...quote, billType: 'DIRECT' }] });
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bind' }));
+    expect(screen.getByLabelText('Bill type (required)')).toHaveValue('DIRECT');
+    await waitFor(() => expect(h.preview).toHaveBeenCalledWith({ quoteId: quote.id, billType: 'DIRECT' }));
+  });
+
+  it.each(['DIRECT', null])('records an issued renewal when the recorded carrier bill type is %s', async billType => {
+    h.quotes.mockResolvedValue({ data: [{ ...quote, billType }] });
+    h.preview.mockImplementation(async (input: { issuedRenewal?: boolean }) => ({ data: {
+      ok: true, carrierTermsVersion: 8, basis: 'WRITTEN',
+      ...(input.issuedRenewal ? { payment: { id: 'direct-renewal', payor: 'Carrier', trigger: 'EFFECTIVE', cadence: 'ONCE', lagDays: 0 } } : {}),
+    } }));
+    render(<OwnerContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()} /></OwnerContext.Provider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bind' }));
+    fireEvent.click(screen.getByLabelText('Record an already-issued renewal'));
+    const carrierType = screen.getByLabelText('Carrier bill type (required)');
+    if (billType) {
+      expect(carrierType).toHaveValue('DIRECT');
+      expect(carrierType).toBeDisabled();
+    } else {
+      expect(carrierType).toHaveValue('');
+      fireEvent.change(carrierType, { target: { value: 'DIRECT' } });
+    }
+    fireEvent.click(screen.getByLabelText('HOA will collect the premium'));
+    fireEvent.change(screen.getByLabelText('Issued policy number (required)'), { target: { value: 'POL-123' } });
+    fireEvent.click(screen.getByLabelText('I confirmed the exact premium and agency commission percentage.'));
+    fireEvent.click(await screen.findByLabelText('I reviewed the carrier commission payment arrangement.'));
+    const submit = screen.getByRole('button', { name: 'Record renewal' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Renewal evidence'), { target: { value: 'Carrier issued renewal and premium confirmation' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    await waitFor(() => expect(h.bind).toHaveBeenCalledTimes(1));
+    expect(h.preview).toHaveBeenCalledWith({ quoteId: quote.id, billType: 'DIRECT', issuedRenewal: true });
+    expect(JSON.parse(h.bind.mock.calls[0][0].input)).toMatchObject({
+      billType: 'AGENCY', carrierBillType: 'DIRECT', policyNumber: 'POL-123',
+      issuedRenewalEvidence: 'Carrier issued renewal and premium confirmation',
+      carrierTermsVersion: 8, carrierArrangementId: 'direct-renewal',
+    });
+  });
+
   it('keeps a fee quote agency billed while requiring the current carrier payment arrangement review', async () => {
     const feeQuote = { ...quote, brokerFee: 500, billType: 'AGENCY' as const };
     h.quotes.mockResolvedValue({ data: [feeQuote] });
     h.fee.mockResolvedValue({ data: { ok: true, fees: [{
-      quoteId: quote.id, amountCents: 50000, collectedCents: 50000, submittedCents: 50000,
+      quoteId: quote.id, refundedCents: 0, amountCents: 50000, collectedCents: 50000, submittedCents: 50000,
       signedAt: '2026-09-30T12:00:00Z', terms: authorizedQuoteTerms(feeQuote),
     }] } });
     h.preview.mockResolvedValue({ data: { ok: true, carrierTermsVersion: 8, basis: 'COLLECTED', payment: {
@@ -232,6 +299,47 @@ describe("binding recovery", () => {
     expect(h.accountUpdate).not.toHaveBeenCalled();
   });
 
+  it.each(['bind-only shared user', 'assigned user', 'administrator'])("uses server bind completion without browser link writes for a %s", async identity => {
+    const shared = identity === 'bind-only shared user';
+    if (shared) Object.assign(h.permissions, { assigned: false, level: 'READ', edit: false, collaborate: false, send: false, invoice: false, bind: true });
+    let converted = false;
+    const clientAccount = { ...account, stage: 'CLIENT' };
+    h.quotes.mockImplementation(async () => {
+      if (shared && converted) throw Object.assign(new Error('This client is outside your lead visibility.'), { name: 'Unauthorized' });
+      return { data: [quote] };
+    });
+    h.children.mockRejectedValue(Object.assign(new Error('No browser access to post-bind links.'), { name: 'Unauthorized' }));
+    h.invoiceUpdate.mockRejectedValue(new Error('Invoice edits are not allowed.'));
+    h.documentUpdate.mockRejectedValue(new Error('Document edits are not allowed.'));
+    h.finance.mockRejectedValue(new Error('Loan servicing is not allowed.'));
+    h.bind.mockImplementation(async () => {
+      converted = true;
+      return { data: { ok: true, policy: { id: 'policy-a' }, account: clientAccount } };
+    });
+    const changed = vi.fn();
+    render(<QuotesPanel account={account} onAccountChange={changed} />);
+    await screen.findByRole('button', { name: 'Bind' });
+    if (shared) {
+      expect(screen.getByRole('button', { name: '+ New quote' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: 'Quote status' })).toBeDisabled();
+    } else expect(screen.getByRole('button', { name: '+ New quote' })).toBeEnabled();
+    await openBind();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm bind' }));
+    await waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith(clientAccount));
+    expect(h.bind).toHaveBeenCalledTimes(1);
+    expect(h.children).not.toHaveBeenCalled();
+    expect(h.invoiceUpdate).not.toHaveBeenCalled();
+    expect(h.documentUpdate).not.toHaveBeenCalled();
+    expect(h.finance).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.createPolicy).not.toHaveBeenCalled();
+    expect(h.accountUpdate).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm bind' })).toBeNull());
+    if (shared) await screen.findByText('This client is outside your lead visibility.');
+    else expect(screen.queryByText(/Policy bound, but|binding did not finish/)).toBeNull();
+  });
+
   it("requires explicit confirmation of exact premium and commission before binding", async () => {
     h.quotes.mockResolvedValue({ data: [quote] });
     render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
@@ -257,6 +365,32 @@ describe("binding recovery", () => {
     await act(async () => finish({ data: { ok: true, policy: { id: "policy-a" }, account: { ...account, stage: "CLIENT" } } }));
     expect(changed).not.toHaveBeenCalled();
   });
+});
+
+it('updates verified broker fee status through an open bind draft without repeating financial actions', async () => {
+  const feeQuote = { ...quote, brokerFee: 500, billType: 'AGENCY' as const };
+  const fee = { quoteId: quote.id, refundedCents: 0, amountCents: 50000, collectedCents: 0, submittedCents: 0,
+    signedAt: '2026-09-30T12:00:00Z', terms: authorizedQuoteTerms(feeQuote) };
+  h.quotes.mockResolvedValue({ data: [feeQuote] });
+  h.fee.mockResolvedValue({ data: { ok: true, fees: [fee] } });
+  render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Bind' }));
+  await screen.findByText('Disclosure signed · fee payment is still needed.');
+  fireEvent.change(screen.getByLabelText('Policy number (can be added later)'), { target: { value: 'MY-BIND-DRAFT' } });
+  fireEvent.click(screen.getByLabelText('I confirmed the exact premium and agency commission percentage.'));
+  h.fee.mockResolvedValue({ data: { ok: true, fees: [{ ...fee, submittedCents: 50000, collectedCents: 50000 }] } });
+  await invalidateLiveUpdates(['CRM']);
+  expect(screen.getByText('Disclosure signed · payment received.')).toBeVisible();
+  expect(screen.getByLabelText('Policy number (can be added later)')).toHaveValue('MY-BIND-DRAFT');
+  expect(screen.getByLabelText('I confirmed the exact premium and agency commission percentage.')).toBeChecked();
+  expect(h.quotes).toHaveBeenCalledTimes(1);
+  expect(h.bind).not.toHaveBeenCalled();
+  expect(h.fee.mock.calls.every(([request]) => JSON.parse(request.input).op === 'status')).toBe(true);
+  h.bind.mockImplementationOnce(() => new Promise(() => {}));
+  const confirmBind = screen.getByRole('button', { name: 'Confirm bind' });
+  fireEvent.click(confirmBind);
+  fireEvent.click(confirmBind);
+  await waitFor(() => expect(h.bind).toHaveBeenCalledTimes(1));
 });
 
 it('requires the IPFS reference and fresh down payment confirmation for a redirected carrier quote', async () => {
@@ -302,8 +436,41 @@ it('opens a new quote from the shortlist and resets prefill for ordinary quote e
   render(<QuotesPanel account={account} onAccountChange={()=>{}} />);
   fireEvent.click(await screen.findByRole('button',{name:'Test shortlist handoff'}));
   expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('carrier-a');
-  expect(scroll).toHaveBeenCalled();
+  expect(screen.getByRole('dialog', {name: 'Add carrier quote'})).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'Cancel quote entry'}));
   fireEvent.click(screen.getByRole('button',{name:'+ New quote'}));
   expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('');
+});
+
+  it.each(['QUOTED','PRESENTED'])('opens retained-term review instead of marking an unreviewed revision %s', async status => {
+    h.quotes.mockResolvedValue({data:[{...quote,status:'DRAFT',coverageReviewRequired:true}]});
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    fireEvent.change(await screen.findByRole('combobox',{name:'Quote status'}),{target:{value:status}});
+    expect(h.update).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog',{name:'Edit carrier quote'})).toBeVisible();
+    expect(screen.getByRole('combobox',{name:'Quote status'})).toHaveValue('DRAFT');
+  });
+  it('shows the carrier reference in the row and deletion confirmation', async () => {
+    h.quotes.mockResolvedValue({data:[{...quote,coverageDetails:JSON.stringify({quoteReference:'LOCAL-DELETE-TEST'})}]});
+    render(<AdminContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()} /></AdminContext.Provider>);
+    const table=await screen.findByRole('table',{name:'Carrier quotes'});
+    expect(within(table).getByText('Ref LOCAL-DELETE-TEST')).toBeVisible();
+    fireEvent.click(within(table).getByRole('button',{name:'Delete quote'}));
+    expect(within(screen.getByRole('dialog')).getByText('Ref LOCAL-DELETE-TEST')).toBeVisible();
+  });
+
+it('opens new and existing quotes in focused dialogs',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'+ New quote'}));expect(screen.getByRole('dialog',{name:'Add carrier quote'})).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Close'}));fireEvent.click(screen.getByRole('button',{name:'Edit'}));expect(screen.getByRole('dialog',{name:'Edit carrier quote'})).toBeVisible();
+});
+it('explains delete permissions without performing a write',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(screen.getByText(/administrator can delete/)).toBeVisible();expect(h.remove).not.toHaveBeenCalled();
+});
+it('confirms and deletes an unused quote, then refreshes the list',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});h.remove.mockResolvedValue({data:quote});h.request.mockResolvedValue({items:[{plan:emptyCommercialPlan(account.id)}]});
+ render(<AdminContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()}/></AdminContext.Provider>);
+ fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(h.remove).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Delete quote permanently'}));
+ await waitFor(()=>expect(h.remove).toHaveBeenCalledWith({id:quote.id}));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
 });

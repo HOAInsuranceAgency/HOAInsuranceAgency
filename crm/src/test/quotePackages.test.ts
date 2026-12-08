@@ -53,6 +53,52 @@ function plan(): CommercialPlan {
   };
 }
 describe('complete package commissions', () => {
+  it.each([['Property', 'Commercial Property'], ['Commercial Property', 'Property']])('matches legacy %s with %s without inventing other coverage', (required, actual) => {
+    const p = { ...plan(), requiredLines: [required] };
+    const q = quote('property', [actual], 1000);
+    const option = { id: 'one', name: 'Property offer', quoteIds: [q.id] };
+    expect(packageAssessment(p, option, [q], today, false).complete).toBe(true);
+    expect(packageAssessment({ ...p, requiredLines: ['General Liability'] }, option, [q], today, false).problems).toContain('Missing General Liability');
+  });
+  it('detects overlap across legacy and current property labels', () => {
+    const p = { ...plan(), requiredLines: ['Property'] };
+    const qs = [quote('legacy', ['Property'], 1000), quote('current', ['Commercial Property'], 1200)];
+    expect(packageAssessment(p, { id: 'one', name: 'Layered offers', quoteIds: qs.map(q => q.id) }, qs, today, false).overlaps).toEqual(['property']);
+  });
+  it('allows reviewed client proposals with unknown commission without reporting zero earnings', () => {
+    const p = plan();
+    const qs = quotes.map(q => ({ ...q, commissionPct: null }));
+    p.options = [p.options[0]];
+    p.options[0].reviewed!.terms.bundle = packageTerms(qs[0]);
+    expect(packageAssessment(p, p.options[0], qs, today)).toMatchObject({
+      complete: true, commissionReady: false, internalFlags: ['Commission setup pending'],
+      commissionCents: null, pendingCents: null, agencyRevenueCents: null, clientTotalCents: 1500000,
+    });
+    expect(pendingCommission(p, qs, today)).toMatchObject({ cents: null, label: 'Commission setup pending' });
+    p.selectedOptionId = p.options[0].id;
+    p.selectedTerms = p.options[0].reviewed!.terms;
+    expect(pendingCommission(p, qs, today)).toMatchObject({ cents: null, label: 'Commission setup pending' });
+  });
+  it('does not claim the lowest forecast while a complete alternative has unknown commission', () => {
+    const p = plan();
+    const qs = quotes.map(q => q.id === 'bundle' ? { ...q, commissionPct: null } : q);
+    p.options[0].reviewed!.terms.bundle = packageTerms(qs[0]);
+    expect(pendingCommission(p, qs, today)).toMatchObject({ cents: null, label: 'Commission setup pending' });
+  });
+  it('still blocks proposals with an invalid premium even when commission is deferred', () => {
+    const p = plan();
+    for (const premium of [0, -1, NaN]) {
+      const qs = quotes.map(q => ({ ...q, premium, commissionPct: null }));
+      expect(packageAssessment(p, p.options[0], qs, today, false).complete).toBe(false);
+    }
+  });
+  it('uses per-policy client totals while retaining commission and agency revenue as separate calculations', () => {
+    const p = plan();
+    const qs = quotes.map(q => ({ ...q, premium: q.id === 'property' ? 100.104 : 200.104, brokerFee: q.id === 'property' ? 10.02 : 0, billType: 'AGENCY', passThroughCharges: [{ id: 'tax', kind: 'TAX', description: 'Supplier tax', amountCents: 503 }] }));
+    const result = packageAssessment(p, p.options[1], qs, today, false);
+    expect(result).toMatchObject({ complete: true, premiumCents: 30020, passThroughCents: 1006, brokerFeeCents: 1002, clientTotalCents: 32028, commissionCents: 3002, agencyRevenueCents: 4004 });
+  });
+
   it('separates fee totals from premium/carrier commission and requires review after a fee changes', () => {
     const p = plan(), feeQuotes = quotes.map(q => ({ ...q, brokerFee: q.id === 'bundle' ? 500 : 0, billType: 'AGENCY' }));
     expect(packageAssessment(p, p.options[0], feeQuotes, today).problems).toContain('Review this package’s current terms');

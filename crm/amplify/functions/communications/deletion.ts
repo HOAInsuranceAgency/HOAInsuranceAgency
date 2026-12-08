@@ -1,3 +1,6 @@
+import { quoteDeletionReason } from '../../../../shared/quoteDeletion';
+import { readCompleteModels } from './completeReads';
+import { check, absent, type Write } from './store';
 import type { LeadWorkflow } from '../../../../shared/leadWorkflow';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { dataClient } from './data';
@@ -73,6 +76,29 @@ export async function prepareLeadDeletion(
     throw new Error(
       'An account with billing records cannot be deleted as a test lead',
     );
+  // Complete quote checks before the durable tombstone makes this lead read-only.
+  const plan = await get<{options?:{quoteIds?:string[]}[]}>(`commercial:${accountId}`);
+  if (plan?.data.options?.some(option => option.quoteIds?.length))
+    throw new Error('Remove quotes from this lead’s package options before deleting the lead.');
+  const client = await dataClient();
+  const quotes = await readCompleteModels(nextToken => client.models.Quote.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s quotes. Refresh and try again.');
+  for (const quote of quotes) { const reason = quoteDeletionReason(quote); if (reason) throw new Error(reason); }
+  if (quotes.length) {
+    const [documents, loans, proposals] = await Promise.all([
+      readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({entityId:accountId},{nextToken}), 'relations', 'Could not verify this lead’s quote documents.'),
+      readCompleteModels(nextToken => client.models.PfLoan.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s financing history.'),
+      accountRows<{quotes?:{id:string}[];optionalQuotes?:{id:string}[];alternatives?:{quoteIds?:string[]}[]}>(accountId,'PROPOSAL_ACCEPTANCE'),
+    ]);
+    for (const quote of quotes) {
+      const legacyDocuments = await readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({entityId:quote.id},{nextToken}), 'relations', 'Could not verify this lead’s quote documents.');
+      const reason=quoteDeletionReason(quote,{
+        binding:!!await get(`binding:${quote.id}`), billing:loans.some(loan=>loan.quoteId===quote.id),
+        document:[...documents,...legacyDocuments].some(doc=>doc.entityType==='QUOTE'&&doc.entityId===quote.id||doc.entityType==='ACCOUNT'&&doc.entityId===accountId&&(doc.quoteId===quote.id||doc.quoteIds?.includes(quote.id))),
+        proposal:proposals.some(proposal=>[...(proposal.data.quotes??[]),...(proposal.data.optionalQuotes??[])].some(q=>q.id===quote.id)||proposal.data.alternatives?.some(option=>option.quoteIds?.includes(quote.id))),
+      });
+      if(reason)throw new Error(reason);
+    }
+  }
   const pending = await accountRows<Operation>(accountId, 'OPERATION');
   if (
     pending.some((r) =>
@@ -82,10 +108,10 @@ export async function prepareLeadDeletion(
     throw new Error(
       'A delivery is in progress or needs review. Resolve it before deleting this lead.',
     );
-  await retireAccount(accountId, actor);
+  await retireAccount(accountId, actor, [plan ? check(plan) : absent(`commercial:${accountId}`)]);
 }
 /** A durable tombstone prevents stale queued work from sending or recreating reminders. */
-export async function retireAccount(accountId: string, actor: string) {
+export async function retireAccount(accountId: string, actor: string, preflight: Write[] = []) {
   const id = `deleted-account:${accountId}`,
     old = await get(id);
   if (!old) {
@@ -94,6 +120,7 @@ export async function retireAccount(accountId: string, actor: string) {
     const wf = await get<LeadWorkflow>(`workflow:${accountId}`),
       at = new Date().toISOString();
     await commit([
+      ...preflight,
       { ConditionCheck: { TableName: accountTable, Key: { id: accountId }, ConditionExpression: 'attribute_not_exists(brokerFeeHistory) OR brokerFeeHistory = :clear', ExpressionAttributeValues: { ':clear': false } } },
       put(row('DELETED_ACCOUNT', id, { accountId, at, actor })),
       ...(wf

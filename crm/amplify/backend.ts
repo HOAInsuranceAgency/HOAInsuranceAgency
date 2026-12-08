@@ -523,6 +523,11 @@ new Policy(businessDeliveryPermissions, 'PreparingTeammateArtifacts', {
     new PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:ConditionCheckItem'], resources: [backend.data.resources.tables.Carrier.tableArn] }),
   ],
 });
+// Reviewed quote PDFs are retained separately from replaceable account documents.
+new Policy(businessDeliveryPermissions, 'QuoteReviewEvidence', {
+  roles: [backend.communications.resources.lambda.role!],
+  statements: [new PolicyStatement({ actions: ['s3:GetObject', 's3:PutObject'], resources: [deliveryBucket.arnForObjects('private-evidence/*/quote/*')] })],
+});
 new Policy(businessDeliveryPermissions, 'DeliveryReceiptArtifacts', {
   roles: [backend.communicationWorker.resources.lambda.role!],
   statements: [new PolicyStatement({ actions: ['s3:GetObject', 's3:GetObjectVersion'], resources: [deliveryBucket.arnForObjects('business-deliveries/*')] })],

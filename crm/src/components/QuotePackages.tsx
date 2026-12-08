@@ -1,3 +1,9 @@
+import BusinessDraftButton from './BusinessDraftButton';
+import PackageReadiness from './PackageReadiness';
+import { AccountEditBoundary, useAccountPermissions } from './AccountPermissions';
+import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
+import { Button } from "./ui/Button";
+import { Input } from "./ui/Input";
 import { useRef, useState } from 'react';
 import { useCommercial } from '../lib/commercial';
 import { communicationRequest } from '../lib/communications';
@@ -6,18 +12,19 @@ import {
   type Carrier,
   type Quote,
 } from '../lib/client';
-import { agencyDay } from '../../../shared/leadActionGuidance';
+import { agencyDay } from "../../../shared/agencyTime";
 import {
   formatCommission,
   emptyCommercialPlan,
   packageAssessment,
+  packageTerms,
   pendingCommission,
   type CommercialPlan,
   type PackageOption,
 } from '../../../shared/quotePackages';
 import { OpportunityEstimate } from './OpportunityEstimate';
-import { formatMoney } from '../lib/invoiceTotals';
-import BusinessDraftButton from './BusinessDraftButton';
+import { formatMoney } from '../../../shared/invoiceTotals';
+
 import './QuotePackages.css';
 
 export default function QuotePackages(props: Parameters<typeof QuotePackagesContent>[0]) {
@@ -33,6 +40,7 @@ function QuotePackagesContent({
   quotes: Quote[];
   carriers: Carrier[];
 }) {
+  const permissions = useAccountPermissions();
   const resource = useCommercial([accountId], quotes),
     plan =
       resource.data.entries[accountId]?.plan ?? emptyCommercialPlan(accountId);
@@ -55,14 +63,15 @@ function QuotePackagesContent({
         [accountId]: { ...data.entries[accountId], accountId, plan: next },
       },
     }));
+  useLiveUpdateBlock(!!editor || saving);
   const writeLock = useRef(false);
-  async function write(input: Record<string, unknown>) {
+  async function write(input: import('../lib/communicationContracts').CommercialChange) {
     if (writeLock.current) return;
     writeLock.current = true;
     setSaving(true);
     setError('');
     try {
-      const result = await communicationRequest<{ plan: CommercialPlan }>(
+      const result = await communicationRequest(
         'saveCommercial',
         { accountId, version: plan.version, ...input },
         true,
@@ -107,6 +116,11 @@ function QuotePackagesContent({
       (['QUOTED', 'PRESENTED', 'BOUND'].includes(q.status) ||
         editor?.quoteIds.includes(q.id)),
   );
+  const editorAssessment = editor ? packageAssessment(
+    { ...plan, requiredLines: editor.requiredLines },
+    { id: editor.optionId ?? '', name: editor.name, quoteIds: editor.quoteIds },
+    quotes, today, false,
+  ) : null;
   return (
     <section
       className="card quote-packages"
@@ -117,13 +131,13 @@ function QuotePackagesContent({
         <div>
           <h2>Package options</h2>
           <p className="muted small">
-            Group quotes into complete coverage options for the client.
+            Group reviewed quotes into complete coverage options for the client.
           </p>
         </div>
-        <button
-          className="secondary"
+        <Button variant="secondary"
+
           disabled={
-            resource.loading ||
+            !permissions.edit || resource.loading ||
             !!resource.error ||
             saving ||
             !!plan.selectedOptionId
@@ -131,7 +145,7 @@ function QuotePackagesContent({
           onClick={() => edit()}
         >
           + Package option
-        </button>
+        </Button>
       </div>
       {!resource.loaded ? (
         <p className="package-empty" role="status">
@@ -140,16 +154,18 @@ function QuotePackagesContent({
       ) : resource.error ? (
         <p className="error-text" role="alert">
           {resource.error}{' '}
-          <button className="secondary" onClick={() => void resource.refetch()}>
+          <Button variant="secondary"  onClick={() => void resource.refetch()}>
             Retry
-          </button>
+          </Button>
         </p>
       ) : (
         <>
+          <details className="package-internal-estimates">
+            <summary>Internal estimates <span>Opportunity and commission follow-up</span></summary>
           <div className="package-summary">
             <div className="package-metric">
               <h3>Estimated opportunity</h3>
-              <OpportunityEstimate plan={plan} onSaved={update} />
+              <AccountEditBoundary><OpportunityEstimate plan={plan} onSaved={update} /></AccountEditBoundary>
             </div>
             <div className="package-metric">
               <h3>Pending commission</h3>
@@ -161,6 +177,7 @@ function QuotePackagesContent({
               <p className="muted small">{forecast.label}</p>
             </div>
           </div>
+          </details>
           {!!plan.requiredLines.length && (
             <div className="package-coverages">
               <span className="muted small">Coverages needed</span>
@@ -204,7 +221,7 @@ function QuotePackagesContent({
                     <div>
                       <dt>Commission</dt>
                       <dd>
-                        {assessment.complete
+                        {assessment.complete && assessment.commissionCents != null
                           ? formatCommission(assessment.commissionCents)
                           : '—'}
                       </dd>
@@ -212,16 +229,13 @@ function QuotePackagesContent({
                     <div><dt>Supplier fees and taxes</dt><dd>{formatMoney(assessment.passThroughCents / 100)}</dd></div>
                     <div><dt>HOA broker fees</dt><dd>{formatMoney(assessment.brokerFeeCents / 100)}</dd></div>
                     <div><dt>Client policy total</dt><dd>{formatMoney(assessment.clientTotalCents / 100)}</dd></div>
-                    <div><dt>Total agency revenue</dt><dd>{assessment.complete ? formatMoney(assessment.agencyRevenueCents / 100) : '—'}</dd></div>
+                    <div><dt>Total agency revenue</dt><dd>{assessment.complete && assessment.agencyRevenueCents != null ? formatMoney(assessment.agencyRevenueCents / 100) : 'Pending'}</dd></div>
                   </dl>
-                  {assessment.problems.length ? (
-                    <p className="muted small">
-                      {assessment.problems.join('. ')}.
-                    </p>
-                  ) : (
+                  <PackageReadiness assessment={assessment} />
+                  {assessment.complete && assessment.boundCount > 0 && (
                     <p className="small muted">
                       {assessment.boundCount
-                        ? `${assessment.boundCount} of ${assessment.quoteCount} policies bound. Remaining commission: ${formatCommission(assessment.pendingCents)}.`
+                        ? `${assessment.boundCount} of ${assessment.quoteCount} policies bound. Remaining commission: ${assessment.pendingCents == null ? 'Pending' : formatCommission(assessment.pendingCents)}.`
                         : 'Reviewed package · complete coverage option'}
                     </p>
                   )}
@@ -229,17 +243,17 @@ function QuotePackagesContent({
                     <BusinessDraftButton accountId={accountId} kind="PACKAGE" recordId={option.id} label="Prepare proposal in Front" disabled={saving || !assessment.complete} />
                     {(!plan.selectedOptionId || chosen) && (
                       <>
-                        <button
-                          className="secondary"
-                          disabled={saving}
+                        <Button variant="secondary"
+
+                          disabled={saving || !permissions.edit}
                           onClick={() => edit(option)}
                         >
                           {chosen ? 'Review / revise option' : 'Edit option'}
-                        </button>
-                        {(!chosen || forecast.cents == null) && (
-                          <button
-                            className="primary"
-                            disabled={saving || !assessment.complete}
+                        </Button>
+                        {(!chosen || !assessment.complete || option.quoteIds.some(id => { const quote = quotes.find(q=>q.id===id); return !quote || plan.selectedTerms?.[id] !== packageTerms(quote); })) && (
+                          <Button variant="primary"
+
+                            disabled={saving || !permissions.edit || !assessment.complete}
                             onClick={() =>
                               void write({
                                 action: 'SELECT',
@@ -251,12 +265,12 @@ function QuotePackagesContent({
                             {chosen
                               ? 'Client approved revised option'
                               : 'Client chose this option'}
-                          </button>
+                          </Button>
                         )}
                         {!chosen && (
-                          <button
-                            className="link"
-                            disabled={saving}
+                          <Button variant="link"
+
+                            disabled={saving || !permissions.edit}
                             onClick={() =>
                               void write({
                                 action: 'REMOVE_OPTION',
@@ -265,7 +279,7 @@ function QuotePackagesContent({
                             }
                           >
                             Remove option
-                          </button>
+                          </Button>
                         )}
                       </>
                     )}
@@ -273,15 +287,15 @@ function QuotePackagesContent({
                       <>
                         <a href="#quote-list">Continue binding policies</a>
                         {!assessment.boundCount && (
-                          <button
-                            className="link"
-                            disabled={saving}
+                          <Button variant="link"
+
+                            disabled={saving || !permissions.edit}
                             onClick={() =>
                               void write({ action: 'CLEAR_SELECTION' })
                             }
                           >
                             Clear client selection
-                          </button>
+                          </Button>
                         )}
                       </>
                     )}
@@ -304,7 +318,7 @@ function QuotePackagesContent({
               aria-label="Edit package option"
               onSubmit={(e) => {
                 e.preventDefault();
-                void write({ action: 'SAVE_OPTION', ...editor });
+                void write({ action: 'SAVE_OPTION', ...editor, reviewed: editor.reviewed && !!editorAssessment?.complete });
               }}
               className="package-editor"
             >
@@ -313,10 +327,11 @@ function QuotePackagesContent({
               </h3>
               <div className="field package-name">
                 <label htmlFor="package-option-name">Option name</label>
-                <input
+                <Input
                   id="package-option-name"
+                  autoFocus
                   value={editor.name}
-                  disabled={saving}
+                  disabled={saving || !permissions.edit}
                   maxLength={100}
                   required
                   onChange={(e) =>
@@ -325,7 +340,7 @@ function QuotePackagesContent({
                 />
               </div>
               <div className="package-editor-grid">
-                <fieldset className="package-fieldset" disabled={saving}>
+                <fieldset className="package-fieldset" disabled={saving || !permissions.edit}>
                   <legend>Coverages needed for this account</legend>
                   <div className="package-coverage-grid">
                     {[
@@ -338,7 +353,7 @@ function QuotePackagesContent({
                         key={line}
                         className={`package-choice${editor.requiredLines.includes(line) ? ' is-selected' : ''}`}
                       >
-                        <input
+                        <Input
                           type="checkbox"
                           checked={editor.requiredLines.includes(line)}
                           onChange={(e) =>
@@ -358,7 +373,7 @@ function QuotePackagesContent({
                     ))}
                   </div>
                 </fieldset>
-                <fieldset className="package-fieldset" disabled={saving}>
+                <fieldset className="package-fieldset" disabled={saving || !permissions.edit}>
                   <legend>Quotes in this option</legend>
                   <div className="package-quote-choices">
                     {!selectableQuotes.length && (
@@ -376,7 +391,7 @@ function QuotePackagesContent({
                         key={q.id}
                         className={`package-choice package-quote-choice${editor.quoteIds.includes(q.id) ? ' is-selected' : ''}`}
                       >
-                        <input
+                        <Input
                           type="checkbox"
                           checked={editor.quoteIds.includes(q.id)}
                           onChange={(e) =>
@@ -404,23 +419,18 @@ function QuotePackagesContent({
                   </div>
                 </fieldset>
               </div>
-              {!!packageAssessment(
-                { ...plan, requiredLines: editor.requiredLines },
-                { id: '', name: editor.name, quoteIds: editor.quoteIds },
-                quotes,
-                today,
-                false,
-              ).overlaps.length && (
+              {editorAssessment && <PackageReadiness assessment={editorAssessment} editing />}
+              {!!editorAssessment?.overlaps.length && (
                 <p className="package-notice small">
                   Some coverage lines overlap. Check limits, layers and carrier
                   requirements before marking this option reviewed.
                 </p>
               )}
               <label className="package-review">
-                <input
+                <Input
                   type="checkbox"
-                  checked={editor.reviewed}
-                  disabled={saving}
+                  checked={editor.reviewed && !!editorAssessment?.complete}
+                  disabled={saving || !permissions.edit || !editorAssessment?.complete}
                   onChange={(e) =>
                     setEditor({ ...editor, reviewed: e.target.checked })
                   }
@@ -431,20 +441,20 @@ function QuotePackagesContent({
                 </span>
               </label>
               <div className="form-actions">
-                <button
-                  className="primary"
+                <Button variant="primary"
+
                   disabled={saving || !editor.quoteIds.length}
                 >
                   Save option
-                </button>
-                <button
-                  className="secondary"
+                </Button>
+                <Button variant="secondary"
+
                   type="button"
-                  disabled={saving}
+                  disabled={saving || !permissions.edit}
                   onClick={() => setEditor(null)}
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </form>
           )}

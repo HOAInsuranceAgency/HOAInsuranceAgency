@@ -102,6 +102,7 @@ vi.mock("../../amplify/functions/communications/data", () => ({ dataClient: asyn
   Policy: { get: async ({ id }: { id: string }) => ({ data: h.records.get(`Policy:${id}`) ?? null }), list: async () => ({ data: [...h.records.entries()].filter(([key]) => key.startsWith("Policy:")).map(([,r]) => r) }) },
   MarketingTask: { list: async () => ({ data: [] }), listMarketingTaskByAccountId: async () => ({ data: [] }) },
   PriorCarrier: { list: async () => ({ data: [] }) },
+  PfLoan: { list: async () => ({data:[...h.records.entries()].filter(([key])=>key.startsWith('PfLoan:')).map(([,r])=>r)}) },
   Carrier: { get: async ({ id }: { id: string }) => ({ data: h.records.get(`Carrier:${id}`) ?? null }) },
   Certificate: { list: async () => ({ data: [...h.records.entries()].filter(([key]) => key.startsWith("Certificate:")).map(([,d]) => d) }) },
   Document: { listDocumentByEntityId: async () => ({ data: [...h.records.entries()].filter(([key]) => key.startsWith("Document:")).map(([,d]) => d) }) },
@@ -542,6 +543,30 @@ describe('commercial package persistence', () => {
   });
 });
 describe('deleted lead cleanup', () => {
+  it.each(['document','finance','binding','proposal'])('checks %s dependencies before retiring a lead', async kind => {
+    await lead();h.records.set('Quote:q1',{id:'q1',accountId:'a1',status:'DRAFT'});
+    if(kind==='document')h.records.set('Document:d1',{id:'d1',entityType:'ACCOUNT',entityId:'a1',quoteIds:['q1']});
+    if(kind==='finance')h.records.set('PfLoan:l1',{id:'l1',accountId:'a1',quoteId:'q1'});
+    if(kind==='binding')await save(row('BINDING','binding:q1',{quoteId:'q1'},{accountId:'a1'}));
+    if(kind==='proposal')await save(row('PROPOSAL_ACCEPTANCE','proposal:a1',{quotes:[{id:'q1'}]},{accountId:'a1'}));
+    await expect((await import('../../amplify/functions/communications/deletion')).prepareLeadDeletion('a1','Willow HOA','admin')).rejects.toThrow();
+    expect(record('deleted-account:a1')).toBeUndefined();expect(record('account-delete:a1')).toBeUndefined();
+  });
+
+  it('checks packaged quotes before retiring a lead and leaves the package editable', async () => {
+    await lead(); await save(row('COMMERCIAL_PLAN','commercial:a1',{options:[{id:'option',quoteIds:['q1']}]},{accountId:'a1'}));
+    await expect((await import('../../amplify/functions/communications/deletion')).prepareLeadDeletion('a1','Willow HOA','admin')).rejects.toThrow('package options');
+    expect(record('deleted-account:a1')).toBeUndefined();expect(record('account-delete:a1')).toBeUndefined();expect(record('commercial:a1').data.options).toHaveLength(1);
+  });
+  it('fences a package added concurrently with lead deletion', async () => {
+    await lead();h.beforeWrite=()=>h.records.set('comms:commercial:a1',{id:'commercial:a1',version:1,data:{options:[{quoteIds:['q1']}]}});
+    await expect((await import('../../amplify/functions/communications/deletion')).prepareLeadDeletion('a1','Willow HOA','admin')).rejects.toThrow();
+    expect(record('deleted-account:a1')).toBeUndefined();
+  });
+  it('checks presented quote history before retiring a lead', async () => {
+    await lead();h.records.set('Quote:q1',{id:'q1',accountId:'a1',status:'PRESENTED'});
+    await expect((await import('../../amplify/functions/communications/deletion')).prepareLeadDeletion('a1','Willow HOA','admin')).rejects.toThrow('proposal or binding history');expect(record('deleted-account:a1')).toBeUndefined();
+  });
   it('rejects a signed-fee lead before writing a deletion tombstone', async () => {
     h.records.set('Account:a1', { id: 'a1', brokerFeeHistory: true });
     await expect((await import('../../amplify/functions/communications/deletion')).prepareLeadDeletion('a1', 'Willow HOA', 'admin')).rejects.toThrow('signed broker fee disclosure');

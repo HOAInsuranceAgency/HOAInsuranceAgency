@@ -1,5 +1,9 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
+  quoteExtraction: 'read',
+  quoteExtractionHistory: 'read',
+  quoteExtractionSource: 'read',
+  confirmQuoteExtraction: 'write',
   carrierWork: 'read',
   updateCarrierWork: 'write',
   accountPermissions: 'read',
