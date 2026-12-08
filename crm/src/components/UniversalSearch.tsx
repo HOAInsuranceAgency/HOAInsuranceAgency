@@ -217,6 +217,8 @@ export default function UniversalSearch() {
   // unless the keystroke belongs to a field being typed in or a dialog.
   useEffect(() => {
     function onGlobalKey(e: KeyboardEvent) {
+      // Runtime keydown events are not always native KeyboardEvents.
+      if (typeof e.key !== "string") return;
       const isSlash = e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey;
       const isCmdK = e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey);
       if (!isSlash && !isCmdK) return;

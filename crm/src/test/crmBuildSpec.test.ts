@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { expect, it } from 'vitest';
 
@@ -8,10 +10,19 @@ it('verifies retained backend resources after deployment before the frontend can
     applications: { appRoot: string; backend?: { phases: { build: { commands: string[] } } } }[];
   };
   const commands = spec.applications.find(app => app.appRoot === 'crm')!.backend!.phases.build.commands;
-  const deploy = commands.indexOf('node scripts/deploy-migration-backend.mjs');
-  const guards = commands.flatMap((command, index) => command === 'node scripts/assert-migration-destination.mjs' ? [index] : []);
-  expect(deploy).toBeGreaterThan(-1);
-  expect(guards.some(index => index < deploy)).toBe(true);
-  expect(guards.some(index => index > deploy)).toBe(true);
-  expect(commands.at(-1)).toBe('node scripts/assert-migration-destination.mjs');
+  // The builtins-only driver preserves the ordinary pre/post guards and makes
+  // the exceptional frontend-only path fail closed. Its command paths are
+  // exercised with fake ports in scripts/crm-hosting-release.test.mjs.
+  expect(commands.at(-1)).toBe('node scripts/build-crm-hosting.mjs');
+  expect(commands.indexOf('nvm use 22')).toBeLessThan(commands.length - 1);
+  const driver = readFileSync(new URL('../../scripts/build-crm-hosting.mjs', import.meta.url), 'utf8');
+  const ordinary = driver.slice(driver.indexOf('if (!Object.hasOwn'), driver.indexOf('let pin;'));
+  const deploy = ordinary.indexOf('scripts/deploy-migration-backend.mjs');
+  expect(deploy).toBeGreaterThan(ordinary.indexOf('scripts/assert-migration-destination.mjs'));
+  expect(ordinary.lastIndexOf('scripts/assert-migration-destination.mjs')).toBeGreaterThan(deploy);
+});
+
+it('runs the frontend release fail-closed command contracts in repository CI', () => {
+  expect(() => execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../../../scripts/crm-hosting-release.test.mjs', import.meta.url))],
+    { encoding: 'utf8', stdio: 'pipe' })).not.toThrow();
 });
