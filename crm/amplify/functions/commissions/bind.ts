@@ -1,5 +1,6 @@
 import { agencyDay } from '../../../../shared/agencyTime';
 import { getFee } from '../broker-fees/store';
+import { packageFeeBindingWrites } from '../broker-fees/packageFeeBinding';
 import { ipfsFinancedCents, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
 import { brokerFeeCents } from '../../../../shared/brokerFees';
 import { normalizeClientConditions, normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
@@ -302,6 +303,7 @@ export async function bindPolicy(event: Event, input: Data) {
     (accountAccessCheck?.ConditionExpression ? ` AND (${accountAccessCheck.ConditionExpression})` : '');
   const billingGuard = bindBillingConditions(quote);
   const guards: Transaction = [
+    ...(account.brokerFeeHistory ? await packageFeeBindingWrites(accountId,quoteId,at) : []),
     ...(agreement ? [agreement.write] : []),
     // Binding also updates/checks this Account. Fold the visibility-stage fence
     // into that operation below instead of targeting the same item twice.

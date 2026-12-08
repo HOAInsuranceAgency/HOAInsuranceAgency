@@ -11,13 +11,14 @@ export interface PackageBrokerFee {
   effectiveDate: string; collectionMethod: 'DIRECT' | 'IPFS' | 'HOA_FINANCE';
   financingReference: string; documentId: string; sourceReference: string;
   coverageConfirmed: boolean; receipts: PackageFeeReceipt[];
+  bookedAt?: string; boundQuoteIds?: string[];
   policyCostCents?: number;
   createdAt: string; updatedAt: string; updatedBy: string;
 }
 export interface PackageFeeSource { id: string; accountId: string; brokerFee?: number | null; status?: string | null; quoteId?: string | null }
 export type PackageFeeView = PackageBrokerFee & { booked: boolean; collectedCents: number; refundedCents: number };
 export function packageFeeBooked(fee: PackageBrokerFee, quotes: readonly PackageFeeSource[]) {
-  return fee.coverageConfirmed || fee.policyIds.length > 0 || fee.quoteIds.length > 0 && fee.quoteIds.every(id => quotes.some(q => q.id === id && q.status === 'BOUND'));
+  return !!fee.bookedAt || fee.receipts.length > 0 || fee.coverageConfirmed || fee.policyIds.length > 0 || fee.quoteIds.length > 0 && fee.quoteIds.every(id => quotes.some(q => q.id === id && q.status === 'BOUND'));
 }
 export function packageFeeView(fee: PackageBrokerFee, quotes: readonly PackageFeeSource[]): PackageFeeView {
   const collectedCents = fee.receipts.filter(r => r.kind === 'RECEIPT').reduce((n,r) => n + r.amountCents,0);

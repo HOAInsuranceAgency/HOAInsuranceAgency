@@ -85,8 +85,11 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
       collectionMethod:method as PackageBrokerFee['collectionMethod'],financingReference:reference,documentId,sourceReference,
       coverageConfirmed:input.coverageConfirmed===true,receipts:[],createdAt:previous?.createdAt??now,updatedAt:now,updatedBy:actor};
     const resolved=await sources(next); assertPackageSources(accountId,resolved.map(s=>s.row));
+    if(resolved.some(s=>s.model==='Policy'&&s.row.quoteId&&quoteIds.includes(s.row.quoteId)))throw new Error('Select the bound policy or its quote, not both.');
     const explicit=new Set([...quoteIds,...policyIds]);
     next.policyCostCents=clientChargeTotals(resolved.filter(s=>explicit.has(s.row.id)).map(s=>s.row)).clientTotalCents;
+    next.boundQuoteIds=resolved.filter(s=>s.model==='Quote'&&s.row.status==='BOUND').map(s=>s.row.id);
+    if(packageFeeView(next,resolved.filter(s=>s.model==='Quote').map(s=>s.row)).booked)next.bookedAt=now;
     if(!sourceReference||!documentId)throw new Error('A package fee requires a source reference and supporting document.');
     if(policyIds.length && !next.coverageConfirmed)throw new Error('Confirm the existing coverage and attach its supporting document.');
     if(documentId)checks.push(await evidence(accountId,documentId),retainDocument(documentId));
