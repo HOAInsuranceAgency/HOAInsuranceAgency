@@ -308,3 +308,9 @@
     padding: 16px;
   }
 }
+
+.package-internal-estimates { margin: 0 0 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.package-internal-estimates > summary { padding: 12px 16px; cursor: pointer; font-weight: 600; font-size: 13px; }
+.package-internal-estimates > summary span { margin-left: 12px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.package-internal-estimates > .package-summary { border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; margin: 0; }
+@media(max-width: 650px) { .package-internal-estimates > summary span { display: block; margin: 5px 0 0 14px; } }

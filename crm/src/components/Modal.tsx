@@ -77,6 +77,9 @@ export default function Modal({
     const restoreTo = document.activeElement;
     boxRef.current?.focus();
     return () => {
+      // A successor dialog may already own focus (import review -> quote editor).
+      const activeDialog = document.activeElement?.closest('[role="dialog"]');
+      if (activeDialog && activeDialog !== boxRef.current) return;
       if (restoreTo instanceof HTMLElement && restoreTo.isConnected) {
         restoreTo.focus();
       }

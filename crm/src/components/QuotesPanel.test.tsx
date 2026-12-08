@@ -4,9 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listAllPages } from "../../../shared/pagination";
 import type { Account } from "../lib/client";
-import { OwnerContext } from "../lib/auth";
+import { OwnerContext, AdminContext } from "../lib/auth";
 
-const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn(), invoiceUpdate: vi.fn(), documentUpdate: vi.fn(), finance: vi.fn(),
+const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), remove: vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn(), invoiceUpdate: vi.fn(), documentUpdate: vi.fn(), finance: vi.fn(),
   permissions: { assigned: true, level: 'OWN', edit: true, collaborate: true, send: true, invoice: true, bind: true } }));
 vi.mock('./AccountPermissions', () => ({ useAccountPermissions: () => h.permissions }));
 vi.mock("./QuotePackages", () => ({ default: () => null }));
@@ -14,7 +14,7 @@ vi.mock("./CoverageForm", () => ({ default: ({ initialCarrierId, onCancel }: { i
 vi.mock("../lib/useAgencyDay", () => ({ useAgencyDay: () => "2026-11-03" }));
 vi.mock("../lib/communications", () => ({ communicationRequest: h.request }));
 vi.mock("../lib/client", () => ({
-  client: { queries: { carrierPaymentPreview: h.preview }, mutations: { bindCommissionPolicy: h.bind, brokerFeeAction: h.fee, servicePfLoan: h.finance }, models: { Quote: { list: h.quotes, update: h.update, get: h.getQuote }, Carrier: { list: h.carriers }, Policy: { list: h.policies, create: h.createPolicy }, Account: { update: h.accountUpdate }, Invoice: { list: h.children, update: h.invoiceUpdate }, Document: { list: h.children, update: h.documentUpdate }, PfLoan: { list: h.children } } },
+  client: { queries: { carrierPaymentPreview: h.preview }, mutations: { bindCommissionPolicy: h.bind, brokerFeeAction: h.fee, servicePfLoan: h.finance }, models: { Quote: { list: h.quotes, update: h.update, delete: h.remove, get: h.getQuote }, Carrier: { list: h.carriers }, Policy: { list: h.policies, create: h.createPolicy }, Account: { update: h.accountUpdate }, Invoice: { list: h.children, update: h.invoiceUpdate }, Document: { list: h.children, update: h.documentUpdate }, PfLoan: { list: h.children } } },
   listAllPages: (...args: Parameters<typeof listAllPages>) => listAllPages(...args),
   friendlyError: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
   fmtDate: (value: string) => value || "—",
@@ -436,8 +436,41 @@ it('opens a new quote from the shortlist and resets prefill for ordinary quote e
   render(<QuotesPanel account={account} onAccountChange={()=>{}} />);
   fireEvent.click(await screen.findByRole('button',{name:'Test shortlist handoff'}));
   expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('carrier-a');
-  expect(scroll).toHaveBeenCalled();
+  expect(screen.getByRole('dialog', {name: 'Add carrier quote'})).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'Cancel quote entry'}));
   fireEvent.click(screen.getByRole('button',{name:'+ New quote'}));
   expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('');
+});
+
+  it.each(['QUOTED','PRESENTED'])('opens retained-term review instead of marking an unreviewed revision %s', async status => {
+    h.quotes.mockResolvedValue({data:[{...quote,status:'DRAFT',coverageReviewRequired:true}]});
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    fireEvent.change(await screen.findByRole('combobox',{name:'Quote status'}),{target:{value:status}});
+    expect(h.update).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog',{name:'Edit carrier quote'})).toBeVisible();
+    expect(screen.getByRole('combobox',{name:'Quote status'})).toHaveValue('DRAFT');
+  });
+  it('shows the carrier reference in the row and deletion confirmation', async () => {
+    h.quotes.mockResolvedValue({data:[{...quote,coverageDetails:JSON.stringify({quoteReference:'LOCAL-DELETE-TEST'})}]});
+    render(<AdminContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()} /></AdminContext.Provider>);
+    const table=await screen.findByRole('table',{name:'Carrier quotes'});
+    expect(within(table).getByText('Ref LOCAL-DELETE-TEST')).toBeVisible();
+    fireEvent.click(within(table).getByRole('button',{name:'Delete quote'}));
+    expect(within(screen.getByRole('dialog')).getByText('Ref LOCAL-DELETE-TEST')).toBeVisible();
+  });
+
+it('opens new and existing quotes in focused dialogs',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'+ New quote'}));expect(screen.getByRole('dialog',{name:'Add carrier quote'})).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Close'}));fireEvent.click(screen.getByRole('button',{name:'Edit'}));expect(screen.getByRole('dialog',{name:'Edit carrier quote'})).toBeVisible();
+});
+it('explains delete permissions without performing a write',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(screen.getByText(/administrator can delete/)).toBeVisible();expect(h.remove).not.toHaveBeenCalled();
+});
+it('confirms and deletes an unused quote, then refreshes the list',async()=>{
+ h.quotes.mockResolvedValue({data:[quote]});h.remove.mockResolvedValue({data:quote});h.request.mockResolvedValue({items:[{plan:emptyCommercialPlan(account.id)}]});
+ render(<AdminContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()}/></AdminContext.Provider>);
+ fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(h.remove).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Delete quote permanently'}));
+ await waitFor(()=>expect(h.remove).toHaveBeenCalledWith({id:quote.id}));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
 });

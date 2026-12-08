@@ -235,6 +235,7 @@ export async function bindPolicy(event: Event, input: Data) {
     'glProductsCompletedOps',
     'glClaimsMade',
     'glAggregateAppliesTo',
+    'coverageDetails',
     'perOccurrenceDeductible',
     'perUnitDeductible',
     'blanketLimit',

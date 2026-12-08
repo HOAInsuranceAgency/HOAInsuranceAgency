@@ -162,3 +162,10 @@ describe("Modal", () => {
     expect(document.activeElement).toBe(close);
   });
 });
+
+it('does not steal focus from a successor dialog when the prior dialog closes',()=>{
+ const previous=render(<Modal title="Import" onClose={()=>{}}>Import</Modal>);
+ render(<Modal title="Quote editor" onClose={()=>{}}>Edit</Modal>);
+ expect(screen.getByRole('dialog',{name:'Quote editor'})).toHaveFocus();
+ previous.unmount();expect(screen.getByRole('dialog',{name:'Quote editor'})).toHaveFocus();
+});

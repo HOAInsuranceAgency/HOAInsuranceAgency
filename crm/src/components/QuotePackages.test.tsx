@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 const permissions = vi.hoisted(() => ({assigned:true,edit:true,send:true}));
 vi.mock('./AccountPermissions', () => ({useAccountPermissions:()=>permissions,AccountEditBoundary:({children}:any)=>children}));
@@ -46,6 +46,7 @@ it("shows the complete client cost to the cent and excludes supplier charges fro
 it("retains a package draft through refresh and account navigation resets it", async () => {
   const view = render(<QuotePackages accountId="a1" quotes={[]} carriers={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "+ Package option" }));
+  expect(screen.getByLabelText("Option name")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Option name"), { target: { value: "Local package draft" } });
   h.resource.loading = true;
   view.rerender(<QuotePackages accountId="a1" quotes={[]} carriers={[]} />);
@@ -72,4 +73,50 @@ it("locks draft fields while saving and preserves them if the write fails", asyn
   fireEvent.submit(screen.getByRole("form", { name: "Edit package option" }));
   await act(async () => {});
   expect(screen.queryByRole("form")).toBeNull();
+});
+
+function incompleteFixture() {
+ const quote={id:'property',accountId:'a1',carrierId:'c1',lines:['Property'],status:'QUOTED',premium:1000,commissionPct:null,effectiveDate:'2099-01-01',expirationDate:'2100-01-01'} as Quote;
+ const liability={...quote,id:'liability',carrierId:'c2',lines:['General Liability'],premium:250} as Quote;
+ const plan={...emptyCommercialPlan('a1'),requiredLines:['Property','General Liability'],options:[{id:'option',name:'Coverage in progress',quoteIds:[quote.id]}]};
+ h.resource.data.entries={a1:{plan}};
+ return {quote,liability,plan};
+}
+it('shows missing coverage before saving and allows an unreviewed draft without allowing a proposal',async()=>{
+ const {quote,liability}=incompleteFixture();
+ render(<QuotePackages accountId="a1" quotes={[quote,liability]} carriers={[]}/>);
+ expect(screen.getByText('Missing General Liability')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Prepare proposal in Front'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Edit option'}));
+ const editor=within(screen.getByRole('form',{name:'Edit package option'}));
+ expect(editor.getByLabelText(/I reviewed these quotes together/)).toBeDisabled();
+ expect(editor.getByRole('button',{name:'Save option'})).toBeEnabled();
+ h.request.mockResolvedValue({plan:emptyCommercialPlan('a1')});
+ fireEvent.click(editor.getByRole('button',{name:'Save option'}));
+ await act(async()=>{});
+ expect(h.request).toHaveBeenCalledWith('saveCommercial',expect.objectContaining({reviewed:false,quoteIds:['property']}),true);
+});
+it('enables explicit review when missing coverage is added and commission remains unknown',()=>{
+ const {quote,liability}=incompleteFixture();
+ render(<QuotePackages accountId="a1" quotes={[quote,liability]} carriers={[]}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Edit option'}));
+ const editor=within(screen.getByRole('form',{name:'Edit package option'}));
+ fireEvent.click(editor.getByRole('checkbox',{name:/Carrier not recorded · General Liability/}));
+ expect(editor.queryByText('Missing General Liability')).toBeNull();
+ expect(editor.getByLabelText(/I reviewed these quotes together/)).toBeEnabled();
+ expect(editor.getByText(/Commission setup pending · Internal follow-up/)).toBeVisible();
+});
+it('clears effective review when refreshed terms become incomplete without discarding the draft',async()=>{
+ const {quote,liability}=incompleteFixture();
+ const view=render(<QuotePackages accountId="a1" quotes={[quote,liability]} carriers={[]}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Edit option'}));
+ const editor=within(screen.getByRole('form',{name:'Edit package option'}));
+ fireEvent.click(editor.getByRole('checkbox',{name:/Carrier not recorded · General Liability/}));
+ fireEvent.click(editor.getByLabelText(/I reviewed these quotes together/));
+ view.rerender(<QuotePackages accountId="a1" quotes={[quote,{...liability,status:'DECLINED'}]} carriers={[]}/>);
+ expect(editor.getByLabelText(/I reviewed these quotes together/)).not.toBeChecked();
+ expect(editor.getByLabelText(/I reviewed these quotes together/)).toBeDisabled();
+ h.request.mockResolvedValue({plan:emptyCommercialPlan('a1')});
+ fireEvent.click(editor.getByRole('button',{name:'Save option'}));await act(async()=>{});
+ expect(h.request).toHaveBeenCalledWith('saveCommercial',expect.objectContaining({reviewed:false}),true);
 });

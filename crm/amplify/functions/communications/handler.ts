@@ -87,6 +87,9 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       await commit([put(next, previous), put(row('ACCESS_SETTINGS_AUDIT', `access-settings-audit:${randomUUID()}`, { actor, before: previous?.data.policy ?? DEFAULT_SALESPERSON_ACCESS, after: policy }))]);
       return { ok: true, policy, version: next.version, updatedAt: next.updatedAt, updatedBy: actor };
     }
+    if (op === 'quoteExtractionSource') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionSource(input)};
+    if (op === 'quoteExtractionHistory') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionHistory(input)};
+    if (op === 'quoteExtraction' || op === 'confirmQuoteExtraction') return {ok:true,...await (await import('./quoteExtraction')).quoteExtractionOperation(op,input,actor)};
     if (op === 'carrierWork' || op === 'updateCarrierWork') {
       return { ok: true, ...await (await import('./carrierWork')).carrierWorkOperation(op, input, actor) };
     }

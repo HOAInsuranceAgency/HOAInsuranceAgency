@@ -1,3 +1,5 @@
+import BusinessDraftButton from './BusinessDraftButton';
+import PackageReadiness from './PackageReadiness';
 import { AccountEditBoundary, useAccountPermissions } from './AccountPermissions';
 import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
 import { Button } from "./ui/Button";
@@ -15,13 +17,14 @@ import {
   formatCommission,
   emptyCommercialPlan,
   packageAssessment,
+  packageTerms,
   pendingCommission,
   type CommercialPlan,
   type PackageOption,
 } from '../../../shared/quotePackages';
 import { OpportunityEstimate } from './OpportunityEstimate';
 import { formatMoney } from '../../../shared/invoiceTotals';
-import BusinessDraftButton from './BusinessDraftButton';
+
 import './QuotePackages.css';
 
 export default function QuotePackages(props: Parameters<typeof QuotePackagesContent>[0]) {
@@ -113,6 +116,11 @@ function QuotePackagesContent({
       (['QUOTED', 'PRESENTED', 'BOUND'].includes(q.status) ||
         editor?.quoteIds.includes(q.id)),
   );
+  const editorAssessment = editor ? packageAssessment(
+    { ...plan, requiredLines: editor.requiredLines },
+    { id: editor.optionId ?? '', name: editor.name, quoteIds: editor.quoteIds },
+    quotes, today, false,
+  ) : null;
   return (
     <section
       className="card quote-packages"
@@ -123,7 +131,7 @@ function QuotePackagesContent({
         <div>
           <h2>Package options</h2>
           <p className="muted small">
-            Group quotes into complete coverage options for the client.
+            Group reviewed quotes into complete coverage options for the client.
           </p>
         </div>
         <Button variant="secondary"
@@ -152,6 +160,8 @@ function QuotePackagesContent({
         </p>
       ) : (
         <>
+          <details className="package-internal-estimates">
+            <summary>Internal estimates <span>Opportunity and commission follow-up</span></summary>
           <div className="package-summary">
             <div className="package-metric">
               <h3>Estimated opportunity</h3>
@@ -167,6 +177,7 @@ function QuotePackagesContent({
               <p className="muted small">{forecast.label}</p>
             </div>
           </div>
+          </details>
           {!!plan.requiredLines.length && (
             <div className="package-coverages">
               <span className="muted small">Coverages needed</span>
@@ -210,7 +221,7 @@ function QuotePackagesContent({
                     <div>
                       <dt>Commission</dt>
                       <dd>
-                        {assessment.complete
+                        {assessment.complete && assessment.commissionCents != null
                           ? formatCommission(assessment.commissionCents)
                           : '—'}
                       </dd>
@@ -218,16 +229,13 @@ function QuotePackagesContent({
                     <div><dt>Supplier fees and taxes</dt><dd>{formatMoney(assessment.passThroughCents / 100)}</dd></div>
                     <div><dt>HOA broker fees</dt><dd>{formatMoney(assessment.brokerFeeCents / 100)}</dd></div>
                     <div><dt>Client policy total</dt><dd>{formatMoney(assessment.clientTotalCents / 100)}</dd></div>
-                    <div><dt>Total agency revenue</dt><dd>{assessment.complete ? formatMoney(assessment.agencyRevenueCents / 100) : '—'}</dd></div>
+                    <div><dt>Total agency revenue</dt><dd>{assessment.complete && assessment.agencyRevenueCents != null ? formatMoney(assessment.agencyRevenueCents / 100) : 'Pending'}</dd></div>
                   </dl>
-                  {assessment.problems.length ? (
-                    <p className="muted small">
-                      {assessment.problems.join('. ')}.
-                    </p>
-                  ) : (
+                  <PackageReadiness assessment={assessment} />
+                  {assessment.complete && assessment.boundCount > 0 && (
                     <p className="small muted">
                       {assessment.boundCount
-                        ? `${assessment.boundCount} of ${assessment.quoteCount} policies bound. Remaining commission: ${formatCommission(assessment.pendingCents)}.`
+                        ? `${assessment.boundCount} of ${assessment.quoteCount} policies bound. Remaining commission: ${assessment.pendingCents == null ? 'Pending' : formatCommission(assessment.pendingCents)}.`
                         : 'Reviewed package · complete coverage option'}
                     </p>
                   )}
@@ -242,7 +250,7 @@ function QuotePackagesContent({
                         >
                           {chosen ? 'Review / revise option' : 'Edit option'}
                         </Button>
-                        {(!chosen || forecast.cents == null) && (
+                        {(!chosen || !assessment.complete || option.quoteIds.some(id => { const quote = quotes.find(q=>q.id===id); return !quote || plan.selectedTerms?.[id] !== packageTerms(quote); })) && (
                           <Button variant="primary"
 
                             disabled={saving || !permissions.edit || !assessment.complete}
@@ -310,7 +318,7 @@ function QuotePackagesContent({
               aria-label="Edit package option"
               onSubmit={(e) => {
                 e.preventDefault();
-                void write({ action: 'SAVE_OPTION', ...editor });
+                void write({ action: 'SAVE_OPTION', ...editor, reviewed: editor.reviewed && !!editorAssessment?.complete });
               }}
               className="package-editor"
             >
@@ -321,6 +329,7 @@ function QuotePackagesContent({
                 <label htmlFor="package-option-name">Option name</label>
                 <Input
                   id="package-option-name"
+                  autoFocus
                   value={editor.name}
                   disabled={saving || !permissions.edit}
                   maxLength={100}
@@ -410,13 +419,8 @@ function QuotePackagesContent({
                   </div>
                 </fieldset>
               </div>
-              {!!packageAssessment(
-                { ...plan, requiredLines: editor.requiredLines },
-                { id: '', name: editor.name, quoteIds: editor.quoteIds },
-                quotes,
-                today,
-                false,
-              ).overlaps.length && (
+              {editorAssessment && <PackageReadiness assessment={editorAssessment} editing />}
+              {!!editorAssessment?.overlaps.length && (
                 <p className="package-notice small">
                   Some coverage lines overlap. Check limits, layers and carrier
                   requirements before marking this option reviewed.
@@ -425,8 +429,8 @@ function QuotePackagesContent({
               <label className="package-review">
                 <Input
                   type="checkbox"
-                  checked={editor.reviewed}
-                  disabled={saving || !permissions.edit}
+                  checked={editor.reviewed && !!editorAssessment?.complete}
+                  disabled={saving || !permissions.edit || !editorAssessment?.complete}
                   onChange={(e) =>
                     setEditor({ ...editor, reviewed: e.target.checked })
                   }
