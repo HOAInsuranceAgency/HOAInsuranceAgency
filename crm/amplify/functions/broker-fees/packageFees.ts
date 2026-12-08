@@ -88,6 +88,12 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
     if(resolved.some(s=>s.model==='Policy'&&s.row.quoteId&&quoteIds.includes(s.row.quoteId)))throw new Error('Select the bound policy or its quote, not both.');
     const explicit=new Set([...quoteIds,...policyIds]);
     next.policyCostCents=clientChargeTotals(resolved.filter(s=>explicit.has(s.row.id)).map(s=>s.row)).clientTotalCents;
+    next.policyCostBasis='RECORDED_COVERAGE';
+    if(input.policyCostCents!=null) {
+      if(!next.coverageConfirmed)throw new Error('An agreement coverage-cost correction requires confirmed existing coverage.');
+      next.policyCostCents=packageFeeAmount(input.policyCostCents);
+      next.policyCostBasis='AGREEMENT';
+    }
     next.boundQuoteIds=resolved.filter(s=>s.model==='Quote'&&s.row.status==='BOUND').map(s=>s.row.id);
     if(packageFeeView(next,resolved.filter(s=>s.model==='Quote').map(s=>s.row)).booked)next.bookedAt=now;
     if(!sourceReference||!documentId)throw new Error('A package fee requires a source reference and supporting document.');

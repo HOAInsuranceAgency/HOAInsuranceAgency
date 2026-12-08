@@ -13,6 +13,7 @@ export interface PackageBrokerFee {
   coverageConfirmed: boolean; receipts: PackageFeeReceipt[];
   bookedAt?: string; boundQuoteIds?: string[];
   policyCostCents?: number;
+  policyCostBasis?: 'RECORDED_COVERAGE' | 'AGREEMENT';
   createdAt: string; updatedAt: string; updatedBy: string;
 }
 export interface PackageFeeSource { id: string; accountId: string; brokerFee?: number | null; status?: string | null; quoteId?: string | null }
