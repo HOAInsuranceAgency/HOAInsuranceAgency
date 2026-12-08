@@ -16,6 +16,21 @@ afterEach(() => vi.restoreAllMocks());
 const current=()=>({...normalizeAccountView({},'LEAD',true),state:'MA',columns:['name','contact','renewal']});
 function page(onApply=vi.fn()){return <AccountSavedViews current={current()} stage="LEAD" admin onApply={onApply} onReset={vi.fn()}/>;}
 async function saveNamed(name:string){await waitFor(()=>expect(screen.getByRole('button',{name:'Save current view'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'Save current view'}));fireEvent.change(screen.getByRole('textbox',{name:'View name'}),{target:{value:name}});fireEvent.click(screen.getByRole('button',{name:'Save view'}));await screen.findByRole('option',{name});}
+it.each(['new', 'rename'] as const)('cancels %s naming without saving a valid entered name', async mode => {
+  render(page());
+  if (mode === 'rename') await saveNamed('Original');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save current view' })).toBeEnabled());
+  const before = structuredClone(stored);
+  h.request.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: mode === 'rename' ? 'Rename view' : 'Save current view' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'Do not save' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel naming' }));
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'View name' })).not.toBeInTheDocument());
+  expect(h.request.mock.calls.some(([operation]) => operation === 'saveAccountViews')).toBe(false);
+  expect(stored).toEqual(before);
+  expect(screen.queryByRole('option', { name: 'Do not save' })).not.toBeInTheDocument();
+  if (mode === 'rename') expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue(before.views[0].id);
+});
 it('persists filters and columns and applies the saved account view on a new visit',async()=>{
   const first=render(page());await saveNamed('MA renewals');expect(stored.views[0].view).toEqual(current());first.unmount();
   const apply=vi.fn();render(page(apply));await screen.findByRole('option',{name:'MA renewals'});fireEvent.change(screen.getByRole('combobox',{name:'Saved view'}),{target:{value:stored.views[0].id}});expect(apply).toHaveBeenCalledWith(current());
