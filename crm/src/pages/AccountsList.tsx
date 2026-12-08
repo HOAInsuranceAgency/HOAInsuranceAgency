@@ -504,7 +504,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
         {isAdmin && resource.teamError && (
           <p className="error-text" role="alert">
             Salesperson names could not be loaded. {resource.teamError}{" "}
-            <Button type="button" disabled={loading || resource.teamLoading} onClick={() => void refetchAccounts()}>Retry salesperson names</Button>
+            <Button type="button" disabled={loading || resource.teamLoading} onClick={() => void resource.retryTeam()}>Retry salesperson names</Button>
           </p>
         )}
         {refreshError && (

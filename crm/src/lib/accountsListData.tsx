@@ -262,7 +262,7 @@ export function useAccountsListData(stage: Stage, request?: AccountListRequest) 
     await Promise.all([legacy.refreshCommercial(), ...(request ? [paged.refetch()] : [])]);
   }, [legacy.refreshCommercial, paged.refetch, !!request]);
   if (request && !paged.fallback) return paged;
-  return { ...legacy, refetch, refreshCommercial, paged: false as const, teamLoading: legacy.loading, teamError: '',
+  return { ...legacy, refetch, refreshCommercial, paged: false as const, teamLoading: legacy.loading, teamError: '', retryTeam: legacy.refetch,
     counts: { active: 0, snoozed: 0, due: 0, all: 0 }, countsLoaded: false,
     forecasts: {} as Record<string, import('../../../shared/accountList').AccountListItem['forecast']>,
     renewals: {} as Record<string, string | null>, nextToken: undefined, loadingMore: false,

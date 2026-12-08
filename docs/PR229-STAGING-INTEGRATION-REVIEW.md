@@ -72,6 +72,8 @@ Local evidence is retained beside this worktree in `.worktrees/pr229-integration
 
 PR #237's initial automated review identified three corrections. Cancel naming now explicitly avoids form submission; administrator downloads wait for salesperson names and expose a visible retry after team-loading failure; enum tables now have one shared source with the CRM adapter retaining bidirectional checks against every corresponding schema enum. All 82 focused tests and frontend/backend type checks passed after these corrections. Hosted verification must pass again on the corrected head.
 
+The team-name retry reloads the independent team request, rather than only refreshing account pages. The expanded focused run, including failed-team-request recovery, passed all 121 tests across six files. Final-head hosted checks include both type checks and the complete suite.
+
 The Cancel naming issue also exists on #229's source branch. That branch remains unchanged as requested; carry the cancellation fix and regression test to #229 separately before approving its main release. The team-loading integration and enum duplication corrections apply to this staging candidate.
 
 ## Release steps after local approval

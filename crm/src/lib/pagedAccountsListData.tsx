@@ -36,6 +36,8 @@ export function usePagedAccountsListData(request?: AccountListRequest) {
   const [team, setTeam] = useState<TeamEligibility[]>([]);
   const [teamLoading, setTeamLoading] = useState(true);
   const [teamError, setTeamError] = useState('');
+  const [teamAttempt, setTeamAttempt] = useState(0);
+  const retryTeam = useCallback(() => setTeamAttempt(attempt => attempt + 1), []);
   const scope = useRef({ key, active: false, generation: 0 });
   scope.current.key = key;
   const current = useRef(state); current.current = state;
@@ -126,7 +128,7 @@ export function usePagedAccountsListData(request?: AccountListRequest) {
       } })
       .finally(() => { if (active) setTeamLoading(false); });
     return () => { active = false; };
-  }, [!!request]);
+  }, [!!request, teamAttempt]);
 
   const loadMore = useCallback(async () => {
     const input = latest.current, previous = current.current;
@@ -178,6 +180,6 @@ export function usePagedAccountsListData(request?: AccountListRequest) {
   const data: AccountsListData = { accounts: visible.items.map(item => item.account) as Account[],
     contacts: visible.items.flatMap(item => item.contact ? [item.contact] : []) as Contact[], policies: [], quotes: [], quoteError: '',
     commercial: { team, entries: Object.fromEntries(visible.items.map(item => [item.account.id, item.commercial])) } };
-  return { ...visible, data, paged: true as const, teamLoading, teamError, refetch: refresh, refreshCommercial: refresh, setCommercial, loadMore, exportAll,
+  return { ...visible, data, paged: true as const, teamLoading, teamError, retryTeam, refetch: refresh, refreshCommercial: refresh, setCommercial, loadMore, exportAll,
     forecasts: Object.fromEntries(visible.items.map(item => [item.account.id, item.forecast])), renewals: Object.fromEntries(visible.items.map(item => [item.account.id, item.renewalDate])) };
 }

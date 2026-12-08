@@ -216,7 +216,7 @@ it('exports all projected pages with the selected columns and current lead statu
 });
 
 it('blocks admin exports until team names load and exposes a retry after failure', () => {
- Object.assign(h.resource, {paged:true, teamLoading:true, teamError:'', forecasts:{}, renewals:{}, counts:{active:2,snoozed:0,due:0,all:2}, countsLoaded:true});
+ Object.assign(h.resource, {paged:true, teamLoading:true, teamError:'', retryTeam:vi.fn(), forecasts:{}, renewals:{}, counts:{active:2,snoozed:0,due:0,all:2}, countsLoaded:true});
  const mounted = render(page());
  expect(h.downloadDisabled).toBe(true);
  Object.assign(h.resource, {teamLoading:false, teamError:'Team request failed'});
@@ -224,7 +224,7 @@ it('blocks admin exports until team names load and exposes a retry after failure
  expect(h.downloadDisabled).toBe(true);
  expect(screen.getByRole('alert')).toHaveTextContent('Salesperson names could not be loaded');
  fireEvent.click(screen.getByRole('button', {name:'Retry salesperson names'}));
- expect(h.resource.refetch).toHaveBeenCalledOnce();
+ expect(h.resource.retryTeam).toHaveBeenCalledOnce();
  h.resource.teamError='';
  mounted.rerender(page());
  expect(h.downloadDisabled).toBe(false);

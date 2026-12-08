@@ -185,3 +185,20 @@ it('explicit refresh probes the projected path again while keeping the authorize
   await waitFor(() => expect(combined.paged).toBe(true));
   expect(combined.data.accounts[0].id).toBe('fresh-projection');
 });
+
+it('retries failed team names independently and releases the export readiness flag', async () => {
+ let failed = true;
+ h.request.mockImplementation(async operation => {
+   if (operation === 'team') { if (failed) throw new Error('Team unavailable'); return {team:[{userId:'alice', name:'Alice Agent'}]}; }
+   return operation === 'accountListCounts' ? totals : page('a');
+ });
+ render(<Probe />);
+ await waitFor(() => expect(latest.teamError).toBe('Team unavailable'));
+ expect(latest.teamLoading).toBe(false);
+ failed = false;
+ act(() => latest.retryTeam());
+ await waitFor(() => expect(latest.data.commercial.team[0]?.name).toBe('Alice Agent'));
+ expect(latest.teamError).toBe('');
+ expect(latest.teamLoading).toBe(false);
+ expect(h.request.mock.calls.filter(([operation]) => operation === 'team')).toHaveLength(2);
+});
