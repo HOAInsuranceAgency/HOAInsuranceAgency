@@ -46,6 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks(); h.records.clear();
   process.env.ACCESS_TABLES = JSON.stringify({ Account: "accounts", Document: "documents", Quote: "quotes", Policy: "policies", Certificate: "certificates", Invoice: "invoices", Carrier: "carriers", License: "licenses", GlApplication: "gl", PfLoan: "loans", UserProfile: "profiles" });
   process.env.COMMUNICATION_TABLE = "communications"; process.env.STORAGE_BUCKET = "bucket"; process.env.USER_ACCESS_TABLE = "user-access";
+  process.env.BROKER_FEE_TABLE = "broker-fees";
   h.records.set("communications:workflow:a", { data: { salespersonId: "alice" } });
   h.records.set("communications:workflow:b", { data: { salespersonId: "bob" } });
   h.records.set("accounts:a", { id: "a" }); h.records.set("accounts:b", { id: "b" });
@@ -72,6 +73,14 @@ it("authorizes uploading a pending Document while refusing reads until its key i
   h.sign.mockClear();
   await expect(handler({ fieldName: "crmFile", identity, arguments: { operation: "read", path, validateObjectExistence: true } })).rejects.toThrow("not available");
   expect(h.s3).not.toHaveBeenCalled(); expect(h.sign).not.toHaveBeenCalled();
+});
+it.each(["write", "delete"])("refuses to sign %s access to evidence retained by a package fee", async operation => {
+  h.records.set("broker-fees:package-fee-document:doc", { id: "package-fee-document:doc" });
+  await expect(handler({ fieldName: "crmFile", identity,
+    arguments: { operation, path: "documents/ACCOUNT/a/doc/file.pdf", sizeBytes: 1 },
+  })).rejects.toThrow("Package fee evidence cannot be replaced or deleted");
+  expect(h.sign).not.toHaveBeenCalled();
+  expect(h.s3).not.toHaveBeenCalled();
 });
 it("lets a collaborator upload the pending document before publishing its key, using create-only signing", async () => {
   const sharedIdentity = { ...identity, groups: ['PRODUCER'] };
