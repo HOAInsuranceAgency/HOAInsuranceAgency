@@ -7,7 +7,7 @@ import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Textarea";
 import { listAllPages } from "../../../shared/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSaveStatus } from "./SaveStatus";
 import {
   client,
@@ -51,6 +51,7 @@ export default function CoverageForm({
   accountId,
   carriers,
   existing,
+  initialCarrierId = "",
   onSaved,
   onCancel,
 }: {
@@ -58,6 +59,7 @@ export default function CoverageForm({
   accountId: string;
   carriers: Carrier[];
   existing: Quote | Policy | null;
+  initialCarrierId?: string;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -69,8 +71,10 @@ export default function CoverageForm({
   const editing = !!existing;
   const asPolicy = existing as Policy | null;
 
+  const [initialCommission] = useState(() => inputValue(carriers.find(carrier => carrier.id === initialCarrierId)?.standardCommissionPct));
+  const defaultedCarrier = useRef(carriers.some(carrier => carrier.id === initialCarrierId) ? initialCarrierId : '');
   const { form, setF, patch, markSaved } = useFormState({
-    carrierId: existing?.carrierId ?? "",
+    carrierId: existing?.carrierId ?? initialCarrierId,
     renewalPolicyId: (existing as Quote | null)?.renewalPolicyId ?? "",
     offerExpiresAt: (existing as Quote | null)?.offerExpiresAt ?? "",
     policyNumber: asPolicy?.policyNumber ?? "",
@@ -88,7 +92,7 @@ export default function CoverageForm({
     status: (existing?.status ?? (isPolicy ? "ACTIVE" : "DRAFT")) as string,
     lines: (existing?.lines ?? []).filter((l): l is string => !!l),
     premium: inputValue(existing?.premium),
-    commissionPct: inputValue(existing?.commissionPct),
+    commissionPct: editing ? inputValue(existing?.commissionPct) : initialCommission,
     brokerFee: inputValue(existing?.brokerFee ?? 0),
     passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
@@ -117,6 +121,14 @@ export default function CoverageForm({
   // value. Deriving it from the form (current ≠ initial) would re-arm the
   // autofill the moment someone typed the standard rate back by hand.
   const [commissionTouched, setCommissionTouched] = useState(editing);
+  useEffect(() => {
+    // Carrier rows may arrive after the shortlist opens the new quote form.
+    // Seed once per carrier, never replace an existing or manually entered rate.
+    const carrier = carriers.find(item => item.id === form.carrierId);
+    if (editing || commissionTouched || !carrier || defaultedCarrier.current === carrier.id) return;
+    defaultedCarrier.current = carrier.id;
+    patch({ commissionPct: inputValue(carrier.standardCommissionPct) });
+  }, [carriers, form.carrierId, editing, commissionTouched, patch]);
 
   // Draft labels and blank rows need not be complete before the amount preview
   // works. Only committed charges use their actual IDs/labels and strict save

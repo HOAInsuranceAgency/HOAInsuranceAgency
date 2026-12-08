@@ -256,7 +256,7 @@ try {
   const reportEnv = Stack.of(backend.communications.resources.lambda).resolve((backend.communications.resources.lambda.node.defaultChild as CfnFunction).environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
-  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE"]) {
+  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE"]) {
     if (reportEnv.variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
   }
   for (const [model, expectedIndex, hash, range] of [["Quote", "dashboardQuotesByStatus", "status", ""], ["Policy", "dashboardPoliciesByBindDate", "__typename", "datePolicyBound"]]) {
@@ -296,18 +296,19 @@ try {
       return attached && props?.PolicyDocument ? [props.PolicyDocument] : [];
     }),
   ];
-  for (const model of ["Policy", "Invoice"]) {
+  for (const model of ["Policy", "Invoice", "UploadPortal", "Loss"]) {
     const table = app.node.findAll().find((node): node is CfnResource => node instanceof CfnResource && node.cfnResourceType === "Custom::AmplifyDynamoDBTable" && node.node.path.endsWith(`/${model}/${model}Table/Default/Default`));
-    if (!table) throw new Error(`Missing ${model} table for lead deletion`);
+    if (!table) throw new Error(`Missing ${model} table for account lookup`);
     const template = Stack.of(table).resolve(table._toCloudFormation());
     const props = Object.values(template.Resources as Record<string, { Properties: typeof paymentProperties }>)[0].Properties;
-    const indexName = reportEnv.variables[`LEAD_DELETION_${model.toUpperCase()}_INDEX`];
+    const indexName = reportEnv.variables[model === 'Loss' ? 'CARRIER_LOSS_ACCOUNT_INDEX' : model === 'UploadPortal' ? 'UPLOAD_PORTAL_ACCOUNT_INDEX' : `LEAD_DELETION_${model.toUpperCase()}_INDEX`];
     const index = props.globalSecondaryIndexes.find(item => item.indexName === indexName);
-    if (!index || index.keySchema.length !== 1 || index.keySchema[0].attributeName !== "accountId" || index.keySchema[0].keyType !== "HASH" || index.projection.projectionType !== "ALL") throw new Error(`Lead deletion must use the existing ${model} account relation index`);
+    if (!index || index.keySchema.length !== 1 || index.keySchema[0].attributeName !== "accountId" || index.keySchema[0].keyType !== "HASH" || index.projection.projectionType !== "ALL") throw new Error(`Account lookup must use the existing ${model} account relation index`);
+    if (model === 'UploadPortal' && !props.globalSecondaryIndexes.some(item => item.keySchema[0]?.attributeName === 'token')) throw new Error('Upload portal token lookup must be preserved');
     const queryResources = reportDocuments.flatMap(document => document.Statement ?? [])
       .filter(statement => statement.Effect === "Allow" && [statement.Action].flat().includes("dynamodb:Query"))
       .flatMap(statement => [statement.Resource].flat()).map(resource => JSON.stringify(resource));
-    if (!queryResources.some(resource => resource?.includes(`table/${model}-`) && resource.includes(`/index/${indexName}`) && !resource.includes("*"))) throw new Error(`Lead deletion needs an exact Query grant on the ${model} account relation index`);
+    if (!queryResources.some(resource => resource?.includes(`table/${model}-`) && resource.includes(`/index/${indexName}`) && !resource.includes("*"))) throw new Error(`Account lookup needs an exact Query grant on the ${model} account relation index`);
   }
   const reportDenyResources = reportDocuments.flatMap(document => document.Statement ?? []).filter(statement =>
     statement.Effect === "Deny" && [statement.Action].flat().includes("dynamodb:PartiQLSelect") &&

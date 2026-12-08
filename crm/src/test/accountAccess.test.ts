@@ -588,6 +588,16 @@ describe('relationship access boundaries', () => {
 
 
 describe('admin-controlled salesperson access', () => {
+  it('scopes upload links to visible accounts and requires edit permission for renewal', async () => {
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+    await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+    configure({ level: 'READ' });
+    await expect(authorizeCustom(producer(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'b' } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+    configure({ level: 'EDIT' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'b' } })).resolves.toBeUndefined();
+  });
   const producer = (groups = ['PRODUCER']) => new AccountAccess({ sub: 'alice', groups }, reader);
   function configure(patch: Record<string, unknown> = {}) {
     records['Account:b'].stage = 'LEAD';
@@ -600,6 +610,37 @@ describe('admin-controlled salesperson access', () => {
     expect(await producer().canAccount('b')).toBe(true);
     expect(await producer(['STAFF']).canAccount('b')).toBe(false);
     expect(await user().canAccount('b')).toBe(false);
+  });
+  it('scopes carrier work to visible accounts and requires edit permission to change the shortlist', async () => {
+    const read = { readOperation: 'carrierWork', input: { accountId: 'b' } };
+    const write = { operation: 'updateCarrierWork', input: { accountId: 'b', carrierId: 'carrier', action: 'add', version: 0 } };
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure();
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'COLLABORATE' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'EDIT' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', { ...write, input: { ...write.input, accountId: '' } })).rejects.toThrow(AccessDenied);
+    configure({ visibility: 'ASSIGNED' });
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(producer(), 'communicationWrite', { ...write, input: { ...write.input, accountId: 'a' } })).resolves.toBeUndefined();
+  });
+  it('scopes lead status reads and requires edit access for status writes', async () => {
+    const read = { readOperation: 'leadProgress', input: { accountId: 'b' } };
+    const write = { operation: 'saveLeadProgress', input: { accountId: 'b', leadProgress: 'CONTACTED', version: 0 } };
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure();
+    await expect(authorizeCustom(producer(), 'communicationRead', read)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'COLLABORATE' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).rejects.toThrow(AccessDenied);
+    configure({ level: 'EDIT' });
+    await expect(authorizeCustom(producer(), 'communicationWrite', write)).resolves.toBeUndefined();
+    await expect(authorizeCustom(producer(), 'communicationWrite', { ...write, input: { ...write.input, accountId: 'a' } })).resolves.toBeUndefined();
   });
   it('keeps clients private in all-leads mode, includes unassigned leads, and rechecks revocation', async () => {
     configure(); records['Account:b'].stage = 'CLIENT';

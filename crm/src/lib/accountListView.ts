@@ -1,20 +1,7 @@
-import type { SortDir } from './useSort';
-import { usStateCode } from "../../../shared/usStates";
-
-export type AccountListStage = 'LEAD' | 'CLIENT';
-export const LEAD_VIEWS = ['Active', 'Snoozed', 'Follow-up due', 'All leads'] as const;
-export type LeadView = typeof LEAD_VIEWS[number];
-export type AccountListView = { leadView: LeadView; salesperson: string; state: string; sortKey: string; dir: SortDir };
-const viewIds = { Active: 'active', Snoozed: 'snoozed', 'Follow-up due': 'due', 'All leads': 'all' } as const;
-const parameters = ['view', 'salesperson', 'state', 'sort', 'dir'] as const;
-const commonSorts = ['name', 'type', 'contact', 'city', 'state', 'units', 'tiv', 'renewal'];
-const leadSorts = ['followUp', 'source', 'form', 'estimate', 'pending', 'entered'];
-const defaults: AccountListView = { leadView: 'Active', salesperson: '', state: '', sortKey: 'renewal', dir: 'asc' };
-
-export function accountStateCode(value: string | null | undefined) {
-  return usStateCode(value);
-}
-
+import { normalizeAccountView, LEAD_VIEWS, type AccountListStage, type AccountListView } from "../../../shared/accountViews";
+export { normalizeAccountView, accountStateCode, LEAD_VIEWS, type AccountListStage, type AccountListView, type LeadView } from "../../../shared/accountViews";
+const viewIds = { Active: "active", Snoozed: "snoozed", "Follow-up due": "due", "All leads": "all" } as const;
+const parameters = ["view", "salesperson", "state", "sort", "dir", "columns", "filters", "match", "q", "density"] as const;
 export function accountViewKey(scope: string | undefined, stage: AccountListStage) {
   // App supplies an opaque Cognito sub plus the exact active role. Never use
   // a person's name/email or the browser's last signed-in account as a fallback.
@@ -22,25 +9,17 @@ export function accountViewKey(scope: string | undefined, stage: AccountListStag
     ? `hoa-crm:account-view:v1:${scope}:${stage}` : null;
 }
 
-export function normalizeAccountView(raw: Partial<Record<keyof AccountListView, unknown>>, stage: AccountListStage, admin: boolean): AccountListView {
-  const sorts = [...commonSorts, ...(stage === 'LEAD' ? leadSorts : []), ...(admin ? ['salesperson'] : [])];
-  return {
-    leadView: stage === 'LEAD' && LEAD_VIEWS.includes(raw.leadView as LeadView) ? raw.leadView as LeadView : defaults.leadView,
-    salesperson: admin && typeof raw.salesperson === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.salesperson) ? raw.salesperson : '',
-    state: typeof raw.state === 'string' && raw.state.trim().length === 2 ? accountStateCode(raw.state) : '',
-    sortKey: typeof raw.sortKey === 'string' && sorts.includes(raw.sortKey) ? raw.sortKey : defaults.sortKey,
-    dir: raw.dir === 'desc' ? 'desc' : 'asc',
-  };
-}
-
 export function hasAccountViewParams(params: URLSearchParams) {
   return parameters.some(key => params.has(key));
 }
 
 export function accountViewFromParams(params: URLSearchParams, stage: AccountListStage, admin: boolean) {
+  let filters:unknown;
+  try { const raw=params.get('filters'); if(raw&&raw.length<=9000)filters=JSON.parse(raw); } catch { /* Invalid copied filters are ignored. */ }
   return normalizeAccountView({
+    filters,filterLogic:params.get('match'),search:params.get('q'),density:params.get('density'),
     leadView: LEAD_VIEWS.find(view => viewIds[view] === params.get('view')),
-    salesperson: params.get('salesperson'), state: params.get('state'), sortKey: params.get('sort'), dir: params.get('dir'),
+    salesperson: params.get('salesperson'), state: params.get('state'), sortKey: params.get('sort'), dir: params.get('dir'), columns: params.has('columns') ? params.get('columns')!.split(',') : undefined,
   }, stage, admin);
 }
 
@@ -51,6 +30,10 @@ export function accountViewParams(current: URLSearchParams, view: AccountListVie
   if (view.salesperson) next.set('salesperson', view.salesperson);
   if (view.state) next.set('state', view.state);
   next.set('sort', view.sortKey); next.set('dir', view.dir);
+  if (view.columns) next.set('columns', view.columns.join(','));
+  if(view.filters?.length){next.set('filters',JSON.stringify(view.filters));next.set('match',view.filterLogic??'all');}
+  if(view.search)next.set('q',view.search);
+  if(view.density)next.set('density',view.density);
   return next;
 }
 

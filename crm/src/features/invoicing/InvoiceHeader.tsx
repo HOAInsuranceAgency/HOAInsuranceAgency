@@ -1,3 +1,4 @@
+import { invoiceDisplayStatus } from '../../../../shared/invoicePaymentStatus';
 import ConfirmButton from "../../components/ConfirmButton";
 import { SaveStatus } from "../../components/SaveStatus";
 import { Button } from "../../components/ui/Button";
@@ -42,7 +43,7 @@ export function InvoiceHeader({ editor }: { editor: InvoiceHeaderState }) {
   return <><div className="card-head">
     <h2 className="invoice-title">
       {invoice.number ?? "Invoice"}
-      <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoice.status)} />
+      <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoiceDisplayStatus(invoice))} />
     </h2>
     <div className="inline-actions">
       <SaveStatus {...saveStatus.status} />

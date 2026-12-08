@@ -115,5 +115,6 @@ it('follows settings links when only the query-string tab changes', async () => 
   await screen.findByText('Uploaded');
   fireEvent.click(screen.getByRole('button', { name: 'Open agency link' }));
   expect(await screen.findByLabelText('Agency NPN')).toHaveValue('123');
-  expect(screen.queryByText('ACORD templates')).toBeNull();
+  expect(screen.getByText('ACORD templates')).not.toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Agency' })).toHaveAttribute('aria-selected', 'true');
 });

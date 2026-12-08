@@ -1,6 +1,10 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
+  carrierWork: 'read',
+  updateCarrierWork: 'write',
   accountPermissions: 'read',
+  documentUploadLink: 'read',
+  renewDocumentUploadLink: 'write',
   salespersonAccessSettings: 'read',
   saveSalespersonAccessSettings: 'write',
   team: 'read',
@@ -48,6 +52,10 @@ export const COMMUNICATION_OPERATION_MODES = {
   saveAttachment: 'write',
   addNote: 'write',
   setLeadDisposition: 'write',
+  saveLeadProgress: 'write',
+  accountViews: 'read',
+  saveAccountViews: 'write',
+  leadProgress: 'read',
   cancelAi: 'write',
   routeConversation: 'write',
   saveLeadSnooze: 'write',

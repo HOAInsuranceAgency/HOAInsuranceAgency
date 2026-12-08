@@ -106,12 +106,13 @@ export const POLICY_STATUS_BADGE = {
  * association gets thanked for money that later bounces.
  */
 export const INVOICE_STATUS_BADGE = {
+  PAYMENT_FAILED: { cls: "red", label: "Payment failed" },
   DRAFT: { cls: "gray", label: "DRAFT" },
   SENT: { cls: "blue", label: "SENT" },
   PROCESSING: { cls: "amber", label: "PROCESSING" },
   PAID: { cls: "green", label: "PAID" },
   VOID: { cls: "red", label: "VOID" },
-} satisfies Record<InvoiceStatus, BadgeSpec>;
+} satisfies Record<InvoiceStatus | "PAYMENT_FAILED", BadgeSpec>;
 
 /** `OcrStatus`. Labels say "OCR" because the column header does not. */
 export const OCR_STATUS_BADGE = {

@@ -1,4 +1,6 @@
 import { useAccountPermissions } from './AccountPermissions';
+import RecordTabStatus from "./RecordTabStatus";
+import DocumentUploadLink from "./DocumentUploadLink";
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
 import { Select } from "./ui/Select";
@@ -360,6 +362,15 @@ function DocumentsPanelContent({
           <span className="documents-helper">PDFs and images are read automatically.</span>
         </div>
       )}
+        {linkAccountId && docsSynced && !loadError && <RecordTabStatus label="Document work summary" metrics={[
+          { label: "Files on account", value: docs.length },
+          { label: "Text processing", value: docs.filter(d => d.ocrStatus === "PENDING" || d.ocrStatus === "PROCESSING").length },
+          { label: "Needs review", value: docs.filter(d => d.s3Key === "pending" || d.ocrStatus === "FAILED").length, attention: true },
+        ]}>{docs.some(d => d.s3Key === "pending") ? "Some files are not available yet. Confirm their upload or generation completed before sharing them."
+          : docs.some(d => d.ocrStatus === "FAILED") ? "Text processing failed for a file. Review the original document before relying on extracted information."
+          : docs.length ? "Review the latest files below and link them to the relevant quote or policy."
+          : "Upload the documents you have and follow up with the client about missing information."}</RecordTabStatus>}
+      {entityType === "ACCOUNT" && <DocumentUploadLink key={entityId} accountId={entityId} />}
       <div className="toolbar documents-toolbar">
         {linkAccountId && (
           <div className="field">

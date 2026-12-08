@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isNonpayableAdjustmentStatement } from '../../../shared/invoicePaymentStatus';
+import { invoiceDisplayStatus, isNonpayableAdjustmentStatement } from '../../../shared/invoicePaymentStatus';
 
 const sentCredit = { sourcePricingVersion: 2, status: 'SENT', sentAt: '2026-11-04T20:00:00Z',
   remittanceCarrierCents: -8000, remittanceCommissionCents: -2000, remittanceInterestCents: 0, remittanceBrokerFeeCents: 0 };
@@ -32,4 +32,11 @@ it('does not finalize drafts, ordinary invoices, unknown receipts, agency fees o
     expect(isNonpayableAdjustmentStatement({ ...sentCredit, ...delta })).toBe(false);
   }
   expect(isNonpayableAdjustmentStatement(null)).toBe(false);
+});
+
+
+it('distinguishes failed payment attempts without changing receivable or retry semantics', () => {
+  expect(invoiceDisplayStatus({ status: 'SENT' })).toBe('SENT');
+  expect(invoiceDisplayStatus({ status: 'SENT', stripePaymentIntentId: 'pi_failed' })).toBe('PAYMENT_FAILED');
+  for (const status of ['PROCESSING', 'PAID', 'VOID']) expect(invoiceDisplayStatus({ status, stripePaymentIntentId: 'pi_retry' })).toBe(status);
 });

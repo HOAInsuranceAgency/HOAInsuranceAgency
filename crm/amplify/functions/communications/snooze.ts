@@ -1,3 +1,4 @@
+import { leadProgressRequiresFollowUp } from "../../../../shared/leadProgress";
 import { agencyDay } from "../../../../shared/agencyTime";
 import {
   emptyLeadSnooze,
@@ -49,6 +50,8 @@ export async function saveLeadSnooze(
     throw new Error("Could not load this lead");
   if (account.data.stage !== "LEAD")
     throw new Error("Follow-ups are only available for leads.");
+  if (values.followUpOn === null && leadProgressRequiresFollowUp(workflow?.data.leadProgress))
+    throw new Error("Choose another lead status before clearing its required follow-up date.");
   if (deleted) throw new Error("This lead is being deleted.");
   const next = row<LeadSnooze>(
     "LEAD_SNOOZE",

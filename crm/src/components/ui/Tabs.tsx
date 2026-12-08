@@ -14,10 +14,11 @@ type TabsProps<Value extends string> = {
   value: Value;
   onChange: (value: Value) => void;
   className?: string;
+  variant?: "underline" | "workspace";
 };
 
 /** Navigation between panels. Filters use SegmentedControl instead. */
-export function Tabs<Value extends string>({ id, label, items, value, onChange, className = '' }: TabsProps<Value>) {
+export function Tabs<Value extends string>({ id, label, items, value, onChange, className = '', variant = 'underline' }: TabsProps<Value>) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const strip = useRef<HTMLDivElement>(null);
   const selected = items.findIndex(item => item.value === value && !item.disabled);
@@ -42,7 +43,7 @@ export function Tabs<Value extends string>({ id, label, items, value, onChange, 
     observer.observe(tab);
     return () => observer.disconnect();
   }, [value, selected]);
-  return <div ref={strip} className={`ui-tabs ${className}`.trim()} role="tablist" aria-label={label}>
+  return <div ref={strip} className={`ui-tabs ${className}`.trim()} role="tablist" data-variant={variant} aria-label={label}>
     {items.map((item, index) => <button
       key={item.value}
       ref={element => { buttons.current[index] = element; }}

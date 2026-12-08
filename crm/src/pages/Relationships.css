@@ -70,3 +70,34 @@
 .relationship-picker .toolbar input { flex: 1; min-width: 100px; }
 .relationship-picker > p, .relationship-picker > button { grid-column: 1 / -1; }
 @media (max-width: 780px) { .relationship-picker { grid-template-columns: 1fr; } }
+
+.relationship-directory-head { border:1px solid var(--border); border-top:3px solid #d3ac5a; background:var(--panel,#fff); border-radius:10px; padding:20px 22px; margin-bottom:18px; }
+.relationship-directory-head .relationship-heading { margin-bottom:18px; align-items:center; }
+.relationship-directory-head .relationship-heading h1 { margin:4px 0 6px; }
+.relationship-directory-head .relationship-heading p:last-child { margin:0; }
+.relationship-directory-head .relationship-toolbar { margin:0; padding-top:16px; border-top:1px solid var(--border); gap:16px; }
+.relationship-directory-head .relationship-toolbar .field:first-child { flex:1 1 280px; max-width:520px; }
+.relationship-directory-head .relationship-toolbar .field:nth-child(2) { width:180px; }
+.relationship-directory-head .relationship-toolbar input[type='search'] { width:100%; }
+.relationship-results-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.relationship-results-head h2 { margin:0 0 5px; }
+.relationship-results-head p { margin:0; }
+.relationship-result-count { margin:14px 0 10px; }
+.relationship-directory table { min-width:600px; }
+.relationship-directory table td:first-child a { font-weight:600; color:var(--navy); }
+.relationship-record-header .relationship-heading { margin:0; }
+.relationship-record-header .relationship-heading h1 { margin:4px 0 6px; }
+.relationship-record-header .relationship-heading p { margin:0; }
+.relationship-record-header .relationship-heading .crm-eyebrow { margin-bottom:4px; }
+.relationship-record-header .relationship-next-step { padding-top:14px; border-top:1px solid var(--border); margin:16px 0 0; font-size:13px; color:var(--muted); }
+.relationship-record-header .relationship-next-step strong { color:var(--navy); margin-right:8px; }
+.relationship-grid > div, .relationship-grid > aside { min-width:0; display:grid; align-content:start; gap:18px; }
+.relationship-grid > div > .card, .relationship-grid > aside > .card { margin:0; }
+.relationship-grid .card-head { flex-wrap:wrap; gap:12px; }
+@media(max-width:780px) {
+ .relationship-directory-head { padding:16px; }
+ .relationship-directory-head .relationship-heading { align-items:stretch; }
+ .relationship-directory-head .relationship-heading > button { align-self:flex-start; }
+ .relationship-directory-head .relationship-toolbar .field:first-child { flex-basis:100%; max-width:none; }
+ .relationship-directory-head .relationship-toolbar .field:nth-child(2) { flex:1; }
+}

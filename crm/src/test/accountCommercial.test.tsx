@@ -10,6 +10,7 @@ vi.mock('../lib/communications', async () => {
   const fixtures = await import('./fixtures/commercialClient');
   return { ...fixtures, communicationRequest: async (operation: string, input: Record<string, unknown>) => {
     if (operation === 'team') return { team: [...fixtures.commercialFixtures.team, { userId: 'other-sales', name: 'Another producer', enabled: true, salesperson: true }] };
+    if (operation === 'accountViews') return { views: [], version: 0 };
     return fixtures.communicationRequest(operation, input);
   } };
 });
@@ -33,6 +34,11 @@ it('keeps unfinished packages in Leads and shows the same visible salesperson fi
     </MemoryRouter></AdminContext.Provider>,
   );
   expect(await screen.findByText('Binding in progress')).toBeTruthy();
+  // Financial and source fields remain available as optional columns.
+  fireEvent.click(screen.getByRole('button', { name: /^Columns/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Pending commission' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Website form' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Apply columns' }));
   expect(await screen.findByText('$250')).toBeTruthy();
   expect(screen.getByText('Quote form')).toBeTruthy();
   fireEvent.change(screen.getByRole('combobox', { name: 'Salesperson' }), {
@@ -71,10 +77,11 @@ it.each(['LEAD', 'CLIENT'] as const)('retains salesperson columns, filters and e
   await screen.findByText('Cedar House — partially bound');
   expect(screen.getByRole('combobox', { name: 'Salesperson' })).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Salesperson' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Salesperson' }), { target: { value: 'sales' } });
   fireEvent.change(screen.getByRole('combobox', { name: `Download ${stage === 'LEAD' ? 'Leads' : 'Clients'}` }), { target: { value: 'csv' } });
   const report = saveReport.mock.calls[0][0], section = report.sections[0];
   expect(section.columns).toContain('Salesperson');
-  expect(report.filters).toContain('Salesperson');
+  expect(report.filters).toContain('Salesperson: Avery Brooks');
   expect(section.rows.every((r: unknown[]) => r.length === section.columns.length)).toBe(true);
 });
 it('ignores a formerly selected salesperson filter when admin access is removed', async () => {

@@ -1,3 +1,4 @@
+import "../components/RecordWorkspace.css";
 import { Button } from "../components/ui/Button";
 import { Table } from "../components/ui/Table";
 import { Input } from "../components/ui/Input";
@@ -56,6 +57,11 @@ export default function Settings({ profile }: { profile: UserProfile }) {
   const requested = searchParams.get("tab") as Tab | null;
   const tab = requested && TABS.some(([t]) => t === requested) ? requested : "templates";
 
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
+  useEffect(() => {
+    setVisited(previous => previous.has(tab) ? previous : new Set([...previous, tab]));
+  }, [tab]);
+
   function selectTab(t: Tab) {
     // Keep the tab in the URL so Settings views are linkable.
     const next = new URLSearchParams(searchParams);
@@ -65,20 +71,74 @@ export default function Settings({ profile }: { profile: UserProfile }) {
 
   return (
     <>
-      <h1>Settings</h1>
-      <p className="sub">Form templates, licensing, agency details, and team</p>
-
-      <Tabs id="settings" label="Settings views" items={TABS.map(([value, label]) => ({ value, label }))} value={tab} onChange={selectTab} />
-      <TabPanel tabsId="settings" value={tab}>
-      {tab === "templates" && <TemplatesPanel />}
-      {tab === "licensing" && <Licensing />}
-      {tab === "signature" && <MySignature profile={profile} />}
-      {tab === "agency" && isAdmin && <><AgencyPanel profile={profile} /><BrokerFeeSettings /></>}
-      {tab === "team" && isAdmin && <Team profile={profile} />}
-      {tab === "integrations" && isAdmin && <CommunicationSettings />}
-      {tab === "reports" && isAdmin && <MarketingReportSettings />}
-      </TabPanel>
+      <header className="crm-page-header">
+        <div>
+          <p className="crm-eyebrow">Agency workspace</p>
+          <h1>Settings</h1>
+          <p className="sub">
+            Manage your signature and the agency tools that support each client
+            workflow.
+          </p>
+        </div>
+      </header>
+      <div className="crm-workspace">
+        <Tabs
+          variant="workspace"
+          id="settings"
+          label="Settings views"
+          items={TABS.map(([value, label]) => ({ value, label }))}
+          value={tab}
+          onChange={selectTab}
+        />
+        <TabPanel tabsId="settings" value={tab} className="crm-workspace-panel">
+          {TABS.filter(([value]) => value === tab || visited.has(value)).map(([value]) => (
+            <div key={value} hidden={tab !== value}>
+              {value === "templates" && <TemplatesPanel />}
+              {value === "licensing" && <Licensing />}
+              {value === "signature" && <MySignature profile={profile} />}
+              {value === "agency" && isAdmin && <AgencyWorkspace profile={profile} />}
+              {value === "team" && isAdmin && <Team profile={profile} />}
+              {value === "integrations" && isAdmin && <CommunicationSettings />}
+              {value === "reports" && isAdmin && <MarketingReportSettings />}
+            </div>
+          ))}
+        </TabPanel>
+      </div>
     </>
+  );
+}
+
+function AgencyWorkspace({ profile }: { profile: UserProfile }) {
+  const [params, setParams] = useSearchParams();
+  const sections = [
+    { value: "identifiers", label: "Agency details" },
+    { value: "billing", label: "Broker fees" },
+  ] as const;
+  const section =
+    sections.find((item) => item.value === params.get("section"))?.value ??
+    "identifiers";
+  return (
+    <div className="agency-settings-workspace">
+      <Tabs
+        id="agency-sections"
+        label="Agency settings sections"
+        items={sections}
+        value={section}
+        onChange={(value) => {
+          const next = new URLSearchParams(params);
+          next.set("section", value);
+          setParams(next, { replace: true });
+        }}
+      />
+      <TabPanel tabsId="agency-sections" value={section}>
+        <div hidden={section !== "identifiers"}>
+          <AgencyPanel profile={profile} />
+        </div>
+        <div hidden={section !== "billing"}>
+          <BrokerFeeSettings />
+        </div>
+      </TabPanel>
+    </div>
   );
 }
 

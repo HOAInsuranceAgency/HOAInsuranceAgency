@@ -63,7 +63,7 @@ function safeCommunication(data: Communication): Communication {
 }
 export const handler = async (event: { arguments: { operation?: string; readOperation?: string; input?: unknown }; identity?: AppSyncIdentityCognito; request?: RoleRequest }) => {
   try {
-    const previewReads = new Set(["accountPermissions", "salespersonAccessSettings", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
+    const previewReads = new Set(["carrierWork", "accountPermissions", "salespersonAccessSettings", "leadProgress", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
     assertPreviewRead(!!event.arguments.readOperation && previewReads.has(event.arguments.readOperation));
     const actor = event.identity?.sub;
     if (!actor) throw new Error("Sign in to the CRM to continue");
@@ -87,6 +87,16 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       await commit([put(next, previous), put(row('ACCESS_SETTINGS_AUDIT', `access-settings-audit:${randomUUID()}`, { actor, before: previous?.data.policy ?? DEFAULT_SALESPERSON_ACCESS, after: policy }))]);
       return { ok: true, policy, version: next.version, updatedAt: next.updatedAt, updatedBy: actor };
     }
+    if (op === 'carrierWork' || op === 'updateCarrierWork') {
+      return { ok: true, ...await (await import('./carrierWork')).carrierWorkOperation(op, input, actor) };
+    }
+    if (op === 'accountViews' || op === 'saveAccountViews') {
+      return { ok: true, ...await (await import('./accountViews')).accountViewsOperation(op,input,actor,activeRole(event.identity,event.request) ?? 'NONE',admin) };
+    }
+    if (op === 'documentUploadLink' || op === 'renewDocumentUploadLink') {
+      const { documentUploadLinkOperation } = await import('./documentUploadLink');
+      return { ok: true, ...await documentUploadLinkOperation(op, input, actor) };
+    }
     if (op === 'accountPermissions') {
       const accountId = text(input, 'accountId');
       const access = new AccountAccess(identity, async (model, key) => {
@@ -104,6 +114,11 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         ...Object.fromEntries((['edit','collaborate','send','invoice','bind'] as const).map(key => [key, assigned || policyAllows(policy,key)])) };
     }
     if (event.arguments.readOperation) {
+      if (op === 'leadProgress') {
+        const accountId = text(input, 'accountId');
+        const workflow = await get<LeadWorkflow>(`workflow:${accountId}`);
+        return { ok: true, workflow: workflow ? { ...salespersonWorkflow(workflow.data), version: workflow.version } : null, snooze: await readLeadSnooze(accountId) };
+      }
       if (op === 'businessDeliveryContext') return { ok: true, context: await (await import('./businessDelivery')).businessDeliveryContext({ accountId: text(input, 'accountId') }, actor, { admin, identity, request: event.request }) };
       if (op === 'historyBusinessDeliveries') return { ok: true, ...await (await import('./businessDelivery')).historyBusinessDeliveries(input as unknown as Parameters<typeof import('./businessDelivery').historyBusinessDeliveries>[0], actor, { admin, identity, request: event.request }) };
       if (op === "searchAccounts") return { ok: true, ...await (await import("./accountSearch")).searchAccounts(input, { actor, role: activeRole(event.identity, event.request) }) };
@@ -210,6 +225,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       throw new Error("Unknown read operation");
     }
     if (op === "saveCommercial") return { ok: true, plan: await (await import("./commercial")).saveCommercial(input, actor) };
+    if (op === 'saveLeadProgress') {
+      const { saveLeadProgress } = await import('./leadProgress');
+      const accountId = text(input, 'accountId');
+      const workflow = await saveLeadProgress(accountId, input.leadProgress, input.version, actor, { followUpOn: input.followUpOn, snoozeVersion: input.snoozeVersion, note: input.note, admin });
+      return { ok: true, workflow, snooze: await readLeadSnooze(accountId) };
+    }
     if (op === "saveLeadSnooze") return { ok: true, snooze: await saveLeadSnooze(input, actor, admin) };
     if (op === 'prepareLeadDeletion') { requireAdmin(); await (await import('./deletion')).prepareLeadDeletion(text(input, 'accountId'), text(input, 'name'), actor); return { ok: true }; }
     if (op === 'previewBusinessDelivery') return { ok: true, preview: await (await import('./businessDelivery')).previewBusinessDelivery(input as unknown as Parameters<typeof import('./businessDelivery').previewBusinessDelivery>[0], actor, { admin, identity, request: event.request }) };

@@ -25,6 +25,8 @@ import { Table } from './ui/Table';
 - `Table` supplies compact density to nested controls. An explicit
   `controlSize` overrides inherited density. Use `ControlSizeProvider` for
   other compact surfaces; do not recreate the recipe in descendant CSS.
+- Use the `chip` button variant for removable filter summaries and compact
+  `ghost` icon buttons for inline edit, remove and drag-handle actions.
 - `Tabs` switches between panels; pair it with `TabPanel`. `SegmentedControl`
   filters a view, and `SegmentedRadioControl` retains native radio form values.
 - `Field` composes one labeled control, optional help and an error. Spread its
