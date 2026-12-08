@@ -20,7 +20,7 @@ vi.mock('../../amplify/functions/communications/store', async original => ({
     return value && structuredClone(value);
   },
 }));
-import { deliverySourceChecks, loadDeliverySource } from '../../amplify/functions/communications/businessDeliverySources';
+import { loadDeliverySource } from '../../amplify/functions/communications/businessDeliverySources';
 import { row } from '../../amplify/functions/communications/store';
 
 const NOW = '2026-11-04T16:00:00.000Z';
