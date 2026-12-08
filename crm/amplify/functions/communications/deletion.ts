@@ -83,6 +83,22 @@ export async function prepareLeadDeletion(
   const client = await dataClient();
   const quotes = await readCompleteModels(nextToken => client.models.Quote.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s quotes. Refresh and try again.');
   for (const quote of quotes) { const reason = quoteDeletionReason(quote); if (reason) throw new Error(reason); }
+  if (quotes.length) {
+    const [documents, loans, proposals] = await Promise.all([
+      readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({entityId:accountId},{nextToken}), 'relations', 'Could not verify this lead’s quote documents.'),
+      readCompleteModels(nextToken => client.models.PfLoan.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s financing history.'),
+      accountRows<{quotes?:{id:string}[];optionalQuotes?:{id:string}[];alternatives?:{quoteIds?:string[]}[]}>(accountId,'PROPOSAL_ACCEPTANCE'),
+    ]);
+    for (const quote of quotes) {
+      const legacyDocuments = await readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({entityId:quote.id},{nextToken}), 'relations', 'Could not verify this lead’s quote documents.');
+      const reason=quoteDeletionReason(quote,{
+        binding:!!await get(`binding:${quote.id}`), billing:loans.some(loan=>loan.quoteId===quote.id),
+        document:[...documents,...legacyDocuments].some(doc=>doc.entityType==='QUOTE'&&doc.entityId===quote.id||doc.entityType==='ACCOUNT'&&doc.entityId===accountId&&(doc.quoteId===quote.id||doc.quoteIds?.includes(quote.id))),
+        proposal:proposals.some(proposal=>[...(proposal.data.quotes??[]),...(proposal.data.optionalQuotes??[])].some(q=>q.id===quote.id)||proposal.data.alternatives?.some(option=>option.quoteIds?.includes(quote.id))),
+      });
+      if(reason)throw new Error(reason);
+    }
+  }
   const pending = await accountRows<Operation>(accountId, 'OPERATION');
   if (
     pending.some((r) =>
