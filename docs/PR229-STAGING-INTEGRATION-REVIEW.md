@@ -1,6 +1,6 @@
 # PR #229 staging integration review
 
-This candidate is local only. Nothing has been pushed, merged, or deployed. The existing PR branch and the remaining sales-workflow batch are preserved.
+The local candidate was approved for publication as a separate staging-targeted PR. The existing #229 branch and the remaining sales-workflow batch are preserved. Merge and deployment remain on hold.
 
 ## Candidate and baselines
 
@@ -12,7 +12,7 @@ This candidate is local only. Nothing has been pushed, merged, or deployed. The 
 | PR #229 source | `661c2b6272e11e38e6b6722205b46e6fedb77e7d` |
 | Main checked during integration | `60b95dc6b688d312f8f499479cea9e02146e405f` |
 
-The worktree is `.worktrees/pr229-staging-integration`. It has no configured upstream. PR #229 remains the main-targeted proposal; this branch is its staging-compatible counterpart. Do not retarget #229 or merge all of main into staging to publish this candidate.
+The worktree is `.worktrees/pr229-staging-integration`. PR #229 remains the main-targeted proposal; this branch is its staging-compatible counterpart. Do not retarget #229 or merge all of main into staging to publish this candidate.
 
 The main and staging histories contain substantial unrelated differences. This candidate applies only #229's feature changes onto staging, resolving 29 conflicting files and adapting the invoice display to staging's existing component structure. Main's latest Front denied-Seen-read correction is already present in staging through #234; its provider implementation and diagnostic test match the latest main fix.
 
@@ -70,6 +70,8 @@ Local evidence is retained beside this worktree in `.worktrees/pr229-integration
 
 ## Release steps after local approval
 
+Publication adds a staging-targeted GitHub Actions workflow on Node 22 and 24. It performs clean dependency installs, the CRM/payroll tests, frontend/backend type checks, production and focused preview builds, and offline staging synthesis. It has read-only repository permissions, no secrets or deployment commands, and uses a temporary fictional configuration in a fresh checkout. Hosted results must be read from the new PR; the results above describe local validation.
+
 1. Recheck the staging and #229 heads. If either changes, review the new differences and rerun affected checks before publication.
 2. After explicit permission to push, publish this isolated branch and open a staging-targeted integration PR. Keep #229's main review separate; do not overwrite its branch with staging history. Include this review guide and the local verification results.
 3. Obtain Jake's review of the staging integration and the exact main candidate. Run the required hosted checks/automated review against each candidate's actual head. Earlier green checks on #229 do not validate this unpublished integration commit.
@@ -77,4 +79,4 @@ Local evidence is retained beside this worktree in `.worktrees/pr229-integration
 5. In staging, test with an administrator and a salesperson: own-account access and denial on unassigned accounts; private views across sessions; all-page exports and advanced filters; status/follow-up validation; carrier work and quote entry; upload-link expiry/renewal against a controlled test lead. Confirm stale edits and failed refreshes cannot silently overwrite records. Avoid customer sends or real payroll/payment actions during acceptance.
 6. Record staging acceptance before any authorized main deployment. This local branch does not establish live backend readiness or substitute for the user's testing and final approval.
 
-No push, merge, release trigger, customer communication, or live financial action was performed while preparing this candidate.
+No merge, deployment, customer communication, or live financial action is authorized by publication of this candidate.
