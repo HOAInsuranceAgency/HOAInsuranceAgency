@@ -1,3 +1,5 @@
+import { validIntegratedCommunicationTransport } from "../../../../shared/apiOperations";
+import { AccountAccess } from "../crm-access/access";
 import { assertPreviewRead } from "../migration-readonly";
 import { currentContacts } from "../../../src/lib/contacts";
 import { RELATIONSHIP_READS, RELATIONSHIP_WRITES, relationshipOperation } from "./relationships";
@@ -56,21 +58,42 @@ function safeCommunication(data: Communication): Communication {
 }
 export const handler = async (event: { arguments: { operation?: string; readOperation?: string; input?: unknown }; identity?: AppSyncIdentityCognito; request?: RoleRequest }) => {
   try {
-    const previewReads = new Set(["accountListPage", "accountListCounts", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
+    const previewReads = new Set(["accountListPage", "accountListCounts", "carrierWork", "accountPermissions", "leadProgress", "searchAccounts", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "commercialTable", "lastContacts", "accountSummary", "activity", "team", "teamSettings"]);
     assertPreviewRead(!!event.arguments.readOperation && previewReads.has(event.arguments.readOperation));
     const actor = event.identity?.sub;
     if (!actor) throw new Error("Sign in to the CRM to continue");
     const admin = isActiveAdmin(event.identity, event.request);
     const input = object(event.arguments.input), op = event.arguments.readOperation ?? event.arguments.operation;
+    if (!validIntegratedCommunicationTransport(op ?? '', !!event.arguments.readOperation)) throw new Error('This operation is not available through this request.');
     if (retiredTaskOperation(op ?? "", input)) tasksRemoved();
     if ((event.arguments.readOperation ? RELATIONSHIP_READS : RELATIONSHIP_WRITES).has(op ?? "")) {
       return { ok: true, ...await relationshipOperation(op!, input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request) };
     }
     const requireAdmin = () => { if (!admin) throw new Error("Only an admin can change integration or team settings"); };
+    if (op === 'carrierWork' || op === 'updateCarrierWork') {
+      return { ok: true, ...await (await import('./carrierWork')).carrierWorkOperation(op, input, actor) };
+    }
+    if (op === 'accountViews' || op === 'saveAccountViews') {
+      return { ok: true, ...await (await import('./accountViews')).accountViewsOperation(op,input,actor,activeRole(event.identity,event.request) ?? 'NONE',admin) };
+    }
+    if (op === 'documentUploadLink' || op === 'renewDocumentUploadLink') {
+      const { documentUploadLinkOperation } = await import('./documentUploadLink');
+      return { ok: true, ...await documentUploadLinkOperation(op, input, actor) };
+    }
+    if (op === 'accountPermissions') {
+      const access = new AccountAccess(event.identity ? { ...event.identity, groups: event.identity.groups ?? undefined } : undefined, undefined, event.request);
+      await access.requireAccount(text(input, 'accountId'));
+      return { ok: true, assigned: true, level: 'OWN', edit: true, collaborate: true, send: true, invoice: true, bind: true };
+    }
     if (event.arguments.readOperation) {
+      if (op === 'accountListPage' || op === 'accountListCounts') return { ok: true, ...await (await import('./accountListRead')).accountListRead(input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request, op === 'accountListCounts') };
+      if (op === 'leadProgress') {
+        const accountId = text(input, 'accountId');
+        const workflow = await get<LeadWorkflow>(`workflow:${accountId}`);
+        return { ok: true, workflow: workflow ? { ...salespersonWorkflow(workflow.data), version: workflow.version } : null, snooze: await readLeadSnooze(accountId) };
+      }
       if (op === 'businessDeliveryContext') return { ok: true, context: await (await import('./businessDelivery')).businessDeliveryContext({ accountId: text(input, 'accountId') }, actor, { admin }) };
       if (op === 'historyBusinessDeliveries') return { ok: true, ...await (await import('./businessDelivery')).historyBusinessDeliveries(input as unknown as Parameters<typeof import('./businessDelivery').historyBusinessDeliveries>[0], actor, { admin }) };
-      if (op === 'accountListPage' || op === 'accountListCounts') return { ok: true, ...await (await import('./accountListRead')).accountListRead(input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request, op === 'accountListCounts') };
       if (op === "searchAccounts") return { ok: true, ...await (await import("./accountSearch")).searchAccounts(input, { actor, role: activeRole(event.identity, event.request) }) };
       if (op === 'dashboardOpenQuotesPage') { requireAdmin(); return { ok: true, ...await (await import('./dashboardLeadQueries')).dashboardOpenQuotesPage(input) }; }
       if (op === 'dashboardBoundPoliciesPage') { requireAdmin(); return { ok: true, ...await (await import('./dashboardLeadQueries')).dashboardBoundPoliciesPage(input) }; }
@@ -176,6 +199,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       throw new Error("Unknown read operation");
     }
     if (op === "saveCommercial") return { ok: true, plan: await (await import("./commercial")).saveCommercial(input, actor) };
+    if (op === 'saveLeadProgress') {
+      const { saveLeadProgress } = await import('./leadProgress');
+      const accountId = text(input, 'accountId');
+      const workflow = await saveLeadProgress(accountId, input.leadProgress, input.version, actor, { followUpOn: input.followUpOn, snoozeVersion: input.snoozeVersion, note: input.note, admin });
+      return { ok: true, workflow, snooze: await readLeadSnooze(accountId) };
+    }
     if (op === "saveLeadSnooze") return { ok: true, snooze: await saveLeadSnooze(input, actor, admin) };
     if (op === 'prepareLeadDeletion') { requireAdmin(); await (await import('./deletion')).prepareLeadDeletion(text(input, 'accountId'), text(input, 'name'), actor); return { ok: true }; }
     if (op === 'previewBusinessDelivery') return { ok: true, preview: await (await import('./businessDelivery')).previewBusinessDelivery(input as unknown as Parameters<typeof import('./businessDelivery').previewBusinessDelivery>[0], actor, { admin }) };

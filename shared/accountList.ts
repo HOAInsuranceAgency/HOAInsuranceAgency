@@ -19,7 +19,7 @@ export interface AccountListContact {
 }
 export interface AccountListEntry {
   accountId: string; plan: CommercialPlan; salespersonId?: string; workflowVersion?: number;
-  disposition?: LeadWorkflow['disposition']; snooze?: LeadSnooze;
+  disposition?: LeadWorkflow['disposition']; leadProgress?: LeadWorkflow['leadProgress']; snooze?: LeadSnooze;
 }
 export interface AccountListItem {
   account: AccountListAccount; contact?: AccountListContact; renewalDate: string | null;
@@ -54,4 +54,13 @@ export function accountListMatches(row: Pick<AccountListIndex, 'open' | 'followU
   if (view === 'snoozed') return row.followUpOn > today;
   if (view === 'due') return !!row.followUpOn && row.followUpOn <= today;
   return !row.followUpOn || row.followUpOn <= today;
+}
+
+/** Older staging projections cover the compact default view. Custom fields,
+ * filters and sorts must use complete authorized records, never only one page. */
+export function supportsProjectedAccountView(view: { sortKey: string; search?: string; filters?: readonly unknown[]; columns?: readonly string[] }) {
+  const fields = new Set(['name','type','contact','contactEmail','city','state','salesperson','status','source','form','estimate','pending','commissionBasis','units','tiv','entered','renewal','followUp','followUpNote']);
+  return !view.search?.trim() && !view.filters?.length &&
+    ACCOUNT_LIST_SORTS.includes(view.sortKey as AccountListSort) &&
+    (!view.columns || view.columns.every(field => fields.has(field)));
 }

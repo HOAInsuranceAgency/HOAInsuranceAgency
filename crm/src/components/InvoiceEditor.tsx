@@ -1,3 +1,4 @@
+import { invoiceDisplayStatus } from '../../../shared/invoicePaymentStatus';
 import { feeAllocations } from "../../../shared/brokerFees";
 import { validateAdjustmentLines } from "../../../shared/invoiceAdjustments";
 import { currentContacts, billingContact } from "../lib/contacts";
@@ -563,7 +564,7 @@ function InvoiceEditorContent({
       <div className="card-head">
         <h2 className="invoice-title">
           {invoice.number ?? "Invoice"}
-          <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoice.status)} />
+          <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoiceDisplayStatus(invoice))} />
         </h2>
         <div className="inline-actions">
           <SaveStatus {...saveStatus.status} />
@@ -949,6 +950,7 @@ function InvoiceEditorContent({
         </div>
       )}
 
+      {invoiceDisplayStatus(invoice) === 'PAYMENT_FAILED' && <p role="status" className="error-text">The latest payment attempt failed. This invoice is still outstanding. Use Send again to provide a working payment link; the previous link may no longer be active.</p>}
       {adjustment && invoice.status === "SENT" && totals.retail <= 0 && <p className="muted small" role="status">
         {totals.retail < 0 ? "Credit statement" : "Zero-balance statement"}: no incoming payment is due. This remains sent as the statement record.
       </p>}

@@ -1,26 +1,35 @@
-import PartyPicker from '../components/PartyPicker';
-import { usePagedList } from '../lib/usePagedList';
-import { useMounted } from '../lib/useMounted';
-import { useAgencyDay } from '../lib/useAgencyDay';
-import { useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import "../components/RecordWorkspace.css";
+import {
+  accountPath,
+} from "../../../shared/crmRoutes";
+import { LiveStatus } from "../components/LiveStatus";
+import { Button } from "../components/ui/Button";
+import PartyPicker from "../components/PartyPicker";
+import { usePagedList } from "../lib/usePagedList";
+import { useMounted } from "../lib/useMounted";
+import { useAgencyDay } from "../lib/useAgencyDay";
+import { useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
   loadPartyProfile,
   loadPortfolio,
   loadAffiliations,
   type AffiliationRecord,
   type PartyRecord,
-} from '../lib/relationships';
-import { useAsyncResource } from '../lib/useAsyncResource';
-import { useIsAdmin } from '../lib/auth';
-import { isAuthorizationError } from '../lib/authorizationError';
-import { RELATIONSHIP_LABELS, relationshipCurrent } from '../../../shared/relationships';
-import { fmtDate } from '../lib/client';
-import { communicationRequest } from '../lib/communications';
-import PartyForm from '../components/PartyForm';
-import RelationshipLinkForm from '../components/RelationshipLinkForm';
-import Modal from '../components/Modal';
-import './Relationships.css';
+} from "../lib/relationships";
+import { useAsyncResource } from "../lib/useAsyncResource";
+import { useIsAdmin } from "../lib/auth";
+import { isAuthorizationError } from "../../../shared/authorizationError";
+import {
+  RELATIONSHIP_LABELS,
+  relationshipCurrent,
+} from "../../../shared/relationships";
+import { fmtDate } from "../lib/client";
+import { communicationRequest } from "../lib/communications";
+import PartyForm from "../components/PartyForm";
+import RelationshipLinkForm from "../components/RelationshipLinkForm";
+import Modal from "../components/Modal";
+import "./Relationships.css";
 export default function RelationshipDetail() {
   const { id } = useParams();
   return <RelationshipProfile key={id} id={id!} />;
@@ -29,12 +38,18 @@ function RelationshipProfile({ id }: { id: string }) {
   const resource = useAsyncResource(() => loadPartyProfile(id), [id], {
     initialData: null,
     clearDataOnError: isAuthorizationError,
+    live: true,
   });
   const [editing, setEditing] = useState(false),
     [linking, setLinking] = useState(false),
-    [affiliation, setAffiliation] = useState<AffiliationRecord | 'new' | null>(null);
+    [affiliation, setAffiliation] = useState<AffiliationRecord | "new" | null>(
+      null,
+    );
   const portfolioPage = usePagedList((token) => loadPortfolio(id, token), [id]);
-  const affiliationPage = usePagedList((token) => loadAffiliations(id, token), [id]);
+  const affiliationPage = usePagedList(
+    (token) => loadAffiliations(id, token),
+    [id],
+  );
   function refresh() {
     void resource.refetch();
     void portfolioPage.reload();
@@ -45,16 +60,18 @@ function RelationshipProfile({ id }: { id: string }) {
   if (resource.error)
     return (
       <p role="alert" className="error-text">
-        {resource.error}{' '}
-        <button className="secondary" onClick={() => void resource.refetch()}>
+        {resource.error}{" "}
+        <Button variant="secondary" onClick={() => void resource.refetch()}>
           Retry
-        </button>
+        </Button>
       </p>
     );
   if (resource.loading || !resource.data) return <p>Loading relationship…</p>;
   const { party, actor } = resource.data;
   const links = portfolioPage.items.map((item) => item.relationship);
-  const accounts = new Map(portfolioPage.items.map((item) => [item.account.id, item.account]));
+  const accounts = new Map(
+    portfolioPage.items.map((item) => [item.account.id, item.account]),
+  );
   const affiliations = affiliationPage.items;
   const canEdit = admin || party.ownerId === actor;
   const current = links.filter((r) => relationshipCurrent(r, day)),
@@ -75,13 +92,19 @@ function RelationshipProfile({ id }: { id: string }) {
             {rows.map((r) => (
               <tr key={r.id}>
                 <td>
-                  <Link to={`/accounts/${r.accountId}`}>{accounts.get(r.accountId)?.name}</Link>
+                  <Link to={accountPath(r.accountId)}>
+                    {accounts.get(r.accountId)?.name}
+                  </Link>
                 </td>
                 <td>{RELATIONSHIP_LABELS[r.role]}</td>
-                <td>{accounts.get(r.accountId)?.stage === 'CLIENT' ? 'Client' : 'Lead'}</td>
                 <td>
-                  {r.validFrom ? fmtDate(r.validFrom) : 'Start not recorded'}
-                  {r.validUntil ? ` → ${fmtDate(r.validUntil)}` : ' · Ongoing'}
+                  {accounts.get(r.accountId)?.stage === "CLIENT"
+                    ? "Client"
+                    : "Lead"}
+                </td>
+                <td>
+                  {r.validFrom ? fmtDate(r.validFrom) : "Start not recorded"}
+                  {r.validUntil ? ` → ${fmtDate(r.validUntil)}` : " · Ongoing"}
                 </td>
               </tr>
             ))}
@@ -93,66 +116,83 @@ function RelationshipProfile({ id }: { id: string }) {
     );
   return (
     <>
-      <Link to="/relationships">← Relationships</Link>
-      <div className="relationship-heading">
-        <div>
-          <h1>{party.name}</h1>
-          <p className="muted">
-            {party.kind === 'PERSON' ? 'Person' : 'Organization'}
-            {party.category && ` · ${party.category}`}
-            {party.archived && ' · Archived'}
-          </p>
+      <Link className="crm-back-link" to="/relationships">
+        ← Relationships
+      </Link>
+      <header className="crm-page-header relationship-record-header">
+        <div className="relationship-heading">
+          <div>
+            <p className="crm-eyebrow">Relationship workspace</p>
+            <h1>{party.name}</h1>
+            <p className="muted">
+              {party.kind === "PERSON" ? "Person" : "Organization"}
+              {party.category && ` · ${party.category}`}
+              {party.archived && " · Archived"}
+            </p>
+          </div>
+          <div className="toolbar">
+            {canEdit && (
+              <Button variant="secondary" onClick={() => setEditing(true)}>
+                Edit profile
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="toolbar">
-          {canEdit && (
-            <button className="secondary" onClick={() => setEditing(true)}>
-              Edit profile
-            </button>
-          )}
-          <button className="secondary" onClick={refresh}>
-            Refresh
-          </button>
-        </div>
-      </div>
+        <p className="relationship-next-step">
+          <strong>{party.archived ? "Archived profile" : "Next step"}</strong>
+          {party.archived
+            ? "Review retained account links and contact history below."
+            : "Review linked accounts and contact details before linking an existing account or creating a lead."}
+        </p>
+      </header>
+      <LiveStatus resource={resource} />
       <div className="relationship-grid">
         <div>
           <section className="card">
             <div className="card-head">
               <h2>Linked insured accounts</h2>
               {!party.archived && (
-                <button className="secondary" onClick={() => setLinking(true)}>
+                <Button variant="secondary" onClick={() => setLinking(true)}>
                   Link existing account
-                </button>
+                </Button>
               )}
             </div>
             <p className="muted small">
-              Only accounts you can access are shown. Managing this relationship does not change
-              insured-account assignments.
+              Only accounts you can access are shown. Managing this relationship
+              does not change insured-account assignments.
             </p>
             {portfolioPage.error && (
               <p role="alert" className="error-text">
-                {portfolioPage.error}{' '}
-                <button className="secondary" onClick={() => void portfolioPage.more()}>
+                {portfolioPage.error}{" "}
+                <Button
+                  variant="secondary"
+                  onClick={() => void portfolioPage.more()}
+                >
                   Retry portfolio
-                </button>
+                </Button>
               </p>
             )}
             {portfolioPage.loading && <p>Loading portfolio…</p>}
-            {portfolio(current)}
+            {((!portfolioPage.error && !portfolioPage.loading) ||
+              current.length > 0) &&
+              portfolio(current)}
             {other.length > 0 && (
               <details>
-                <summary>Former and scheduled relationships ({other.length})</summary>
+                <summary>
+                  Former and scheduled relationships ({other.length})
+                </summary>
                 {portfolio(other)}
               </details>
             )}
             {portfolioPage.nextToken && (
-              <button
-                className="secondary"
+              <Button
+                variant="secondary"
+
                 disabled={portfolioPage.loading}
                 onClick={() => void portfolioPage.more()}
               >
                 Load more account relationships
-              </button>
+              </Button>
             )}
             {!party.archived && (
               <p>
@@ -165,32 +205,40 @@ function RelationshipProfile({ id }: { id: string }) {
           <section className="card">
             <div className="card-head">
               <h2>
-                {party.kind === 'ORGANIZATION'
-                  ? 'People and employment history'
-                  : 'Organizations and employment history'}
+                {party.kind === "ORGANIZATION"
+                  ? "People and employment history"
+                  : "Organizations and employment history"}
               </h2>
               {canEdit && !party.archived && (
-                <button className="secondary" onClick={() => setAffiliation('new')}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setAffiliation("new")}
+                >
                   Add affiliation
-                </button>
+                </Button>
               )}
             </div>
             <ul className="relationship-list">
               {affiliations.map((a) => {
-                const related = party.kind === 'PERSON' ? a.organizationId : a.personId;
+                const related =
+                  party.kind === "PERSON" ? a.organizationId : a.personId;
                 return (
                   <li key={a.id}>
                     <Link to={`/relationships/${related}`}>{a.relatedName}</Link>
                     {a.title && ` · ${a.title}`}
                     <div className="relationship-dates">
-                      {a.validFrom ? fmtDate(a.validFrom) : 'Start not recorded'}
-                      {a.validUntil ? ` → ${fmtDate(a.validUntil)}` : ' · Ongoing'}
-                      {!relationshipCurrent(a, day) && ' · Former or scheduled'}
+                      {a.validFrom
+                        ? fmtDate(a.validFrom)
+                        : "Start not recorded"}
+                      {a.validUntil
+                        ? ` → ${fmtDate(a.validUntil)}`
+                        : " · Ongoing"}
+                      {!relationshipCurrent(a, day) && " · Former or scheduled"}
                     </div>
                     {canEdit && (
-                      <button className="link" onClick={() => setAffiliation(a)}>
+                      <Button variant="link" onClick={() => setAffiliation(a)}>
                         Edit dates / role
-                      </button>
+                      </Button>
                     )}
                   </li>
                 );
@@ -199,23 +247,29 @@ function RelationshipProfile({ id }: { id: string }) {
             {affiliationPage.loading && <p>Loading affiliations…</p>}
             {affiliationPage.error && (
               <p role="alert" className="error-text">
-                {affiliationPage.error}{' '}
-                <button className="secondary" onClick={() => void affiliationPage.more()}>
+                {affiliationPage.error}{" "}
+                <Button
+                  variant="secondary"
+                  onClick={() => void affiliationPage.more()}
+                >
                   Retry affiliations
-                </button>
+                </Button>
               </p>
             )}
-            {!affiliations.length && !affiliationPage.loading && (
-              <p className="muted">No affiliations in the loaded pages.</p>
-            )}
+            {!affiliations.length &&
+              !affiliationPage.loading &&
+              !affiliationPage.error && (
+                <p className="muted">No affiliations in the loaded pages.</p>
+              )}
             {affiliationPage.nextToken && (
-              <button
-                className="secondary"
+              <Button
+                variant="secondary"
+
                 disabled={affiliationPage.loading}
                 onClick={() => void affiliationPage.more()}
               >
                 Load more affiliations
-              </button>
+              </Button>
             )}
           </section>
         </div>
@@ -235,15 +289,19 @@ function RelationshipProfile({ id }: { id: string }) {
                 </a>
               </p>
             )}
-            {!party.email && !party.phone && <p className="muted">No contact details yet.</p>}
+            {!party.email && !party.phone && (
+              <p className="muted">No contact details yet.</p>
+            )}
             <p className="muted small">
-              Profile edits update the shared directory. Account-specific contact snapshots are reviewed
-              during a management handoff.
+              Profile edits update the shared directory. Account-specific
+              contact snapshots are reviewed during a management handoff.
             </p>
           </section>
           <section className="card">
             <h2>Relationship notes</h2>
-            <p style={{ whiteSpace: 'pre-wrap' }}>{party.notes || 'No notes yet.'}</p>
+            <p style={{ whiteSpace: "pre-wrap" }}>
+              {party.notes || "No notes yet."}
+            </p>
           </section>
         </aside>
       </div>
@@ -270,7 +328,7 @@ function RelationshipProfile({ id }: { id: string }) {
       {affiliation && (
         <AffiliationForm
           party={party}
-          existing={affiliation === 'new' ? undefined : affiliation}
+          existing={affiliation === "new" ? undefined : affiliation}
           onClose={() => setAffiliation(null)}
           onSaved={() => {
             setAffiliation(null);
@@ -293,13 +351,17 @@ function AffiliationForm({
   onSaved: () => void;
 }) {
   const [related, setRelated] = useState(
-      existing ? (party.kind === 'PERSON' ? existing.organizationId : existing.personId) : '',
+      existing
+        ? party.kind === "PERSON"
+          ? existing.organizationId
+          : existing.personId
+        : "",
     ),
-    [title, setTitle] = useState(existing?.title ?? ''),
-    [from, setFrom] = useState(existing?.validFrom ?? ''),
-    [until, setUntil] = useState(existing?.validUntil ?? ''),
+    [title, setTitle] = useState(existing?.title ?? ""),
+    [from, setFrom] = useState(existing?.validFrom ?? ""),
+    [until, setUntil] = useState(existing?.validUntil ?? ""),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState("");
   const mounted = useMounted();
   const pending = useRef(false),
     requestId = useRef(crypto.randomUUID());
@@ -308,7 +370,7 @@ function AffiliationForm({
   }
   return (
     <Modal
-      title={existing ? 'Edit affiliation' : 'Add affiliation'}
+      title={existing ? "Edit affiliation" : "Add affiliation"}
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -319,15 +381,16 @@ function AffiliationForm({
           if (pending.current) return;
           pending.current = true;
           setBusy(true);
-          setError('');
+          setError("");
           try {
             await communicationRequest(
-              'relationshipSaveAffiliation',
+              "relationshipSaveAffiliation",
               {
                 id: existing?.id,
                 revision: existing?.revision ?? 0,
-                personId: party.kind === 'PERSON' ? party.id : related,
-                organizationId: party.kind === 'ORGANIZATION' ? party.id : related,
+                personId: party.kind === "PERSON" ? party.id : related,
+                organizationId:
+                  party.kind === "ORGANIZATION" ? party.id : related,
                 title,
                 validFrom: from || null,
                 validUntil: until || null,
@@ -337,7 +400,10 @@ function AffiliationForm({
             );
             if (mounted.current) onSaved();
           } catch (e) {
-            if (mounted.current) setError(e instanceof Error ? e.message : 'Could not save affiliation.');
+            if (mounted.current)
+              setError(
+                e instanceof Error ? e.message : "Could not save affiliation.",
+              );
           } finally {
             pending.current = false;
             if (mounted.current) setBusy(false);
@@ -346,8 +412,8 @@ function AffiliationForm({
       >
         <fieldset disabled={busy} className="relationship-fields">
           <PartyPicker
-            label={party.kind === 'PERSON' ? 'Organization' : 'Person'}
-            kind={party.kind === 'PERSON' ? 'ORGANIZATION' : 'PERSON'}
+            label={party.kind === "PERSON" ? "Organization" : "Person"}
+            kind={party.kind === "PERSON" ? "ORGANIZATION" : "PERSON"}
             required
             value={related}
             disabled={busy || !!existing}
@@ -389,7 +455,9 @@ function AffiliationForm({
               }}
             />
           </label>
-          <button className="primary">{busy ? 'Saving…' : 'Save affiliation'}</button>
+          <Button variant="primary">
+            {busy ? "Saving…" : "Save affiliation"}
+          </Button>
         </fieldset>
         {error && (
           <p role="alert" className="error-text">

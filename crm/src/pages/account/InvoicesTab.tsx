@@ -1,3 +1,6 @@
+import { Button } from "../../components/ui/Button";
+import RecordTabStatus from "../../components/RecordTabStatus";
+import { invoiceDisplayStatus, isNonpayableAdjustmentStatement } from '../../../../shared/invoicePaymentStatus';
 import { usesIpfs } from "../../../../shared/ipfsCollection";
 import { useRef, useState } from "react";
 import {
@@ -126,7 +129,7 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
       };
     },
     [accountId],
-    { initialData: null, errorMessage: "Failed to load invoices", clearDataOnError: isAuthorizationError }
+    { initialData: null, errorMessage: "Failed to load invoices", clearDataOnError: isAuthorizationError, live: { intervalMs: 30_000 } }
   );
 
   const createStatus = useSaveStatus();
@@ -293,7 +296,14 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
   return (
     <>
       {readError}
-      <div className="card">
+      {res.refreshError && <p className="error-text" role="alert">Payment status could not refresh. Showing the last loaded invoices. <Button variant="link" disabled={res.loading || res.refreshing} onClick={() => void res.refetch()}>Retry payment status</Button></p>}
+      {!res.error && !res.refreshError && <RecordTabStatus label="Invoice work summary" metrics={[
+        {label:"Drafts",value:invoices.filter(i=>i.status==='DRAFT').length},
+        {label:"Awaiting payment",value:invoices.filter(i=>['SENT','PAYMENT_FAILED'].includes(invoiceDisplayStatus(i))&&!isNonpayableAdjustmentStatement(i)).length},
+        {label:"Failed invoices",value:invoices.filter(i=>invoiceDisplayStatus(i)==='PAYMENT_FAILED').length,attention:true},
+        {label:"Paid",value:invoices.filter(i=>i.status==='PAID').length},
+      ]}>{invoices.some(i=>invoiceDisplayStatus(i)==='PAYMENT_FAILED') ? "Open failed invoices to review the payment attempt and client follow-up. A failed attempt leaves the invoice outstanding." : invoices.some(i=>i.status==='DRAFT') ? "Open draft invoices to confirm charges, recipient and payment terms before sending." : "Review invoice status and due dates below. Choose an eligible policy or quote when you need a new invoice."}</RecordTabStatus>}
+      <div className="card invoice-record-list">
         <div className="card-head">
           <h2>Invoices</h2>
           <div className="inline-actions">
@@ -369,7 +379,7 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
                       <td>{fmtDate(inv.issuedAt)}</td>
                       <td>{fmtDate(inv.dueAt)}</td>
                       <td>
-                        <Badge {...statusBadge(INVOICE_STATUS_BADGE, inv.status)} />
+                        <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoiceDisplayStatus(inv))} />
                       </td>
                       <td className="num">
                         {fmtMoney(invoiceTotals(own).retail)}

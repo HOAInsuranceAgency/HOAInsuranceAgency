@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
  * there is nothing importable to compare.
  */
 
-const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const CRM_LEAD = read("../../../web/src/lib/crmLead.ts");
 const SCHEMA = read("../../amplify/data/resource.ts");

@@ -3,3 +3,52 @@
 .account-lead-assignment .account-salesperson { flex: 1 1 240px; max-width: 360px; }
 .account-lead-assignment > p { margin: 8px 0 0; }
 .account-lead-assignment > .error-text { flex-basis: 100%; }
+
+/* The navigation and current panel share one surface, so each tab visibly
+   opens into its content. Keep shared Tabs keyboard and overflow behavior. */
+.account-workspace-frame {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  box-shadow: 0 2px 8px rgb(21 44 74 / 3%);
+}
+.account-workspace-panel {
+  min-width: 0;
+  padding: 22px;
+  border-radius: 0 0 10px 10px;
+}
+.account-workspace-panel > .card:first-child {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.account-workspace-panel > .card + .card { margin-top: 22px; }
+.account-workspace-panel > :last-child { margin-bottom: 0; }
+@media (max-width: 700px) {
+  .account-workspace-panel { padding: 16px; }
+}
+
+.account-people-sidebar { display:grid; gap:16px; align-content:start; }
+.account-people-sidebar > .card, .account-people-sidebar > div > .card { margin:0; }
+.account-people-sidebar .account-lead-assignment { padding:16px 18px; gap:8px; }
+.account-people-sidebar .account-lead-assignment h2 { font-size:14px; margin:0; min-width:0; width:100%; }
+.account-people-sidebar .account-lead-assignment .account-salesperson { max-width:none; width:100%; flex-basis:100%; }
+.account-people-sidebar .card-head { flex-wrap:wrap; gap:10px; }
+.account-people-sidebar .card-head h2 { font-size:14px; }
+.account-people-sidebar .card-head .toolbar { margin:0; gap:6px; flex-wrap:wrap; }
+.account-record-tools { margin-top:20px; }
+.account-record-tools > summary { color:var(--muted); font-size:12px; }
+.account-workspace-panel .account-section > .card,
+.account-workspace-panel .account-section > fieldset > .card { border:0; border-radius:0; margin:0; box-shadow:none; }
+.account-workspace-panel .activity-note-editor { margin-bottom:20px; }
+.account-people-sidebar { grid-template-columns:minmax(0,1fr); }
+.account-workspace-sections { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr); gap:18px; align-items:start; }
+.account-workspace-sections > div { min-width:0; }
+.account-section { border:1px solid var(--border); border-radius:10px; background:var(--panel,#fff); margin-bottom:14px; }
+.account-section > summary { cursor:pointer; padding:15px 18px; font-weight:600; font-size:14px; }
+.account-section > summary small { font-weight:400; color:var(--muted); margin-left:10px; }
+.account-section[open] > summary { border-bottom:1px solid var(--border); }
+@media (max-width:1100px) { .account-workspace-sections { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:700px) { .account-section > summary small { display:block; margin:5px 0 0; } }

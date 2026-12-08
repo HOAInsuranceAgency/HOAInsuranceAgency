@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
+import { invalidateLiveUpdates } from "../test/liveUpdates";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { Account } from "../lib/client";
 const h = vi.hoisted(() => ({ list: vi.fn(), estimates: vi.fn(), settings: vi.fn(), start: vi.fn(), resolve: vi.fn() }));
@@ -13,6 +15,49 @@ beforeEach(() => {
   h.start.mockImplementation(async () => { h.list.mockResolvedValue({ data: [job] }); return { data: JSON.stringify({ ok: true, id: "job", status: "PENDING" }) }; }); h.resolve.mockResolvedValue({ data: { ok: true } });
 });
 afterEach(() => vi.useRealTimers());
+it('shows the review step for an unconfirmed submission instead of suggesting a new request', async () => {
+  h.list.mockResolvedValue({ data: [{ ...job, status: 'UNKNOWN' }] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Check Honeycomb before retrying requests with an unconfirmed outcome.')).toBeVisible();
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('1');
+});
+it('withholds summary counts when the history read fails', async () => {
+  h.list.mockRejectedValue(new Error('History unavailable'));
+  render(<SubmissionsPanel account={account} />);
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('region', { name: 'Submission work summary' })).not.toBeInTheDocument();
+  expect(screen.queryByText('No submission requests recorded yet.')).not.toBeInTheDocument();
+});
+it('hides the empty history message after a failed live refresh and restores it after retry', async () => {
+  render(<SubmissionsPanel account={account} />);
+  expect(await screen.findByText('No submission requests recorded yet.')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Submission work summary' })).toBeVisible();
+
+  h.list.mockRejectedValueOnce(new Error('Temporary history failure'));
+  await invalidateLiveUpdates();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Temporary history failure');
+  expect(screen.queryByText('No submission requests recorded yet.')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Submission work summary' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry submissions' }));
+  expect(await screen.findByText('No submission requests recorded yet.')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Submission work summary' })).toBeVisible();
+  expect(h.start).not.toHaveBeenCalled();
+});
+it('preserves an explicit open made before the initial history effect finishes', async () => {
+  h.list.mockResolvedValue({ data: [{ ...job, status: 'CREATED', submissionId: 'existing' }] });
+  let opened = false;
+  render(<Profiler id="initial-history" onRender={() => {
+    const button = [...document.querySelectorAll('button')].find(button => button.textContent === 'New submission');
+    if (button && !opened) { opened = true; button.click(); }
+  }}><SubmissionsPanel account={account} /></Profiler>);
+  expect(await screen.findByRole('form', { name: 'Review Honeycomb submission' })).toBeVisible();
+  expect(opened).toBe(true);
+  expect(screen.getByRole('checkbox')).toBeVisible();
+  expect(h.start).not.toHaveBeenCalled();
+});
 it("uses production portal links and removes staging language for production", async () => {
   h.settings.mockResolvedValue({ data: { enabled: true, environment: "production" } });
   h.list.mockResolvedValue({ data: [{ ...job, status: "CREATED", submissionId: "live", portalUrl: "https://evil.test", submissionStatus: "incomplete" }] });
@@ -126,4 +171,35 @@ it("keeps the draft open when a refresh discovers another submission", async () 
   await screen.findByText(/A submission already exists for this effective date/);
   expect(screen.getByLabelText("Legal insured name *")).toHaveValue("Draft being reviewed");
   expect(screen.getByRole("button", { name: "Create partial submission" })).toBeDisabled();
+});
+
+
+it.each(['CREATED', 'EXISTING'])('flags a carrier-declined %s submission for review', async status => {
+  h.list.mockResolvedValue({ data: [{ ...job, status, submissionId: 'declined', submissionStatus: ' Declined ' }] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('1');
+  expect(within(summary).getByText('Review Honeycomb’s declined response before revising the application or choosing another carrier.')).toBeVisible();
+  expect(within(summary).queryByText(/Record the carrier's quote/)).not.toBeInTheDocument();
+  const card = screen.getByRole('article', { name: `Submission effective ${job.effectiveDate}` });
+  expect(within(card).getByText('Declined by Honeycomb')).toBeVisible();
+  expect(within(card).queryByText(/Complete and review the remaining application/)).not.toBeInTheDocument();
+  expect(within(card).getByText(/Review Honeycomb’s declined response/)).toBeVisible();
+  expect(within(card).getByRole('link', { name: /Open in Honeycomb/ })).toHaveAttribute('href', 'https://staging-falcon.honeycombinsurance.com/quotes/declined');
+  expect(h.start).not.toHaveBeenCalled();
+});
+
+it('counts each request needing review once and prioritizes unconfirmed outcomes', async () => {
+  h.list.mockResolvedValue({ data: [
+    { ...job, id: 'declined', status: 'CREATED', submissionStatus: 'declined' },
+    { ...job, id: 'rejected', status: 'REJECTED', submissionStatus: 'declined' },
+    { ...job, id: 'unknown', status: 'UNKNOWN' },
+    { ...job, id: 'incomplete', status: 'CREATED', submissionStatus: 'incomplete' },
+  ] });
+  render(<SubmissionsPanel account={account} />);
+  const summary = await screen.findByRole('region', { name: 'Submission work summary' });
+  expect(within(summary).getByText('Saved requests').parentElement).toHaveTextContent('4');
+  expect(within(summary).getByText('Need review').parentElement).toHaveTextContent('3');
+  expect(within(summary).getByText('Check Honeycomb before retrying requests with an unconfirmed outcome.')).toBeVisible();
+  expect(h.start).not.toHaveBeenCalled();
 });

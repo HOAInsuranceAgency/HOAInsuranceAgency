@@ -1,3 +1,7 @@
+import { useId } from "react";
+import "../../components/RecordTabStatus.css";
+import { Select } from "../../components/ui/Select";
+import { Input } from "../../components/ui/Input";
 import {
   LINES_OF_BUSINESS,
   client,
@@ -85,6 +89,9 @@ export function PriorCarrierTab({ accountId }: { accountId: string }) {
     <ChildRowsCard
       title="Prior coverage"
       child={child}
+      className="record-history-card"
+      description="Review the expiring policies below, then add or correct each coverage line before preparing the carrier submission."
+      addDisclosure="Add prior coverage"
       addLabel="+ Add prior carrier"
       emptyMessage="No prior coverage recorded."
       summary={`— ${child.rows.length} line${child.rows.length === 1 ? "" : "s"}`}
@@ -172,6 +179,7 @@ function PriorCarrierFields({
   form: FormState<PriorCarrierForm>;
   onEnter?: () => void;
 }) {
+  const fieldId = useId();
   const enter = onEnter
     ? (e: { key: string }) => {
         if (e.key === "Enter") onEnter();
@@ -180,8 +188,8 @@ function PriorCarrierFields({
   return (
     <>
       <div className="field">
-        <label>Line of business</label>
-        <select
+        <label htmlFor={`${fieldId}-lineOfBusiness`}>Line of business</label>
+        <Select id={`${fieldId}-lineOfBusiness`}
           value={form.form.lineOfBusiness}
           onChange={(e) => form.setF("lineOfBusiness", e.target.value)}
         >
@@ -189,11 +197,11 @@ function PriorCarrierFields({
           {LINES_OF_BUSINESS.map((l) => (
             <option key={l}>{l}</option>
           ))}
-        </select>
+        </Select>
       </div>
       <div className="field">
-        <label>Carrier</label>
-        <input
+        <label htmlFor={`${fieldId}-carrierName`}>Carrier</label>
+        <Input id={`${fieldId}-carrierName`}
           placeholder="Travelers"
           value={form.form.carrierName}
           onChange={(e) => form.setF("carrierName", e.target.value)}
@@ -201,31 +209,31 @@ function PriorCarrierFields({
         />
       </div>
       <div className="field">
-        <label>Policy #</label>
-        <input
+        <label htmlFor={`${fieldId}-policyNumber`}>Policy #</label>
+        <Input id={`${fieldId}-policyNumber`}
           value={form.form.policyNumber}
           onChange={(e) => form.setF("policyNumber", e.target.value)}
           onKeyDown={enter}
         />
       </div>
       <div className="field">
-        <label>Premium ($)</label>
-        <MoneyInput
+        <label htmlFor={`${fieldId}-premium`}>Premium ($)</label>
+        <MoneyInput id={`${fieldId}-premium`}
           value={form.form.premium}
           onChange={(v) => form.setF("premium", v)}
           onKeyDown={enter}
         />
       </div>
       <div className="field">
-        <label>Effective</label>
-        <DateInput
+        <label htmlFor={`${fieldId}-effectiveDate`}>Effective</label>
+        <DateInput id={`${fieldId}-effectiveDate`}
           value={form.form.effectiveDate}
           onChange={(v) => form.setF("effectiveDate", v)}
         />
       </div>
       <div className="field">
-        <label>Expiration</label>
-        <DateInput
+        <label htmlFor={`${fieldId}-expirationDate`}>Expiration</label>
+        <DateInput id={`${fieldId}-expirationDate`}
           value={form.form.expirationDate}
           onChange={(v) => form.setF("expirationDate", v)}
         />

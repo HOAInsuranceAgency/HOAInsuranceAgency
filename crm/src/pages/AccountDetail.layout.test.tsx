@@ -1,3 +1,6 @@
+vi.mock('../components/SuggestedCarriers', () => ({ default: () => null }));
+// AccountPermissions is independently tested; layout tests keep their existing workflow mocks.
+vi.mock('../components/AccountPermissions', () => ({ AccountPermissions: ({children}: {children: import('react').ReactNode}) => children, AccountEditBoundary: ({children}: {children: import('react').ReactNode}) => children, useAccountPermissions: () => ({assigned:true, edit:true, collaborate:true, send:true, invoice:true, bind:true}) }));
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -7,6 +10,7 @@ import { AdminContext } from "../lib/auth";
 
 const mocks = vi.hoisted(() => ({ getAccount: vi.fn(), listActivity: vi.fn(), scrollIntoView: vi.fn(), request: vi.fn(), accountChanges: new Map<string, (account: unknown) => void>() }));
 vi.mock("../lib/communications", () => ({ communicationRequest: mocks.request }));
+vi.mock("../components/LeadRecordBrief", () => ({ default: ({accountId}: {accountId: string}) => <div data-testid="lead-record-brief">Lead work summary {accountId}</div> }));
 vi.mock("aws-amplify/data", () => ({
   generateClient: () => ({ models: {
     Account: { get: mocks.getAccount },
@@ -66,6 +70,10 @@ beforeEach(() => {
   }));
   mocks.request.mockReset();
   mocks.request.mockImplementation(async (operation, input) => {
+    if (operation === "leadProgress") return {
+      workflow: { accountId: input.accountId, version: 1, disposition: "ACTIVE", leadProgress: "NEW" },
+      snooze: { accountId: input.accountId, version: 0, followUpOn: null, note: "" },
+    };
     if (operation === "context") return {
       workflow: { accountId: input.accountId, name: "Alpha association", salespersonId: "alice", version: 4, disposition: "ACTIVE" },
       team: ["alice", "bob"].map(userId => ({ userId, name: userId === "alice" ? "Alice" : "Bob", enabled: true, salesperson: true, available: true })),
@@ -130,9 +138,9 @@ describe("lead salesperson on Overview", () => {
     renderAccount(undefined, true);
     fireEvent.change(await screen.findByRole("combobox", { name: "Salesperson for Alpha association" }), { target: { value: "bob" } });
     await screen.findByText("Saved");
-    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.queryByRole("region", { name: "Lead salesperson" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(await screen.findByRole("combobox", { name: "Salesperson for Alpha association" })).toHaveValue("alice");
     expect(mocks.request.mock.calls.filter(([operation]) => operation === "context")).toHaveLength(2);
 
@@ -144,7 +152,15 @@ describe("lead salesperson on Overview", () => {
   });
 
   it("keeps a failed ownership read unavailable until an explicit successful retry", async () => {
-    mocks.request.mockRejectedValueOnce(new Error("Assignment lookup unavailable"));
+    const normal = mocks.request.getMockImplementation()!;
+    let failed = false;
+    mocks.request.mockImplementation((operation, ...args) => {
+      if (operation === 'context' && !failed) {
+        failed = true;
+        return Promise.reject(new Error('Assignment lookup unavailable'));
+      }
+      return normal(operation, ...args);
+    });
     renderAccount(undefined, true);
     expect(await screen.findByRole("alert")).toHaveTextContent("Assignment lookup unavailable");
     expect(screen.queryByRole("combobox", { name: /^Salesperson for/ })).not.toBeInTheDocument();
@@ -191,18 +207,22 @@ describe("lead salesperson on Overview", () => {
 describe("account underwriting layout", () => {
   it("keeps general property details and photos on Overview and moves the four coverage sections to their own tab", async () => {
     renderAccount();
-    expect(await screen.findByRole("heading", { name: "Property basics" })).toBeVisible();
+    await screen.findByRole("heading", { name: "Overview information" });
+    fireEvent.click(screen.getByText("Property details"));
+    expect(screen.getByRole("heading", { name: "Property basics" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Site photos & plans" })).toBeVisible();
     for (const name of coverageHeadings) expect(screen.queryByRole("heading", { name })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Property & coverage" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Property & coverage" }));
     expect(screen.getByLabelText("Current location")).toHaveTextContent("/accounts/alpha?tab=property");
+    for (const section of ["Blanket coverage", "General liability application", "Directors & officers application"]) fireEvent.click(screen.getByText(section));
     for (const name of coverageHeadings) expect(screen.getByRole("heading", { name })).toBeVisible();
     expect(screen.getByLabelText("Buildings draft")).toHaveValue("alpha");
     expect(screen.queryByRole("heading", { name: "Property basics" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Site photos & plans" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(screen.getByText("Property details"));
     expect(screen.getByRole("heading", { name: "Property basics" })).toBeVisible();
     for (const name of coverageHeadings) expect(screen.queryByRole("heading", { name })).toBeNull();
   });
@@ -211,7 +231,7 @@ describe("account underwriting layout", () => {
     mocks.getAccount.mockResolvedValue({ data: { id: "alpha", name: "Alpha association", stage: "CLIENT", type: "HOA" } });
     renderAccount("/accounts/alpha?tab=property");
     expect(await screen.findByRole("heading", { name: "Buildings" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Property & coverage" })).toHaveClass("active");
+    expect(screen.getByRole("tab", { name: "Property & coverage" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Current location")).toHaveTextContent("?tab=property");
     expect(screen.queryByRole("heading", { name: "Overview information" })).toBeNull();
   });
@@ -240,15 +260,15 @@ describe("account communications in Activity", () => {
     expect(screen.queryByRole("heading", { name: "Account communications" })).not.toBeInTheDocument();
     expect(mocks.listActivity).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.getByRole("heading", { name: "Account communications" })).toBeVisible();
     expect(screen.getByRole("heading", { name: /^Account changes/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activity" })).toHaveClass("active");
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Overview information" })).not.toBeInTheDocument();
     expect(document.getElementById("lead-workspace")).toContainElement(screen.getByRole("heading", { name: "Account communications" }));
     expect(screen.getByLabelText("Current location")).toHaveTextContent("/accounts/alpha?tab=activity");
 
-    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("heading", { name: "Overview information" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Account communications" })).not.toBeInTheDocument();
   });
@@ -257,12 +277,12 @@ describe("account communications in Activity", () => {
     mocks.getAccount.mockResolvedValue({ data: { id: "alpha", name: "Alpha association", stage, type: "HOA" } });
     renderAccount("/accounts/alpha?tab=overview#lead-workspace");
     expect(await screen.findByRole("heading", { name: "Account communications" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activity" })).toHaveClass("active");
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Overview information" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("heading", { name: "Overview information" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Account communications" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Current location")).not.toHaveTextContent("#lead-workspace");
   });
@@ -270,7 +290,21 @@ describe("account communications in Activity", () => {
   it("keeps an existing contact-details link on Overview", async () => {
     renderAccount("/accounts/alpha?tab=overview#contacts");
     expect(await screen.findByRole("heading", { name: "Contacts" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Account communications" })).not.toBeInTheDocument();
   });
+});
+
+it("keeps a property draft when its section is collapsed and reopened", async () => {
+  renderAccount();
+  await screen.findByRole("heading", { name: "Overview information" });
+  const disclosure = screen.getByText("Property details");
+  fireEvent.click(disclosure);
+  const draft = screen.getByLabelText("Property basics draft");
+  fireEvent.change(draft, { target: { value: "Unsaved property correction" } });
+  fireEvent.click(disclosure);
+  expect(draft).not.toBeVisible();
+  fireEvent.click(disclosure);
+  expect(draft).toBeVisible();
+  expect(draft).toHaveValue("Unsaved property correction");
 });

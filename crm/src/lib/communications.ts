@@ -1,5 +1,8 @@
+import type { CommunicationOperation, CommunicationInput, CommunicationResult } from './communicationContracts';
 import { client } from "./client";
 import { isAuthorizationError } from './authorizationError';
+export function communicationRequest<O extends CommunicationOperation>(operation: O, input?: CommunicationInput<O>, write?: boolean): Promise<CommunicationResult<O>>;
+export function communicationRequest<T>(operation: string, input?: unknown, write?: boolean): Promise<T>;
 export async function communicationRequest<T>(operation: string, input: unknown = {}, write = false): Promise<T> {
   const response = await (write
     ? client.mutations.communicationWrite({ operation, input: JSON.stringify(input) })

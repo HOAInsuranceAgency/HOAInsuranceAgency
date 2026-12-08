@@ -135,3 +135,36 @@ it('requires closure evidence before replacing a saved IPFS collection with an H
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ ipfsAmountFinanced: null, ipfsReleaseReference: 'Closed TEST-123' }));
 });
+
+it('prefills the shortlisted carrier for a new quote and preserves existing quotes', async () => {
+  const carriers=[{id:'shortlisted',name:'Selected carrier',standardCommissionPct:15},{id:'existing',name:'Existing carrier'}] as Parameters<typeof CoverageForm>[0]['carriers'];
+  h.create.mockResolvedValue({data:{id:'new'}});
+  const view=render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={null} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
+  expect(screen.getByLabelText('Carrier')).toHaveValue('shortlisted');
+  expect(screen.getByLabelText('Commission % (baked into premium)')).toHaveValue('15%');
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
+  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({accountId:'a',carrierId:'shortlisted',commissionPct:15}));
+  view.unmount();
+  render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={{id:'q',carrierId:'existing'} as Parameters<typeof CoverageForm>[0]['existing']} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
+  expect(screen.getByLabelText('Carrier')).toHaveValue('existing');
+});
+
+it.each([null, 0, 12])('preserves existing commission %s with a shortlist prefill', async (commissionPct) => {
+  h.update.mockResolvedValue({data:{}});
+  const carriers=[{id:'market',name:'Market',standardCommissionPct:15}] as Parameters<typeof CoverageForm>[0]['carriers'];
+  render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={{id:'q',carrierId:'market',commissionPct} as Parameters<typeof CoverageForm>[0]['existing']} initialCarrierId="market" onSaved={()=>{}} onCancel={()=>{}}/>);
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save changes'})));
+  expect(h.update).toHaveBeenCalledWith(expect.objectContaining({commissionPct}));
+});
+it.each([false,true])('handles a delayed carrier default without overwriting a manual rate (%s)', async (manual) => {
+  h.create.mockResolvedValue({data:{}});
+  const props={kind:'quote' as const,accountId:'a',existing:null,initialCarrierId:'market',onSaved:()=>{},onCancel:()=>{}};
+  const view=render(<CoverageForm {...props} carriers={[]}/>);
+  fireEvent.change(screen.getByLabelText('Premium ($)'),{target:{value:'1000'}});
+  if(manual) fireEvent.change(screen.getByLabelText('Commission % (baked into premium)'),{target:{value:'7'}});
+  const carriers=[{id:'market',name:'Market',standardCommissionPct:15}] as Parameters<typeof CoverageForm>[0]['carriers'];
+  view.rerender(<CoverageForm {...props} carriers={carriers}/>);
+  expect(screen.getByLabelText('Commission % (baked into premium)')).toHaveValue(manual?'7%':'15%');
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
+  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({carrierId:'market',commissionPct:manual?7:15,premium:1000}));
+});

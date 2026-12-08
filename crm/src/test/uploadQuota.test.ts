@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  * presign constrains the body; there is only whether `ContentLength` is in it.
  */
 
-const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const SCHEMA = read("../../amplify/data/resource.ts");
 const BACKEND = read("../../amplify/backend.ts");

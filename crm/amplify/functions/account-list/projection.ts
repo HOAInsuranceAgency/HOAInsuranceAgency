@@ -41,6 +41,7 @@ export function buildAccountListProjection(accountId: string, source: Projection
     account, ...(contact ? { contact } : {}), renewalDate,
     commercial: { accountId, salespersonId, workflowVersion: Number(workflow?.version ?? 0),
       disposition: data(workflow)?.disposition as AccountListItem['commercial']['disposition'],
+      leadProgress: data(workflow)?.leadProgress as AccountListItem['commercial']['leadProgress'],
       plan: { ...emptyCommercialPlan(accountId), version: plan.version, estimatedCents: plan.estimatedCents },
       ...(account.stage === 'LEAD' ? { snooze: storedSnooze ? { ...data(storedSnooze), version: storedSnooze.version } as unknown as LeadSnooze : emptyLeadSnooze(accountId) } : {}),
     },

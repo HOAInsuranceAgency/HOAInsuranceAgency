@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -58,7 +58,11 @@ const rows = () => [
 ];
 
 const renderTab = () => render(<LossesTab accountId="a1" />);
-const toolbar = () => within(document.querySelector(".toolbar") as HTMLElement);
+const toolbar = () => {
+  const disclosure=document.querySelector(".child-rows-add") as HTMLDetailsElement;
+  if(!disclosure.open) fireEvent.click(screen.getByText("Add a loss"));
+  return within(disclosure.querySelector(".child-rows-add-body") as HTMLElement);
+};
 const editor = () => within(screen.getByRole("dialog"));
 
 beforeEach(() => {
@@ -118,6 +122,7 @@ describe("validation", () => {
     renderTab();
     await screen.findByText("Slip and fall");
 
+    toolbar();
     await user.click(screen.getByText("+ Add loss"));
 
     // Both are `.required()` on the model — a loss missing either cannot be
@@ -156,11 +161,13 @@ describe("add", () => {
     renderTab();
     await screen.findByText("Slip and fall");
 
+    toolbar();
     const date = document.querySelector<HTMLInputElement>(
-      ".toolbar input[type=date]"
+      ".child-rows-add-body input[type=date]"
     )!;
     await user.type(date, "2026-02-01");
     await user.selectOptions(toolbar().getByRole("combobox"), "Flood");
+    toolbar();
     await user.click(screen.getByText("+ Add loss"));
 
     expect(Loss.create).toHaveBeenCalledWith(
