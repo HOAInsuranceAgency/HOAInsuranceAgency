@@ -48,6 +48,9 @@ async function evidence(accountId: string, documentId: string) {
   if (!doc || doc.entityType !== 'ACCOUNT' || doc.entityId !== accountId || doc.accountId != null && doc.accountId !== accountId) throw new Error('Select a supporting document attached to this account.');
   return versionCheck(modelTable('Document'),doc as {id:string;updatedAt:string});
 }
+function retainDocument(documentId:string):Write {
+  return {Put:{TableName:table(),Item:{id:`package-fee-document:${documentId}`,kind:'PACKAGE_FEE_DOCUMENT',documentId}}};
+}
 /** Writes only accounting records: never signs, binds, invoices, or moves money. */
 export async function packageFeeAction(event:{identity?:Identity;request?:RoleRequest},input:Record<string,unknown>) {
   const role=activeRole(event.identity,event.request);
@@ -57,7 +60,7 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
   }
   const accountId=id(input.accountId);
   const access=new AccountAccess(event.identity,undefined,event.request);
-  await access.requireRecord('Account',accountId);
+  const account=await access.requireRecord('Account',accountId);
   if(input.op==='packageList')return {ok:true,packages:await packageFeeViews(accountId)};
   if(!['ADMIN','OWNER'].includes(role??''))throw new Error('Only administrators can reconcile package broker fees.');
   const actor=event.identity!.sub!,now=new Date().toISOString();
@@ -67,6 +70,8 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
   if(previous && (previous.kind!=='PACKAGE_FEE'||previous.accountId!==accountId))throw new Error('Package fee belongs to another account.');
   if(input.version!==(previous?.version??0))throw new Error('Package fee changed. Refresh before saving.');
   const checks:Write[]=[activeTeamUserCheck(actor)];
+  checks.push({Update:{TableName:modelTable('Account'),Key:{id:accountId},UpdateExpression:'SET brokerFeeHistory = :yes',ConditionExpression:'updatedAt = :old',ExpressionAttributeValues:{':yes':true,':old':account.updatedAt}}});
+  checks.push({ConditionCheck:{TableName:modelTable('Communication'),Key:{id:`deleted-account:${accountId}`},ConditionExpression:'attribute_not_exists(id)'}});
   let next:PackageBrokerFee;
   if(input.op==='savePackage') {
     if(previous && packageFeeView(previous,(await sources(previous)).filter(s=>s.model==='Quote').map(s=>s.row)).booked)throw new Error('Booked package terms are locked. Record receipts or refunds against the original fee.');
@@ -84,7 +89,7 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
     next.policyCostCents=clientChargeTotals(resolved.filter(s=>explicit.has(s.row.id)).map(s=>s.row)).clientTotalCents;
     if(!sourceReference||!documentId)throw new Error('A package fee requires a source reference and supporting document.');
     if(policyIds.length && !next.coverageConfirmed)throw new Error('Confirm the existing coverage and attach its supporting document.');
-    if(documentId)checks.push(await evidence(accountId,documentId));
+    if(documentId)checks.push(await evidence(accountId,documentId),retainDocument(documentId));
     for(const source of resolved) {
       checks.push(versionCheck(modelTable(source.model),source.row));
       if(source.model==='Quote') {
@@ -106,7 +111,7 @@ export async function packageFeeAction(event:{identity?:Identity;request?:RoleRe
     const kind=input.kind,reference=text(input.reference),documentId=id(input.documentId),amountCents=packageFeeAmount(input.amountCents);
     if(!['RECEIPT','REFUND'].includes(String(kind))||!reference)throw new Error('Enter the actual payment reference.');
     if(kind==='RECEIPT'&&view.collectedCents+amountCents>previous.amountCents||kind==='REFUND'&&amountCents>view.collectedCents-view.refundedCents)throw new Error('Receipt or refund exceeds the available fee balance.');
-    checks.push(await evidence(accountId,documentId));
+    checks.push(await evidence(accountId,documentId),retainDocument(documentId));
     const receiptId='package-fee-receipt:'+createHash('sha256').update(JSON.stringify([accountId,reference.toLowerCase()])).digest('hex');
     checks.push({Put:{TableName:table(),Item:{id:receiptId,kind:'PACKAGE_FEE_RECEIPT',accountId,feeId},ConditionExpression:'attribute_not_exists(id)'}});
     if(previous.receipts.length>=200)throw new Error('This package has reached its receipt history limit.');
