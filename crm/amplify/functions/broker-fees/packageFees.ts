@@ -45,7 +45,7 @@ export async function packageFeeViews(accountId?: string) {
 }
 async function evidence(accountId: string, documentId: string) {
   const doc = documentId && await getModel<Record<string,unknown>>('Document',documentId);
-  if (!doc || doc.accountId !== accountId) throw new Error('Select a supporting document attached to this account.');
+  if (!doc || doc.entityType !== 'ACCOUNT' || doc.entityId !== accountId || doc.accountId != null && doc.accountId !== accountId) throw new Error('Select a supporting document attached to this account.');
   return versionCheck(modelTable('Document'),doc as {id:string;updatedAt:string});
 }
 /** Writes only accounting records: never signs, binds, invoices, or moves money. */

@@ -15,7 +15,7 @@ import { packageFeeAction } from '../../amplify/functions/broker-fees/packageFee
 const event={identity:{sub:'owner',groups:['OWNER']}};
 const input={op:'savePackage',accountId:'a',id:'package-fee:test',version:0,name:'Package',quoteIds:['q1','q2'],policyIds:[],amountCents:1000000,effectiveDate:'2026-11-05',collectionMethod:'IPFS',financingReference:'37774432',documentId:'d',sourceReference:'Final PFA',coverageConfirmed:false};
 const base:PackageBrokerFee={...input,kind:'PACKAGE_FEE',receipts:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',updatedBy:'owner',version:1,collectionMethod:'IPFS'};
-beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,accountId:'a',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
+beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue(undefined);h.fee.mockResolvedValue(undefined);h.access.mockResolvedValue({id:'a'});h.model.mockImplementation(async(model:string,id:string)=>model==='Document'?{id,entityType:'ACCOUNT',entityId:'a',accountId:'a',updatedAt:'one'}:{id,accountId:'a',brokerFee:0,status:'QUOTED',updatedAt:'one'});});
 it('books a package once only after all quotes are bound, without multiplying the fee',()=>{
   const quotes=[{id:'q1',accountId:'a',status:'BOUND'},{id:'q2',accountId:'a',status:'QUOTED'}];
   expect(packageFeeView(base,quotes).booked).toBe(false);
