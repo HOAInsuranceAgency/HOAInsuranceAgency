@@ -240,7 +240,7 @@ export default function AccountSavedViews({
           <Button type="submit" disabled={busy}>
             Save view
           </Button>
-          <Button variant="link" onClick={() => setNaming("")}>
+          <Button type="button" variant="link" onClick={() => setNaming("")}>
             Cancel naming
           </Button>
         </form>

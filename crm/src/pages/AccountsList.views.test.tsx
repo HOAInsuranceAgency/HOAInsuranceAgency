@@ -6,10 +6,10 @@ import { StrictMode } from 'react';
 import { emptyCommercialPlan } from '../../../shared/quotePackages';
 import { emptyLeadSnooze } from '../../../shared/leadSnooze';
 
-const h = vi.hoisted(() => ({ resource: null as any, report: null as any, request: null as any, loadReport: null as any }));
+const h = vi.hoisted(() => ({ resource: null as any, report: null as any, request: null as any, loadReport: null as any, downloadDisabled: false }));
 vi.mock('../lib/client', () => import('../../scripts/commercial-preview/fixtures'));
 vi.mock('../lib/accountsListData', () => ({ useAccountsListData: (_stage: unknown, request: unknown) => { h.request = request; return h.resource; } }));
-vi.mock('../components/ReportDownload', () => ({ ReportDownload: ({report, loadReport}: {report:unknown; loadReport?:unknown}) => { h.report=report; h.loadReport=loadReport; return null; } }));
+vi.mock('../components/ReportDownload', () => ({ ReportDownload: ({report, loadReport, disabled}: {report:unknown; loadReport?:unknown; disabled:boolean}) => { h.downloadDisabled=disabled; h.report=report; h.loadReport=loadReport; return null; } }));
 import { AdminContext } from '../lib/auth';
 import { accountViewKey } from '../lib/accountListView';
 import AccountsList from './AccountsList';
@@ -213,4 +213,20 @@ it('exports all projected pages with the selected columns and current lead statu
   expect(h.resource.exportAll).toHaveBeenCalledOnce();
   expect(report.sections[0].columns).toEqual(['Name', 'Status', 'Renewal date']);
   expect(report.sections[0].rows).toEqual([['Alpha Condominium', 'Quoted', '2099-03-01'], ['Next page lead', 'Quoted', '2099-03-01']]);
+});
+
+it('blocks admin exports until team names load and exposes a retry after failure', () => {
+ Object.assign(h.resource, {paged:true, teamLoading:true, teamError:'', forecasts:{}, renewals:{}, counts:{active:2,snoozed:0,due:0,all:2}, countsLoaded:true});
+ const mounted = render(page());
+ expect(h.downloadDisabled).toBe(true);
+ Object.assign(h.resource, {teamLoading:false, teamError:'Team request failed'});
+ mounted.rerender(page());
+ expect(h.downloadDisabled).toBe(true);
+ expect(screen.getByRole('alert')).toHaveTextContent('Salesperson names could not be loaded');
+ fireEvent.click(screen.getByRole('button', {name:'Retry salesperson names'}));
+ expect(h.resource.refetch).toHaveBeenCalledOnce();
+ h.resource.teamError='';
+ mounted.rerender(page());
+ expect(h.downloadDisabled).toBe(false);
+ expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

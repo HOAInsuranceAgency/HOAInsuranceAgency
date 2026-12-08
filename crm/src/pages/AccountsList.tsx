@@ -351,6 +351,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
                 !loaded ||
                 !!error ||
                 !!refreshError ||
+                (isAdmin && (!!resource.teamLoading || !!resource.teamError)) ||
                 (stage === "LEAD" && !!quoteResource.error)
               }
               report={{
@@ -498,6 +499,12 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
           <p className="muted small" role="status">
             Updating the account list… Showing the last complete results.
             Downloads will resume when the update finishes.
+          </p>
+        )}
+        {isAdmin && resource.teamError && (
+          <p className="error-text" role="alert">
+            Salesperson names could not be loaded. {resource.teamError}{" "}
+            <Button type="button" disabled={loading || resource.teamLoading} onClick={() => void refetchAccounts()}>Retry salesperson names</Button>
           </p>
         )}
         {refreshError && (

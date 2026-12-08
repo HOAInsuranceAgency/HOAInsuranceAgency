@@ -1,5 +1,5 @@
 /** Shared, SDK-free enum classifications, labels and options.
- * Runtime tables define their own literal key types. schemaContracts.test.ts
+ * Runtime tables define their own literal key types. crm/src/lib/enums.ts
  * checks every exported enum type against Amplify's schema during TypeScript
  * compilation; schema-specific types never enter this cross-runtime module.
  */

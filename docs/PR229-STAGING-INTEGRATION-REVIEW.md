@@ -68,6 +68,12 @@ Tests use temporary fictional Amplify outputs and an environment without real pr
 
 Local evidence is retained beside this worktree in `.worktrees/pr229-integration-evidence`: `.pr229-complete-tests.json`, `.pr229-complete-validation.log`, `.pr229-payroll-check.log`, and `.pr229-staging-synth.log`. These generated artifacts are not part of the candidate commit.
 
+## Hosted review corrections
+
+PR #237's initial automated review identified three corrections. Cancel naming now explicitly avoids form submission; administrator downloads wait for salesperson names and expose a visible retry after team-loading failure; enum tables now have one shared source with the CRM adapter retaining bidirectional checks against every corresponding schema enum. All 82 focused tests and frontend/backend type checks passed after these corrections. Hosted verification must pass again on the corrected head.
+
+The Cancel naming issue also exists on #229's source branch. That branch remains unchanged as requested; carry the cancellation fix and regression test to #229 separately before approving its main release. The team-loading integration and enum duplication corrections apply to this staging candidate.
+
 ## Release steps after local approval
 
 Publication adds a staging-targeted GitHub Actions workflow on Node 22 and 24. It performs clean dependency installs, the CRM/payroll tests, frontend/backend type checks, production and focused preview builds, and offline staging synthesis. It has read-only repository permissions, no secrets or deployment commands, and uses a temporary fictional configuration in a fresh checkout. Hosted results must be read from the new PR; the results above describe local validation.

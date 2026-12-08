@@ -170,3 +170,14 @@ it('shows a failed background refresh and lets the rep retry without losing the 
     expect(apply).not.toHaveBeenCalled();
   } finally { stop(); }
 });
+
+it('cancels a valid new name without saving a view', async () => {
+ render(page());
+ await waitFor(() => expect(screen.getByRole('button', {name:'Save current view'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button', {name:'Save current view'}));
+ fireEvent.change(screen.getByRole('textbox', {name:'View name'}), {target:{value:'Do not save'}});
+ fireEvent.click(screen.getByRole('button', {name:'Cancel naming'}));
+ await waitFor(() => expect(screen.queryByRole('textbox', {name:'View name'})).not.toBeInTheDocument());
+ expect(h.request.mock.calls.filter(([op]) => op === 'saveAccountViews')).toHaveLength(0);
+ expect(stored.views).toEqual([]);
+});
