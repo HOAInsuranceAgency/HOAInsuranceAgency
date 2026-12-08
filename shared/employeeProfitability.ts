@@ -15,6 +15,7 @@ export interface EmployeeCompensation {
 }
 export interface ProfitabilityEmployee { userId: string; name: string }
 export interface ProfitabilityPolicy {
+  packageFee?: boolean;
   id: string;
   accountId: string;
   effectiveDate?: string | null;
@@ -221,7 +222,7 @@ export function calculateEmployeeProfitability(input: EmployeeProfitabilityInput
     const id = input.assignments[policy.accountId]?.salespersonId || null;
     const row = rowFor(id), gross = policy.status === 'CANCELLED' ? 0 : policyCommissionCents(policy);
     const term = id ? compensation.get(id)?.terms.find(value => value.from <= policy.effectiveDate! && (!value.to || value.to >= policy.effectiveDate!)) : undefined;
-    if (policy.status !== 'CANCELLED') row.policyCount++;
+    if (policy.status !== 'CANCELLED' && !policy.packageFee) row.policyCount++;
     if (fee > 0) row.feePolicyCount++;
     row.knownBrokerFeeCents = add(row.knownBrokerFeeCents, fee);
     row.knownBrokerFeeRefundedCents = add(row.knownBrokerFeeRefundedCents, refundedFee);

@@ -17,6 +17,7 @@ vi.mock('../../lib/client', async original => ({
     }])) },
 }));
 vi.mock('../../lib/dashboardAssignments', () => ({ loadAssignments: h.loadAssignments }));
+vi.mock('../../lib/packageBrokerFees',()=>({packageFeeRequest:async()=>({packages:[]})}));
 vi.mock('../../lib/communications', () => ({ communicationRequest: async (operation: string, input: { policyIds?: string[] }) => {
   if (operation === 'dashboardInterestPage') return { items: h.rows.PfLoanPayment ?? [] };
   if (operation === 'dashboardInvoiceAnchors') return { items: [] };

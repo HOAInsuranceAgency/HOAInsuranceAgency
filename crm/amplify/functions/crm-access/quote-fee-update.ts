@@ -40,6 +40,7 @@ export async function updateFeeQuoteAtomically(access: AccountAccess, context: N
   if (reparent && (fee || brokerFeeCents(previous.brokerFee as number|undefined) || brokerFeeCents(next.brokerFee as number|undefined))) throw new Error('A quote with fee history must retain its original account.');
   const now = new Date(Math.max(Date.now(), Date.parse(String(previous.updatedAt)) + 1)).toISOString();
   const writes: Write[] = [activeTeamUserCheck(access.actor)];
+  if (reparent || brokerFeeCents(next.brokerFee as number | undefined) > 0) writes.push({ConditionCheck:{TableName:table(),Key:{id:`package-fee-source:${previous.accountId}:${previous.id}`},ConditionExpression:'attribute_not_exists(id)'}});
   // Couple assignment, account retention, and known invoice state to the same
   // commit. A revocation, fresh loan reservation, or checkout claim wins first
   // or cancels this entire financial edit.

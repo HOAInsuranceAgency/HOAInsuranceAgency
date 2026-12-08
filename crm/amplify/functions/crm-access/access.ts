@@ -7,7 +7,7 @@ import { DEFAULT_SALESPERSON_ACCESS, SALESPERSON_ACCESS_KEY, parseSalespersonAcc
 import { assertBrokerFeeAgencyBilling, brokerFeeCents, feeAllocations } from '../../../../shared/brokerFees';
 import { quoteSourceBillingHistory } from '../quote-source-billing';
 import { assertNoFeeLoanCheckout } from '../broker-fees/payments';
-import { getFee, getAgreement, getModel } from '../broker-fees/store';
+import { getFee, getAgreement, getModel, getRow } from '../broker-fees/store';
 import { authorizedQuoteTerms } from '../../../../shared/quoteAuthorization';
 import { normalizeClientConditions, normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
 import { validateInvoiceSourceCharges } from '../send-invoice/passThroughInvoice';
@@ -238,6 +238,17 @@ export class AccountAccess {
     }
     if(model==="Account"&&Object.hasOwn(input,"brokerFeeHistory"))throw new Error("Signed disclosure retention history is server-owned.");
     if(model==="Account"&&operation==="delete"&&(await this.get("Account",id(input.id)))?.brokerFeeHistory)throw new Error("Accounts with signed fee disclosures must retain their document history.");
+    if (['Quote','Policy','Document'].includes(model) && operation!=='create') {
+      const existing=await this.get(model,id(input.id));
+      const accountId=model==='Document'?id(existing?.entityId):id(existing?.accountId);
+      if(accountId&&(await this.get('Account',accountId))?.brokerFeeHistory) {
+        const marker=model==='Document'?`package-fee-document:${input.id}`:`package-fee-source:${accountId}:${input.id}`;
+        if(await getRow(marker)) {
+          if(model==='Document'||operation==='delete')throw new Error('This record supports a package fee. Preserve its financial history.');
+          if(Object.hasOwn(input,'accountId')&&input.accountId!==accountId)throw new Error('Coverage with package fee history must retain its account.');
+        }
+      }
+    }
     if (model === "Document") {
       const previous = input.id ? await this.get("Document", id(input.id)) : undefined;
       if (operation === "create" && input.uploadedName != null && input.uploadedName !== input.name) throw new Error("The uploaded filename must match the initial document name.");
@@ -447,6 +458,7 @@ export class AccountAccess {
       if (!document || document.entityType !== first || document.entityId !== second) throw new AccessDenied();
       if (operation === "read" && document.s3Key !== path) throw new AccessDenied();
       if (["write","delete"].includes(operation) && document.category === "BROKER_FEE_DISCLOSURE") throw new Error("Signed disclosures cannot be replaced or deleted.");
+      if (["write","delete"].includes(operation) && await getRow(`package-fee-document:${docId}`)) throw new Error('Package fee evidence cannot be replaced or deleted.');
       return;
     }
     if (prefix === "generated" && first === "pf") {

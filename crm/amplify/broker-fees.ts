@@ -23,7 +23,7 @@ export function installBrokerFees(backend: typeof Backend, communicationTable: D
   const permissions = backend.createStack('BrokerFeePermissions');
   const api = backend.data.resources.graphqlApi;
   const writers = [backend.brokerFees,backend.communications,backend.commissions,backend.stripeWebhook,backend.sendInvoice,backend.voidInvoice];
-  const functions = [...writers,backend.crmAccess];
+  const functions = [...writers,backend.crmAccess,backend.ownerProfitability];
   const grants = new Map<typeof functions[number],PolicyStatement[]>();
   const add = (fn:typeof functions[number],actions:string[],resources:string[]) => {
     grants.set(fn,[...(grants.get(fn)??[]),new PolicyStatement({actions,resources})]);
@@ -34,6 +34,9 @@ export function installBrokerFees(backend: typeof Backend, communicationTable: D
     fn.addEnvironment('BROKER_FEE_TABLE',fees.tableName);
     add(fn,[...reads,...(writers.includes(fn as typeof writers[number])?writes:fn===backend.crmAccess?['dynamodb:PutItem']:[])],[fees.tableArn,`${fees.tableArn}/index/*`]);
   }
+  add(backend.brokerFees,['dynamodb:DeleteItem'],[fees.tableArn]);
+  backend.ownerProfitability.addEnvironment('ACCESS_API_ID',api.apiId);
+  add(backend.ownerProfitability,reads,['Quote','Policy'].map(model=>Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:`${model}-${api.apiId}-NONE`})));
   for(const fn of [backend.brokerFees,backend.stripeWebhook]) {
     fn.addEnvironment('COMMISSION_TABLE',commissionTable.tableName);
     fn.addEnvironment('ACCESS_API_ID',api.apiId);
