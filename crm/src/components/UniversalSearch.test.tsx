@@ -178,6 +178,61 @@ describe("UniversalSearch", () => {
     expect(input.selectionEnd).toBe("harbor".length);
   });
 
+  it.each([undefined, null, 42, {}])("ignores a keydown event with non-string key %j", (key) => {
+    const input = renderBar();
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    try {
+      const event = new Event('keydown', { cancelable: true });
+      // A generic event has no KeyboardEvent key guarantee at runtime.
+      if (key !== undefined) Object.defineProperty(event, 'key', { value: key });
+      window.dispatchEvent(event);
+      expect(errors).toEqual([]);
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(input);
+      expect(models.Account.list).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+  });
+
+  it.each([
+    { key: 'k', metaKey: true },
+    { key: 'K', metaKey: true },
+    { key: 'k', ctrlKey: true },
+    { key: 'K', ctrlKey: true },
+  ])("keeps the search shortcut for %j", (shortcut) => {
+    const input = renderBar() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'harbor' } });
+    const event = new KeyboardEvent('keydown', { ...shortcut, cancelable: true });
+    fireEvent(window, event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe('harbor'.length);
+  });
+
+  it.each(['input', 'textarea', 'select', 'editable', 'dialog'])("leaves %s keyboard input alone", (kind) => {
+    const input = renderBar();
+    const target = document.createElement(['editable', 'dialog'].includes(kind) ? 'div' : kind);
+    if (kind === 'editable') Object.defineProperty(target, 'isContentEditable', { value: true });
+    if (kind === 'dialog') target.setAttribute('role', 'dialog');
+    document.body.append(target);
+    try {
+      const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      fireEvent(kind === 'dialog' ? window : target, event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(input);
+      expect(models.Account.list).not.toHaveBeenCalled();
+    } finally {
+      target.remove();
+    }
+  });
+
   it("a sent /search link seeds the box — including Amplify's trailing-slash form", () => {
     render(
       <MemoryRouter initialEntries={["/search/?q=deductible"]}>
