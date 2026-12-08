@@ -1,3 +1,4 @@
+import RecordTabStatus from "../../components/RecordTabStatus";
 import { useRef, useState } from "react";
 import { uploadData } from "../../lib/scopedStorage";
 import {
@@ -254,6 +255,10 @@ function CertificatesTabContent({
   return (
     <div className="card">
       <h2>Certificates of Insurance</h2>
+      {certRes.loaded && policyRes.loaded && !certRes.error && !certRes.refreshError && !policyRes.error && !policyRes.refreshError && <RecordTabStatus label="Certificate work summary" metrics={[
+        { label: "Certificate records", value: certs.length },
+        { label: "Recorded policies", value: policies.length },
+      ]}>{account.stage === "CLIENT" ? "Review the holder, policy information and existing certificates before preparing another certificate." : "Review the account's coverage first. Certificates can be issued after this lead becomes a client."}</RecordTabStatus>}
       <p className="muted small">
         Issuing a certificate fills the ACORD 25 template (uploaded in
         Settings) from this account's policies and stores the PDF with the

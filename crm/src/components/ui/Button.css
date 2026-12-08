@@ -39,6 +39,8 @@
 .ui-button[data-variant='danger'] { color: var(--red, #a83b32); }
 .ui-button[data-variant='link'] { color: var(--accent-dark, #2566ad); }
 .ui-button[data-variant='ghost'] { color: var(--muted, #64748b); }
+.ui-button[data-variant='chip'] { border-color: #d9e3ef; background: #f2f6fb; color: var(--navy, #142b49); font-weight: 400; }
+.ui-button[data-variant='chip']:not(:disabled):not([aria-disabled='true']):hover { border-color: var(--accent, #2e7dd1); background: var(--blue-bg, #edf4fc); }
 .ui-button:is([data-variant='danger'], [data-variant='link'], [data-variant='ghost']):not(:disabled):not([aria-disabled='true']):hover { background: var(--blue-bg, #edf4fc); }
 .ui-button[data-variant='inverse'] { color: #fff; background: transparent; border-color: rgb(255 255 255 / 45%); }
 .ui-button[data-variant='inverse']:not(:disabled):not([aria-disabled='true']):hover { background: rgb(255 255 255 / 12%); border-color: #fff; }

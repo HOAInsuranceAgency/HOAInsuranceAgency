@@ -1,3 +1,4 @@
+import { invoiceDisplayStatus } from '../../../../shared/invoicePaymentStatus';
 import { ReportDownload } from "../../components/ReportDownload";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
@@ -84,19 +85,19 @@ export default function FinanceTab() {
   // Open invoices, most overdue first.
   const openRows = useMemo(
     () =>
-      open.map((i) => ({
-        id: i.id,
-        accountId: i.accountId,
-        number: i.number ?? null,
-        account: accountName.get(i.accountId) ?? "—",
-        amount:
-          typeof i.stripeLinkAmountCents === "number"
-            ? i.stripeLinkAmountCents / 100
-            : null,
-        dueAt: i.dueAt ?? null,
-        days: i.dueAt ? daysUntil(i.dueAt) : null,
-        status: i.status,
-      })),
+      open.map((i) => {
+        const cents = typeof i.stripeLinkAmountCents === "number" ? i.stripeLinkAmountCents : null;
+        return {
+          id: i.id,
+          accountId: i.accountId,
+          number: i.number ?? null,
+          account: accountName.get(i.accountId) ?? "—",
+          amount: cents == null ? null : cents / 100,
+          dueAt: i.dueAt ?? null,
+          days: i.dueAt ? daysUntil(i.dueAt) : null,
+          status: invoiceDisplayStatus(i),
+        };
+      }),
     [open, accountName]
   );
   const { sorted, sortKey, dir, toggle } = useSort(

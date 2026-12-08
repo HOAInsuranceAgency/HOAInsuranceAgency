@@ -665,3 +665,9 @@ describe("bill type at bind", () => {
     expect(BILL_TYPE_LABELS.DIRECT.toLowerCase()).toContain("carrier collects");
   });
 });
+
+it('re-exports the canonical shared tables and helpers without creating copies', async () => {
+ const crmEnums = await import('./enums');
+ const sharedEnums = await import('../../../shared/enums');
+ for (const [name, value] of Object.entries(sharedEnums)) expect(crmEnums[name as keyof typeof crmEnums]).toBe(value);
+});

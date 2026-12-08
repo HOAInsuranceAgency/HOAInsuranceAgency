@@ -10,7 +10,7 @@ const models = vi.hoisted(() => ({
   Document: { create: vi.fn(), listDocumentByEntityId: vi.fn(), update: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("aws-amplify/data", () => ({
-  generateClient: () => ({ models, mutations: {} }),
+  generateClient: () => ({ models, mutations: {}, queries: { communicationRead: vi.fn(async () => ({ data: { ok: true, portal: null, version: 0 } })) } }),
 }));
 vi.mock("aws-amplify/auth", () => ({
   getCurrentUser: vi.fn(async () => ({ userId: "u1" })),
@@ -357,4 +357,20 @@ it("keeps row actions locked until a rename settles and reports failed link read
   expect(screen.getByRole("button", { name: "Save name" })).toBeDisabled();
   for (const button of screen.getAllByRole("button", { name: "Delete" })) expect(button).toBeDisabled();
   await act(async () => finish({ data: {} }));
+});
+
+
+it('summarizes all account files and flags unavailable files without claiming they are ready', async () => {
+  models.Document.listDocumentByEntityId.mockResolvedValue({data:[DOC,{...DOC,id:'pending',name:'Pending.pdf',s3Key:'pending',ocrStatus:'PENDING'},{...DOC,id:'failed',name:'Failed.pdf',ocrStatus:'FAILED'}]});
+  render(<DocumentsPanel entityType="ACCOUNT" entityId="acct-1" linkAccountId="acct-1" />);
+  const summary=await screen.findByRole('region',{name:'Document work summary'});
+  expect(within(summary).getByText('Files on account').parentElement).toHaveTextContent('3');
+  expect(within(summary).getByText('Needs review').parentElement).toHaveTextContent('2');
+  expect(summary).toHaveTextContent('Confirm their upload or generation completed before sharing');
+});
+it('does not show document progress when the file list could not load', async () => {
+  models.Document.listDocumentByEntityId.mockResolvedValue({data:[],errors:[{message:'File list unavailable'}]});
+  render(<DocumentsPanel entityType="ACCOUNT" entityId="acct-1" linkAccountId="acct-1" />);
+  await screen.findByText('File list unavailable');
+  expect(screen.queryByRole('region',{name:'Document work summary'})).toBeNull();
 });

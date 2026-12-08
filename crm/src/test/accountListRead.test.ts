@@ -218,3 +218,11 @@ describe('account list read endpoint', () => {
     expect(await filterCustom(new AccountAccess(identity()), 'communicationRead', { readOperation: 'accountListPage' }, original)).toEqual({ ...original, items: [] });
   });
 });
+
+it('hydrates lead progress for pre-existing staging snapshots before displaying or exporting them', async () => {
+  add('a');
+  save('Communication', { id: 'workflow:a', version: 1, data: { salespersonId: 'alice', leadProgress: 'PRESENTED' } });
+  const result = await page();
+  expect(result.ready).toBe(true);
+  expect(result.items[0].commercial.leadProgress).toBe('PRESENTED');
+});

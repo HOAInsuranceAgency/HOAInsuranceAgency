@@ -1,0 +1,135 @@
+.record-tab-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  padding: 14px 18px;
+  margin: 0 0 20px;
+  background: #f6f8fc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.record-tab-status dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 0;
+}
+.record-tab-status dl > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+}
+.record-tab-status dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+.record-tab-status dd {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.record-tab-status .needs-attention dd {
+  color: #965b12;
+}
+.record-tab-status p {
+  flex: 1 1 270px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.record-tab-status p strong {
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.record-section-intro {
+  margin: 0 0 18px;
+  max-width: 80ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.coverage-workspace .account-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.coverage-workspace .account-section > summary::after {
+  content: "+";
+  color: var(--muted);
+  font-size: 19px;
+  font-weight: 400;
+}
+.coverage-workspace .account-section[open] > summary::after {
+  content: "−";
+}
+.coverage-workspace .account-section > summary small {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.coverage-workspace .account-section > .card {
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+}
+@media (max-width: 650px) {
+  .record-tab-status {
+    gap: 14px;
+    padding: 14px;
+  }
+  .record-tab-status p {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 12px 0 0;
+    flex-basis: 100%;
+  }
+}
+
+.record-history-card .child-rows-heading p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 6px 0 16px;
+}
+.record-history-card .child-rows-add {
+  margin: 0 0 18px;
+}
+.record-history-card .child-rows-add > summary {
+  width: fit-content;
+}
+.record-history-card .child-rows-add-body {
+  padding: 18px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  background: #f6f8fc;
+  border-radius: 8px;
+}
+.record-history-card .child-rows-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 14px;
+}
+.record-history-card .child-rows-fields .field {
+  min-width: 0;
+}
+.record-history-card .child-rows-fields input,
+.record-history-card .child-rows-fields select {
+  width: 100%;
+  min-width: 0;
+}
+.record-history-card .child-rows-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 0;
+}

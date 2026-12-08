@@ -36,7 +36,7 @@ export interface AccountCommunicationSummary {
 }
 export interface CommercialEntry {
   accountId: string; plan: CommercialPlan; salespersonId?: string; snooze?: LeadSnooze;
-  workflowVersion?: number; disposition?: LeadWorkflow['disposition'];
+  workflowVersion?: number; disposition?: LeadWorkflow['disposition']; leadProgress?: LeadWorkflow['leadProgress'];
 }
 export interface ReportAccount { id: string; name: string; leadSource?: string | null; source?: string | null }
 export interface ContactStamp { at: string; channel: string; direction: string }
@@ -65,6 +65,10 @@ export interface NewLeadFields {
 }
 
 export interface CommunicationReadContracts {
+  carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork; losses: import('../../../shared/carrierWork').CarrierLossFact[] }>;
+  documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
+  accountViews: Operation<{stage:'LEAD'|'CLIENT'}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
+  leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: LeadSnooze }>;
   accountPermissions: Operation<{ accountId: string }, { assigned: boolean; level: 'OWN' | SalespersonAccessPolicy['level']; edit: boolean; collaborate: boolean; send: boolean; invoice: boolean; bind: boolean }>;
   salespersonAccessSettings: Operation<EmptyInput, { policy: SalespersonAccessPolicy; version: number; updatedAt?: string; updatedBy?: string }>;
   team: Operation<EmptyInput, { team: TeamEligibility[]; actorId?: string }>;
@@ -97,6 +101,10 @@ export interface CommunicationReadContracts {
   lastContacts: Operation<{ accounts: { accountId: string; nextToken?: string }[] }, { items: { accountId: string; contact: ContactStamp | null; complete: boolean; nextToken?: string }[] }>;
 }
 export interface CommunicationWriteContracts {
+  updateCarrierWork: Operation<{ accountId: string; version: number; carrierId: string; action: 'add' | 'remove' }, { work: import('../../../shared/carrierWork').CarrierWork }>;
+  renewDocumentUploadLink: Operation<{ accountId: string; portalId: string | null; version: number }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
+  saveAccountViews: Operation<{stage:'LEAD'|'CLIENT';version:number;views:import('../../../shared/accountViews').SavedAccountView[]}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
+  saveLeadProgress: Operation<{ accountId: string; leadProgress: import("../../../shared/leadProgress").LeadProgress; version: number; followUpOn?: string; snoozeVersion?: number; note?: string }, { workflow: LeadWorkflow; snooze: LeadSnooze }>;
   saveSalespersonAccessSettings: Operation<{ policy: SalespersonAccessPolicy; version: number }, { policy: SalespersonAccessPolicy; version: number; updatedAt: string; updatedBy: string }>;
   setResponsibilities: Operation<{ accountId: string; salespersonId: string; version: number }, { workflow: LeadWorkflow }>;
   saveEligibility: Operation<{ userId: string; version: number } & EligibilityPatch, { member: TeamEligibility }>;

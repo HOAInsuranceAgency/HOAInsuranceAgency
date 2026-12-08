@@ -59,7 +59,7 @@ async function batch(table: string, keys: RecordData[], model?: string) {
     for (let attempt = 0; pending.length; attempt++) {
       const result = await db.send(new BatchGetCommand({ RequestItems: { [table]: { Keys: pending, ConsistentRead: true,
         ...(model ? model === 'Communication'
-          ? { ProjectionExpression: '#id, #version, #data.salespersonId', ExpressionAttributeNames: { '#id': 'id', '#version': 'version', '#data': 'data' } }
+          ? { ProjectionExpression: '#id, #version, #data.salespersonId, #data.leadProgress', ExpressionAttributeNames: { '#id': 'id', '#version': 'version', '#data': 'data' } }
           : { ProjectionExpression: '#id, updatedAt, accountId', ExpressionAttributeNames: { '#id': 'id' } } : {}) } } }));
       for (const row of result.Responses?.[table] ?? []) found.set(String(row.id ?? row.pk), row);
       pending = result.UnprocessedKeys?.[table]?.Keys ?? [];
@@ -112,7 +112,8 @@ export async function validatedAccountListItems(index: AccountListIndex[], acces
       return true;
     });
     if (!valid) throw new ProjectionNeedsFallback();
-    items.push(snapshot.item);
+    items.push({ ...snapshot.item, commercial: { ...snapshot.item.commercial,
+      leadProgress: (workflow?.data as RecordData | undefined)?.leadProgress as AccountListItem['commercial']['leadProgress'] } });
   }
   return items;
 }

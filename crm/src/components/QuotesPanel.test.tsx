@@ -1,3 +1,4 @@
+vi.mock('./SuggestedCarriers', () => ({ default: ({ onEnterQuote }: { onEnterQuote: (id: string) => void }) => <button onClick={() => onEnterQuote('carrier-a')}>Test shortlist handoff</button> }));
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listAllPages } from "../lib/pagination";
@@ -5,7 +6,7 @@ import type { Account } from "../lib/client";
 
 const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn() }));
 vi.mock("./QuotePackages", () => ({ default: () => null }));
-vi.mock("./CoverageForm", () => ({ default: () => null }));
+vi.mock("./CoverageForm", () => ({ default: ({ initialCarrierId, onCancel }: { initialCarrierId: string; onCancel: () => void }) => <section aria-label="Quote editor"><output aria-label="Prefilled carrier">{initialCarrierId}</output><button onClick={onCancel}>Cancel quote entry</button></section> }));
 vi.mock("../lib/useAgencyDay", () => ({ useAgencyDay: () => "2026-11-03" }));
 vi.mock("../lib/communications", () => ({ communicationRequest: h.request }));
 vi.mock("../lib/client", () => ({
@@ -294,4 +295,15 @@ it('prefills the accepted lender reference and requires its verified disclosure 
   await screen.findByText('Client signature is needed on the current broker fee disclosure.');
   expect(screen.getByRole('button', { name:'Confirm bind' })).toBeDisabled();
   expect(h.bind).not.toHaveBeenCalled();
+});
+
+it('opens a new quote from the shortlist and resets prefill for ordinary quote entry', async () => {
+  const scroll=vi.fn(); Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:scroll});
+  render(<QuotesPanel account={account} onAccountChange={()=>{}} />);
+  fireEvent.click(await screen.findByRole('button',{name:'Test shortlist handoff'}));
+  expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('carrier-a');
+  expect(scroll).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel quote entry'}));
+  fireEvent.click(screen.getByRole('button',{name:'+ New quote'}));
+  expect(screen.getByLabelText('Prefilled carrier')).toHaveTextContent('');
 });

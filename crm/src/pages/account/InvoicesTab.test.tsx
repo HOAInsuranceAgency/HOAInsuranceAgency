@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock("aws-amplify/data", () => ({ generateClient: () => api }));
 vi.mock("../../components/InvoiceEditor", () => ({ InvoiceEditor: ({ invoice }: { invoice: { id: string } }) => <div>Editing {invoice.id}</div> }));
 import { addDays, DEFAULT_TERM_DAYS, InvoicesTab } from "./InvoicesTab";
+import { liveUpdates } from '../../lib/liveUpdates';
 const policy = { id: "p1", accountId: "a1", policyNumber: "POL-1", billType: "AGENCY", premium: 100, status: "ACTIVE" };
 beforeEach(() => {
   vi.resetAllMocks();
@@ -204,4 +205,50 @@ it('offers a redirected carrier PIF policy and omits IPFS terms', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'New invoice' }));
   await screen.findByText('Editing inv1');
   expect(api.models.InvoiceLine.create).toHaveBeenCalledWith(expect.objectContaining({ retailAmount: 100, kind: 'PREMIUM', policyId: 'p1' }));
+});
+
+it('shows a failed background payment refresh and recovers without losing the selected invoice source', async () => {
+  const stop = liveUpdates.start('invoice-status-test');
+  try {
+    await selectPolicy();
+    api.models.Invoice.list.mockRejectedValueOnce(new Error('Temporary read failure'));
+    act(() => liveUpdates.invalidate(['CRM']));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Payment status could not refresh');
+    expect(screen.getByRole('combobox')).toHaveValue('policy:p1');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry payment status' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByRole('combobox')).toHaveValue('policy:p1');
+    expect(api.models.Invoice.create).not.toHaveBeenCalled();
+  } finally { stop(); }
+});
+
+it('refreshes the invoice from sent to payment failed to paid without creating another bill', async () => {
+  const stop = liveUpdates.start('invoice-payment-transition-test');
+  const invoice = { id: 'payment-invoice', accountId: 'a1', status: 'SENT', number: 'INV-PAYMENT' };
+  api.models.Invoice.list.mockResolvedValue({ data: [invoice] });
+  try {
+    render(<InvoicesTab accountId="a1" />);
+    expect(await screen.findByText('SENT')).toBeVisible();
+    api.models.Invoice.list.mockResolvedValue({ data: [{ ...invoice, stripePaymentIntentId: 'pi_failed' }] });
+    act(() => liveUpdates.invalidate(['CRM']));
+    expect(await screen.findByText('Payment failed')).toBeVisible();
+    api.models.Invoice.list.mockResolvedValue({ data: [{ ...invoice, status: 'PAID', stripePaymentIntentId: 'pi_failed' }] });
+    act(() => liveUpdates.invalidate(['CRM']));
+    expect(await screen.findByText('PAID')).toBeVisible();
+    expect(screen.queryByText('Payment failed')).not.toBeInTheDocument();
+    expect(screen.getAllByText('INV-PAYMENT')).toHaveLength(1);
+    expect(api.models.Invoice.create).not.toHaveBeenCalled();
+    expect(api.mutations.reserveInvoiceNumber).not.toHaveBeenCalled();
+  } finally { stop(); }
+});
+it('excludes finalized credit statements from the awaiting-payment summary',async()=>{
+ api.models.Invoice.list.mockResolvedValue({data:[
+  {id:'credit',accountId:'a1',status:'SENT',sourcePricingVersion:2,sentAt:'2026-12-03T12:00:00Z',remittanceCarrierCents:-10000,remittanceCommissionCents:0,remittanceInterestCents:0,remittanceBrokerFeeCents:0},
+  {id:'failed',accountId:'a1',status:'SENT',stripePaymentIntentId:'pi_failed'},
+  {id:'paid',accountId:'a1',status:'PAID',stripePaymentIntentId:'pi_prior'},
+ ]});
+ render(<InvoicesTab accountId="a1"/>);
+ const summary=await screen.findByRole('region',{name:'Invoice work summary'});
+ const value=(label:string)=>[...summary.querySelectorAll('dt')].find(el=>el.textContent===label)?.nextElementSibling?.textContent;
+ expect(value('Awaiting payment')).toBe('1');expect(value('Failed invoices')).toBe('1');expect(value('Paid')).toBe('1');
 });

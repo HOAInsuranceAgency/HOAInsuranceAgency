@@ -1,3 +1,4 @@
+vi.mock('../components/AccountSavedViews', () => ({default:({onReset}:{onReset:()=>void})=><button onClick={onReset}>Reset view</button>}));
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -5,14 +6,12 @@ import { StrictMode } from 'react';
 import { emptyCommercialPlan } from '../../../shared/quotePackages';
 import { emptyLeadSnooze } from '../../../shared/leadSnooze';
 
-const h = vi.hoisted(() => ({ resource: null as any }));
+const h = vi.hoisted(() => ({ resource: null as any, report: null as any, request: null as any, loadReport: null as any, downloadDisabled: false }));
 vi.mock('../lib/client', () => import('../../scripts/commercial-preview/fixtures'));
-vi.mock('../lib/accountsListData', () => ({ useAccountsListData: () => h.resource }));
-vi.mock('../components/ReportDownload', () => ({ ReportDownload: () => null }));
+vi.mock('../lib/accountsListData', () => ({ useAccountsListData: (_stage: unknown, request: unknown) => { h.request = request; return h.resource; } }));
+vi.mock('../components/ReportDownload', () => ({ ReportDownload: ({report, loadReport, disabled}: {report:unknown; loadReport?:unknown; disabled:boolean}) => { h.downloadDisabled=disabled; h.report=report; h.loadReport=loadReport; return null; } }));
 import { AdminContext } from '../lib/auth';
 import { accountViewKey } from '../lib/accountListView';
-import { putNamedAccountView, readNamedAccountViews, writeNamedAccountViews } from '../lib/namedAccountViews';
-import { normalizeAccountView } from '../lib/accountListView';
 import AccountsList from './AccountsList';
 
 beforeEach(() => {
@@ -50,7 +49,7 @@ function page({ scope = 'user-1:ADMIN', admin = true, url = '/leads' } = {}) {
     <Route path="/accounts/:id" element={<h1>Account opened</h1>} />
   </Routes></MemoryRouter></AdminContext.Provider>;
 }
-function chooseView(name: string) { fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name}`) })); }
+function chooseView(name: string) { fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) })); }
 function names() { return within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0].textContent); }
 
 it('keeps filters and sort through account navigation, browser Back and a fresh bare-URL visit', async () => {
@@ -66,20 +65,20 @@ it('keeps filters and sort through account navigation, browser Back and a fresh 
   fireEvent.click(screen.getByRole('button', { name: 'History back' }));
   expect(screen.getByRole('combobox', { name: 'Salesperson' })).toHaveValue('alice');
   expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'descending');
-  expect(screen.getByRole('tab', { name: /^All leads/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^All leads/ })).toHaveAttribute('aria-pressed', 'true');
   mounted.unmount();
   render(page());
   expect(screen.getByRole('combobox', { name: 'Salesperson' })).toHaveValue('alice');
   expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'descending');
-  expect(screen.getByRole('tab', { name: /^All leads/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^All leads/ })).toHaveAttribute('aria-pressed', 'true');
 });
 
 it('treats an explicit shared URL as the complete view, ahead of this browser preferences', () => {
   window.localStorage.setItem(accountViewKey('user-1:ADMIN', 'LEAD')!, JSON.stringify({ version: 1, leadView: 'All leads', salesperson: 'alice', sortKey: 'name', dir: 'desc' }));
   render(page({ url: '/leads?view=snoozed' }));
-  expect(screen.getByRole('tab', { name: /^Snoozed/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^Snoozed/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('combobox', { name: 'Salesperson' })).toHaveValue('');
-  expect(screen.getByRole('columnheader', { name: 'Incumbent expires' })).toHaveAttribute('aria-sort', 'ascending');
+  expect(screen.getByRole('columnheader', { name: 'Renewal date' })).toHaveAttribute('aria-sort', 'ascending');
   expect(names()).toEqual(['Beta Condominium']);
 });
 
@@ -88,14 +87,14 @@ it('remembers Lead and Client views independently and can reset a remembered vie
   chooseView('All leads');
   fireEvent.click(screen.getByRole('button', { name: 'Name' }));
   fireEvent.click(screen.getByRole('link', { name: 'Clients link' }));
-  expect(screen.getByRole('columnheader', { name: 'Renewal' })).toHaveAttribute('aria-sort', 'ascending');
+  expect(screen.getByRole('columnheader', { name: 'Renewal date' })).toHaveAttribute('aria-sort', 'ascending');
   fireEvent.click(screen.getByRole('button', { name: 'Units' }));
   fireEvent.click(screen.getByRole('link', { name: 'Leads link' }));
   expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'ascending');
-  expect(screen.getByRole('tab', { name: /^All leads/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^All leads/ })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
-  expect(screen.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByRole('columnheader', { name: 'Incumbent expires' })).toHaveAttribute('aria-sort', 'ascending');
+  expect(screen.getByRole('button', { name: /^Active/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('columnheader', { name: 'Renewal date' })).toHaveAttribute('aria-sort', 'ascending');
   fireEvent.click(screen.getByRole('link', { name: 'Clients link' }));
   expect(screen.getByRole('columnheader', { name: 'Units' })).toHaveAttribute('aria-sort', 'ascending');
 });
@@ -113,14 +112,14 @@ it('restores a distinct user/role view when switching scope and strips admin-onl
   fireEvent.change(screen.getByRole('combobox', { name: 'Salesperson' }), { target: { value: 'alice' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salesperson' }));
   mounted.rerender(page({ scope: 'user-1:PRODUCER', admin: false }));
-  expect(screen.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^Active/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('combobox', { name: 'Salesperson' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('View URL')).toHaveTextContent('view=active&sort=renewal&dir=asc');
   chooseView('Snoozed');
   mounted.rerender(page({ scope: 'user-2:PRODUCER', admin: false }));
-  expect(screen.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^Active/ })).toHaveAttribute('aria-pressed', 'true');
   mounted.rerender(page({ scope: 'user-1:ADMIN', admin: true }));
-  expect(screen.getByRole('tab', { name: /^All leads/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /^All leads/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('combobox', { name: 'Salesperson' })).toHaveValue('alice');
   expect(screen.getByRole('columnheader', { name: 'Salesperson' })).toHaveAttribute('aria-sort', 'ascending');
 });
@@ -161,195 +160,73 @@ it('restores a reloaded list position when React rehearses effect cleanup in Str
   await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 480, behavior: 'instant' }));
 });
 
-function saveNamed(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Save current view' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: name } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
-}
-
-it('filters Massachusetts records through a canonical state URL and restores the filter on reload', () => {
-  const first = render(page({ url: '/leads?view=all&state=ma&sort=name&dir=asc' }));
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('MA');
-  expect(names()).toEqual(['Alpha Condominium']);
-  expect(screen.getByLabelText('View URL')).toHaveTextContent('view=all&state=MA&sort=name&dir=asc');
-  first.unmount();
-  const reloaded = render(page());
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('MA');
-  expect(names()).toEqual(['Alpha Condominium']);
-  reloaded.unmount();
-  render(page({ url: '/leads?state=ZZ' }));
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('');
-  expect(screen.getByLabelText('View URL')).not.toHaveTextContent('state=ZZ');
+it('reset clears custom columns, rich filters, search and row density',()=>{
+  const params=new URLSearchParams({columns:'name,notes',q:'Alpha',density:'compact',filters:JSON.stringify([{field:'city',operator:'empty',value:''}]),match:'any'});
+  render(page({url:'/leads?'+params.toString()}));
+  expect(screen.getByRole('columnheader',{name:'Notes'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Reset view'}));
+  expect(screen.queryByRole('columnheader',{name:'Notes'})).not.toBeInTheDocument();
+  expect(screen.getByRole('columnheader',{name:'Units'})).toBeInTheDocument();
+  expect(screen.getByLabelText('View URL')).toHaveTextContent('/leads?view=active&sort=renewal&dir=asc');
+  expect(screen.getByLabelText('View URL').textContent).not.toMatch(/columns|filters|density|q=/);
 });
 
-it('saves, selects, updates, renames and deletes a named view after reload', () => {
-  const first = render(page());
-  chooseView('All leads');
-  fireEvent.change(screen.getByRole('combobox', { name: 'State' }), { target: { value: 'MA' } });
-  saveNamed('Massachusetts leads');
-  expect(screen.getByText('View saved in this browser.')).toBeInTheDocument();
-  const id = (screen.getByRole('combobox', { name: 'Saved view' }) as HTMLSelectElement).value;
-  expect(id).not.toBe('');
-  first.unmount(); render(page());
-  expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue(id);
-  fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('');
-  fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: id } });
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('MA');
+it('uses the same filtered rows and selected column order for the table and downloads',()=>{
+  h.resource.data.accounts[0].unitCount=84;
+  h.resource.data.accounts[1].unitCount=32;
+  const params=new URLSearchParams({view:'all',columns:'name,units,state',filters:JSON.stringify([{field:'units',operator:'gte',value:'50'}]),sort:'units',dir:'desc'});
+  render(page({url:'/leads?'+params}));
   expect(names()).toEqual(['Alpha Condominium']);
-  fireEvent.change(screen.getByRole('combobox', { name: 'State' }), { target: { value: 'RI' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Update saved view' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Rename view' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'Rhode Island leads' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-  expect(screen.getByRole('option', { name: 'Rhode Island leads' })).toHaveValue(id);
-  expect(readNamedAccountViews(accountViewKey('user-1:ADMIN', 'LEAD'), 'LEAD', true).views[0].view.state).toBe('RI');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
-  fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: id } });
-  expect(names()).toEqual(['Beta Condominium']);
-  fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
-  expect(screen.queryByRole('option', { name: 'Rhode Island leads' })).not.toBeInTheDocument();
-  expect(readNamedAccountViews(accountViewKey('user-1:ADMIN', 'LEAD'), 'LEAD', true).views).toEqual([]);
+  expect(h.report.sections[0].columns).toEqual(['Name','Units','State']);
+  expect(h.report.sections[0].rows).toEqual([['Alpha Condominium',84,'MA']]);
+  expect(screen.getByRole('columnheader',{name:/Units/})).toHaveAttribute('aria-sort','descending');
+  fireEvent.click(screen.getByRole('button',{name:'Units'}));
+  expect(screen.getByRole('columnheader',{name:/Units/})).toHaveAttribute('aria-sort','ascending');
+});
+it('places primary actions and quick filters within the organized header',()=>{
+  render(page());
+  const header=screen.getByLabelText('Leads workspace controls');
+  expect(within(header).getByRole('group',{name:'Lead views'})).toBeInTheDocument();
+  expect(within(header).getByRole('group',{name:'Quick filters'})).toBeInTheDocument();
+  expect(within(header).getByRole('link',{name:'+ New lead'})).toBeInTheDocument();
+  expect(screen.queryByRole('combobox',{name:'Sort by'})).not.toBeInTheDocument();
 });
 
-it('keeps named views isolated by user, exact role and Lead versus Client list', () => {
+
+it('keeps the paginated staging path for supported views and uses the complete loader for rich filters', () => {
   const mounted = render(page());
-  chooseView('Follow-up due'); saveNamed('My follow-ups');
-  fireEvent.click(screen.getByRole('link', { name: 'Clients link' }));
-  expect(screen.queryByRole('option', { name: 'My follow-ups' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('link', { name: 'Leads link' }));
-  expect(screen.getByRole('option', { name: 'My follow-ups' })).toBeInTheDocument();
-  mounted.rerender(page({ scope: 'user-1:PRODUCER', admin: false }));
-  expect(screen.queryByRole('option', { name: 'My follow-ups' })).not.toBeInTheDocument();
-  mounted.rerender(page({ scope: 'user-2:ADMIN' }));
-  expect(screen.queryByRole('option', { name: 'My follow-ups' })).not.toBeInTheDocument();
-  mounted.rerender(page({ scope: 'user-1:ADMIN' }));
-  expect(screen.getByRole('option', { name: 'My follow-ups' })).toBeInTheDocument();
+  expect(h.request).toMatchObject({ stage: 'LEAD', sort: 'renewal', limit: 25 });
+  mounted.unmount();
+  const params = new URLSearchParams({ filters: JSON.stringify([{ field: 'units', operator: 'gte', value: '50' }]) });
+  render(page({ url: '/leads?' + params }));
+  expect(h.request).toBeUndefined();
+});
+it('exports all projected pages with the selected columns and current lead status', async () => {
+  const a = h.resource.data.accounts[0];
+  a.currentPolicyExpiration = '2099-03-01';
+  const entry = { ...h.resource.data.commercial.entries[a.id], leadProgress: 'QUOTED' };
+  const item = { account: a, commercial: entry, forecast: { cents: null, label: 'No estimate', unfinished: false }, renewalDate: null };
+  Object.assign(h.resource, { paged: true, counts: { active: 2, snoozed: 0, due: 0, all: 2 }, countsLoaded: true,
+    forecasts: {}, renewals: {}, exportAll: vi.fn().mockResolvedValue([item, { ...item, account: { ...a, id: 'next-page', name: 'Next page lead' } }]) });
+  render(page({ url: '/leads?columns=name,status,renewal&sort=renewal' }));
+  const report = await h.loadReport();
+  expect(h.resource.exportAll).toHaveBeenCalledOnce();
+  expect(report.sections[0].columns).toEqual(['Name', 'Status', 'Renewal date']);
+  expect(report.sections[0].rows).toEqual([['Alpha Condominium', 'Quoted', '2099-03-01'], ['Next page lead', 'Quoted', '2099-03-01']]);
 });
 
-it('shows name validation, prevents duplicate names and renders entered names as text', () => {
-  render(page());
-  saveNamed('   ');
-  expect(screen.getByRole('alert')).toHaveTextContent('Enter a view name.');
-  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'x'.repeat(81) } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('80 characters or fewer');
-  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: '<Massachusetts leads>' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
-  expect(screen.getByRole('option', { name: '<Massachusetts leads>' })).toHaveTextContent('<Massachusetts leads>');
-  saveNamed('  <MASSACHUSETTS leads> ');
-  expect(screen.getByRole('alert')).toHaveTextContent('already in use');
-});
-
-it('honors the twenty-view limit while retaining rename and delete controls', () => {
-  const key = accountViewKey('user-1:ADMIN', 'LEAD');
-  let views = readNamedAccountViews(key, 'LEAD', true).views;
-  for (let i = 0; i < 20; i++) views = putNamedAccountView(views, { name: `View ${i + 1}`, view: normalizeAccountView({}, 'LEAD', true) }, 'LEAD', true);
-  writeNamedAccountViews(key, views, 'LEAD', true);
-  render(page());
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeDisabled();
-  expect(screen.getByText(/You have 20 saved views/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeEnabled();
-});
-
-it('reports failed browser storage without claiming a view was saved or deleted', () => {
-  render(page());
-  saveNamed('Original view');
-  vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded'); });
-  fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Could not save views in this browser');
-  expect(screen.getByRole('option', { name: 'Original view' })).toBeInTheDocument();
-  saveNamed('Another view');
-  expect(screen.getByRole('alert')).toHaveTextContent('Could not save views in this browser');
-  expect(screen.queryByRole('option', { name: 'Another view' })).not.toBeInTheDocument();
-});
-
-it('preserves fresh preferences when renaming and a fresh name when updating from another open tab', () => {
-  render(page()); saveNamed('Shared view');
-  const key = accountViewKey('user-1:ADMIN', 'LEAD');
-  let latest = readNamedAccountViews(key, 'LEAD', true).views;
-  const id = latest[0].id;
-  latest = putNamedAccountView(latest, { id, name: 'Shared view', view: { ...latest[0].view, state: 'MA' } }, 'LEAD', true);
-  writeNamedAccountViews(key, latest, 'LEAD', true);
-  fireEvent.click(screen.getByRole('button', { name: 'Rename view' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'Renamed here' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-  expect(readNamedAccountViews(key, 'LEAD', true).views[0].view.state).toBe('MA');
-  latest = readNamedAccountViews(key, 'LEAD', true).views;
-  writeNamedAccountViews(key, putNamedAccountView(latest, { id, name: 'Fresh name', view: latest[0].view }, 'LEAD', true), 'LEAD', true);
-  fireEvent.click(screen.getByRole('button', { name: 'Update saved view' }));
-  expect(readNamedAccountViews(key, 'LEAD', true).views[0]).toMatchObject({ id, name: 'Fresh name', view: { state: '' } });
-});
-
-function namedStorageChange(key: string | null) { fireEvent(window, new StorageEvent('storage', { key })); }
-
-it('reads the newest saved view before applying a picker selection even before a storage event arrives', () => {
-  render(page()); saveNamed('Shared view');
-  const key = accountViewKey('user-1:ADMIN', 'LEAD');
-  const latest = readNamedAccountViews(key, 'LEAD', true).views, id = latest[0].id;
-  fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
-  writeNamedAccountViews(key, putNamedAccountView(latest, { id, name: 'Updated elsewhere', view: { ...latest[0].view, leadView: 'All leads', state: 'RI' } }, 'LEAD', true), 'LEAD', true);
-  fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: id } });
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('RI');
-  expect(names()).toEqual(['Beta Condominium']);
-  expect(screen.getByRole('option', { name: 'Updated elsewhere' })).toBeInTheDocument();
-});
-
-it('refreshes only this scope choices after another tab updates them without applying its filters', () => {
-  render(page()); chooseView('All leads');
-  fireEvent.change(screen.getByRole('combobox', { name: 'State' }), { target: { value: 'MA' } });
-  saveNamed('Massachusetts leads');
-  const key = accountViewKey('user-1:ADMIN', 'LEAD');
-  const latest = readNamedAccountViews(key, 'LEAD', true).views, id = latest[0].id;
-  writeNamedAccountViews(key, putNamedAccountView(latest, { id, name: 'Rhode Island leads', view: { ...latest[0].view, state: 'RI' } }, 'LEAD', true), 'LEAD', true);
-  for (const otherKey of [accountViewKey('user-2:ADMIN', 'LEAD'), accountViewKey('user-1:PRODUCER', 'LEAD'), accountViewKey('user-1:ADMIN', 'CLIENT')]) {
-    namedStorageChange(`${otherKey}:named`);
-    expect(screen.getByRole('option', { name: 'Massachusetts leads' })).toBeInTheDocument();
-  }
-  namedStorageChange(`${key}:named`);
-  expect(screen.getByRole('option', { name: 'Rhode Island leads (modified)' })).toBeInTheDocument();
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('MA');
-  expect(names()).toEqual(['Alpha Condominium']);
-  fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: id } });
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('RI');
-  expect(names()).toEqual(['Beta Condominium']);
-});
-
-it('reenables saving and clears a removed selection when another tab deletes from the twenty-view limit', () => {
-  const key = accountViewKey('user-1:ADMIN', 'LEAD');
-  let views = readNamedAccountViews(key, 'LEAD', true).views;
-  for (let i = 0; i < 20; i++) views = putNamedAccountView(views, { name: `View ${i + 1}`, view: normalizeAccountView({}, 'LEAD', true) }, 'LEAD', true);
-  writeNamedAccountViews(key, views, 'LEAD', true);
-  render(page());
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeDisabled();
-  writeNamedAccountViews(key, views.slice(1), 'LEAD', true);
-  namedStorageChange(`${key}:named`);
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeEnabled();
-  expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue('');
-  expect(screen.queryByRole('option', { name: 'View 1' })).not.toBeInTheDocument();
-  expect(names()).toEqual(['Alpha Condominium']);
-});
-
-it('handles another tab clearing local storage without changing the current URL filters', () => {
-  render(page()); chooseView('All leads');
-  fireEvent.change(screen.getByRole('combobox', { name: 'State' }), { target: { value: 'MA' } });
-  saveNamed('Massachusetts leads');
-  window.localStorage.clear(); namedStorageChange(null);
-  expect(screen.queryByRole('option', { name: 'Massachusetts leads' })).not.toBeInTheDocument();
-  expect(screen.getByRole('combobox', { name: 'Saved view' })).toHaveValue('');
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeEnabled();
-  expect(screen.getByRole('combobox', { name: 'State' })).toHaveValue('MA');
-  expect(screen.getByLabelText('View URL')).toHaveTextContent('view=all&state=MA');
-  expect(names()).toEqual(['Alpha Condominium']);
-});
-
-it('refreshes storage availability without applying another tab preferences', () => {
-  const getItem = vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => { throw new Error('Storage disabled'); });
-  render(page());
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeDisabled();
-  getItem.mockRestore();
-  namedStorageChange(`${accountViewKey('user-1:ADMIN', 'LEAD')}:named`);
-  expect(screen.getByRole('button', { name: 'Save current view' })).toBeEnabled();
-  expect(names()).toEqual(['Alpha Condominium']);
+it('blocks admin exports until team names load and exposes a retry after failure', () => {
+ Object.assign(h.resource, {paged:true, teamLoading:true, teamError:'', retryTeam:vi.fn(), forecasts:{}, renewals:{}, counts:{active:2,snoozed:0,due:0,all:2}, countsLoaded:true});
+ const mounted = render(page());
+ expect(h.downloadDisabled).toBe(true);
+ Object.assign(h.resource, {teamLoading:false, teamError:'Team request failed'});
+ mounted.rerender(page());
+ expect(h.downloadDisabled).toBe(true);
+ expect(screen.getByRole('alert')).toHaveTextContent('Salesperson names could not be loaded');
+ fireEvent.click(screen.getByRole('button', {name:'Retry salesperson names'}));
+ expect(h.resource.retryTeam).toHaveBeenCalledOnce();
+ h.resource.teamError='';
+ mounted.rerender(page());
+ expect(h.downloadDisabled).toBe(false);
+ expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

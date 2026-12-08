@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { accountListNumberKey, accountListSortKey } from '../../../shared/accountListProjection';
-import { accountListPartition, accountListScope, ACCOUNT_LIST_SORTS } from '../../../shared/accountList';
+import { accountListPartition, accountListScope, ACCOUNT_LIST_SORTS, supportsProjectedAccountView } from '../../../shared/accountList';
 import { emptyCommercialPlan, packageTerms } from '../../../shared/quotePackages';
 import { buildAccountListProjection, type ProjectionSource } from '../../amplify/functions/account-list/projection';
 const day = '2026-11-04', at = `${day}T15:00:00.000Z`;
@@ -71,4 +71,18 @@ it('keeps prefix names before their extensions in the persisted UTF-8 order', ()
   const sorted = [...names].reverse().sort((a, b) => Buffer.compare(Buffer.from(accountListSortKey(a, 'id').sk), Buffer.from(accountListSortKey(b, 'id').sk)));
   expect(sorted).toEqual([...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
   expect(accountListSortKey('A\u0000B', 'id').sk).not.toBe(accountListSortKey('A', '\u0000Bid').sk);
+});
+
+it('includes lead progress in the staging projection without expanding its private field allowlist', () => {
+  const input = source();
+  const workflow = input.communication.get('workflow:a')!;
+  workflow.data = { ...(workflow.data as object), leadProgress: 'QUOTED' };
+  expect(buildAccountListProjection('a', input, day, at)!.snapshot.item.commercial.leadProgress).toBe('QUOTED');
+});
+it('routes unsupported fields and filters to the complete authorized loader', () => {
+  expect(supportsProjectedAccountView({ sortKey: 'renewal', columns: ['name', 'status', 'units'] })).toBe(true);
+  expect(supportsProjectedAccountView({ sortKey: 'renewal', columns: ['name', 'notes'] })).toBe(false);
+  expect(supportsProjectedAccountView({ sortKey: 'status' })).toBe(false);
+  expect(supportsProjectedAccountView({ sortKey: 'renewal', search: 'Maple' })).toBe(false);
+  expect(supportsProjectedAccountView({ sortKey: 'renewal', filters: [{field:'units'}] })).toBe(false);
 });

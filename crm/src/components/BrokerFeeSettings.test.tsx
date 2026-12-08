@@ -172,15 +172,19 @@ describe('ordinary Settings role integration', () => {
   const profile = { id: 'profile', userId: 'user', firstName: 'Jake', lastName: 'Greasley' } as import('../lib/client').UserProfile;
   it('loads disclosure configuration inside the existing Agency tab for administrators', async () => {
     render(<MemoryRouter initialEntries={['/settings?tab=agency']}><Settings profile={profile} /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Agency identifiers' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Broker fees' }));
     expect(await screen.findByRole('heading', { name: 'Broker fee disclosures' })).toBeVisible();
     await ready(); expect(h.get).toHaveBeenCalledExactlyOnceWith({ id: 'AGENCY' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Agency details' }));
     expect(screen.getByRole('heading', { name: 'Agency identifiers' })).toBeVisible();
+    expect(screen.getByText('Broker fee disclosures')).not.toBeVisible();
   });
   it('does not load administrator configuration through a guessed Agency tab in an ordinary role', async () => {
     h.admin = false;
     render(<MemoryRouter initialEntries={['/settings?tab=agency']}><Settings profile={profile} /></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: 'ACORD templates' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Agency' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Agency' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Broker fee disclosures' })).not.toBeInTheDocument();
     expect(h.get).not.toHaveBeenCalled();
   });

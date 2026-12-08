@@ -181,8 +181,8 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
       <details className="front-disclosure"><summary>Conversation tools <span className="front-summary-hint">Routing and linked activity</span></summary>{conversationTools}</details>
     </> : <div className="activity-workspace-grid">
       <div className="activity-content">
-        <section className="activity-history" aria-label="Communication history">{history}</section>
         <section className="activity-note-editor" aria-label="Add an internal note">{noteEditor}</section>
+        <section className="activity-history" aria-label="Communication history">{history}</section>
       </div>
       <aside className="activity-controls" aria-label="Account controls">
         {owner}

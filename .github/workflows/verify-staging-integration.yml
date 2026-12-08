@@ -1,0 +1,39 @@
+name: Staging integration verification
+
+on:
+  pull_request:
+    branches: [codex-hoa-staging-migration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Staging tests, types, builds and synth (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            crm/package-lock.json
+            web/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci --prefix crm --no-audit --no-fund
+          npm ci --prefix web --no-audit --no-fund
+      - name: Verify staging candidate without deployment
+        run: node crm/scripts/verify-staging-integration.mjs

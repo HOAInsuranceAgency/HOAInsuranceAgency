@@ -11,6 +11,14 @@ export interface InvoicePaymentStatus {
   remittanceBrokerFeeCents?: number | null;
 }
 
+/** The webhook's legacy SENT + intent marker means a failed attempt. Keep the
+ * receivable outstanding and its retry link intact while showing the real
+ * payment outcome. PAID/VOID always win over a prior failure marker. */
+export function invoiceDisplayStatus(invoice: { status?: string | null; stripePaymentIntentId?: string | null }): string {
+  return invoice.status === 'SENT' && invoice.stripePaymentIntentId
+    ? 'PAYMENT_FAILED' : invoice.status ?? '';
+}
+
 /** A sent credit/zero statement is final without inventing an incoming receipt.
  * Only the send service writes the complete, immutable remittance snapshot. */
 export function isNonpayableAdjustmentStatement(invoice: unknown): boolean {

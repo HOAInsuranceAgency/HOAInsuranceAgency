@@ -153,7 +153,7 @@ describe("Lambda monitoring delivery contract", () => {
 describe("Lambda deployment coverage", () => {
   it("wraps every declared function entrypoint, including future additions", () => {
     const root = resolve(process.cwd(), "amplify/functions");
-    const resources = readdirSync(root, { recursive: true }).filter((path) => String(path).endsWith("/resource.ts"));
+    const resources = readdirSync(root, { recursive: true }).map(path => String(path).replace(/\\/g, "/")).filter((path) => String(path).endsWith("/resource.ts"));
     let checked = 0;
     for (const resource of resources) {
       const path = resolve(root, String(resource));

@@ -1,3 +1,4 @@
+vi.mock('../components/AccountSavedViews', () => ({default:()=>null}));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -47,13 +48,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function Location() { return <output aria-label="Current route">{useLocation().pathname}</output>; }
-function page(stage: 'LEAD' | 'CLIENT' = 'LEAD', admin = false) {
-  return <AdminContext.Provider value={admin}><MemoryRouter initialEntries={[stage === 'LEAD' ? '/leads' : '/clients']}>
+function page(stage: 'LEAD' | 'CLIENT' = 'LEAD', admin = false, columns = '') {
+  return <AdminContext.Provider value={admin}><MemoryRouter initialEntries={[(stage === 'LEAD' ? '/leads' : '/clients') + (columns ? '?columns=' + columns : '')]}>
     <AccountsList stage={stage} /><Location />
   </MemoryRouter></AdminContext.Provider>;
 }
 function row(name: string) { return within(screen.getByText(name).closest('tr')!); }
-function chooseView(name: string) { fireEvent.click(within(screen.getByRole('tablist', { name: 'Lead views' })).getByRole('tab', { name })); }
+function chooseView(name: string) { fireEvent.click(within(screen.getByRole('group', { name: 'Lead views' })).getByRole('button', { name })); }
 function fillFollowUp(name: string, date: string, note = '') {
   const scope = row(name);
   fireEvent.change(scope.getByLabelText('Follow-up date'), { target: { value: date } });
@@ -73,7 +74,7 @@ it('lets an owned producer snooze, find, export, and bring back a lead without n
   render(page());
   fireEvent.click(await screen.findByRole('button', { name: `Snooze ${willow}` }));
   expect(screen.queryByRole('combobox', { name: 'Salesperson' })).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
   fillFollowUp(willow, '2026-10-09', '  Check with the board  ');
   await waitFor(() => expect(screen.queryByText(willow)).not.toBeInTheDocument());
   expect(h.request).toHaveBeenCalledWith('saveLeadSnooze', {
@@ -248,7 +249,7 @@ it('cancels a draft without saving and leaves Clients free of follow-up controls
   view.unmount();
   render(page('CLIENT'));
   await screen.findByText(cedar);
-  expect(screen.queryByRole('tablist', { name: 'Lead views' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'Lead views' })).not.toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Follow-up' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Snooze|Edit follow-up|Bring back now|Mark followed up/ })).not.toBeInTheDocument();
   const clientRead = h.request.mock.calls.filter(([op]) => op === 'commercialTable').at(-1)![1];
@@ -292,7 +293,7 @@ it('ignores hidden-page events and coalesces the paired focus and visible events
 });
 
 it.each(['snooze', 'estimate'] as const)('preserves the %s draft across return events and refreshes once editing ends', async editor => {
-  render(page());
+  render(page('LEAD', false, 'name,followUp,estimate'));
   await screen.findByRole('button', { name: `Snooze ${willow}` });
   if (editor === 'snooze') {
     fireEvent.click(row(willow).getByRole('button', { name: `Snooze ${willow}` }));
@@ -349,7 +350,7 @@ it('waits for an estimated opportunity save before refreshing', async () => {
   const initial = h.request.getMockImplementation()!;
   let finishSave!: (value: unknown) => void;
   h.request.mockImplementation((op, input) => op === 'saveCommercial' ? new Promise(resolve => { finishSave = resolve; }) : initial(op, input));
-  render(page());
+  render(page('LEAD', false, 'name,followUp,estimate'));
   await screen.findByRole('button', { name: `Snooze ${willow}` });
   fireEvent.click(row(willow).getByRole('button', { name: 'Edit estimated opportunity' }));
   fireEvent.change(row(willow).getByLabelText('Estimated agency commission'), { target: { value: '2400' } });
@@ -404,7 +405,7 @@ it('defers return refresh while an admin changes a snoozed lead owner and retain
   await allowReturnRefresh();
   expect(h.listAccounts).toHaveBeenCalledTimes(2);
   expect(h.request.mock.calls.filter(([operation]) => operation === 'commercialTable')).toHaveLength(2);
-  expect(screen.getByRole('tab', { name: 'Snoozed' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: 'Snoozed' })).toHaveAttribute('aria-pressed', 'true');
   const refreshedPicker = screen.getByRole('combobox', { name: `Salesperson for ${willow}` });
   expect(refreshedPicker).toBeEnabled();
   expect(refreshedPicker).toHaveValue('bob');

@@ -1,9 +1,10 @@
+import { validIntegratedCommunicationTransport } from "../../../../shared/apiOperations";
 import { DIRECTORY_READS } from '../../../../shared/relationships';
 import { AccountAccess } from "./access";
 import { AccessDenied, id, object, type RecordData } from "./policy";
 import { retiredTaskOperation } from "../../../../shared/retiredTaskOperations";
 const adminCommunication = new Set(["dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "settings", "teamSettings", "prepareLeadDeletion", "setResponsibilities", "saveEligibility", "saveSettings", "restartReconciliation", "restartConversationHistory", "validateConnection", "activate", "reviewOperation", "backfill"]);
-const accountOperations = new Set(["context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
+const accountOperations = new Set(["carrierWork", "updateCarrierWork", "documentUploadLink", "renewDocumentUploadLink", "leadProgress", "saveLeadProgress", "context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
 const deliveryOperations = new Set(['businessDeliveryContext', 'previewBusinessDelivery', 'prepareBusinessDraft', 'historyBusinessDeliveries', 'reconcileBusinessDraft']);
 async function filterAccountItems(access: AccountAccess, input: unknown) {
   const items = Array.isArray(input) ? input : [];
@@ -19,6 +20,7 @@ async function communicationAccount(access: AccountAccess, key: string, expected
   return accountId;
 }
 export async function authorizeCustom(access: AccountAccess, field: string, args: RecordData) {
+  if (["communicationRead", "communicationWrite"].includes(field) && !validIntegratedCommunicationTransport(id(args.readOperation ?? args.operation), field === 'communicationRead')) throw new AccessDenied();
   if (["communicationRead", "communicationWrite"].includes(field) && retiredTaskOperation(id(args.readOperation ?? args.operation), object(args.input))) throw new AccessDenied();
   if (field === "brokerFeeAction") {
     const input = object(args.input);
@@ -51,6 +53,8 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   }
   if (!["communicationRead", "communicationWrite"].includes(field)) throw new AccessDenied();
   const op = id(args.readOperation ?? args.operation), input = object(args.input);
+  if ((field === 'communicationRead' && op === 'accountViews') || (field === 'communicationWrite' && op === 'saveAccountViews')) return; // Preferences use the verified caller identity and role.
+  if (field === 'communicationRead' && op === 'accountPermissions') { await access.requireAccount(id(input.accountId)); return; }
   if (adminCommunication.has(op)) throw new AccessDenied();
   if (field === "communicationRead" && DIRECTORY_READS.has(op)) return;
   // Relationship handlers authorize again and bind mutations to current assignment.

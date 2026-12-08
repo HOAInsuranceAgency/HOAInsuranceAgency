@@ -491,7 +491,7 @@ for (const model of ["Account", "Contact", "PriorCarrier", "LeadReply"] as const
     modelTable.grantReadWriteData(fn.resources.lambda); fn.addEnvironment(envName, modelTable.tableName);
   }
 }
-for (const model of ["Party", "PartyAffiliation", "AccountRelationship"] as const) {
+for (const model of ["Party", "PartyAffiliation", "AccountRelationship", "UploadPortal"] as const) {
   const target = backend.data.resources.tables[model];
   target.grantReadWriteData(backend.communications.resources.lambda);
   backend.communications.addEnvironment(`${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`, target.tableName);
@@ -1007,6 +1007,7 @@ backend.storage.resources.bucket.grantPut(
 backend.leadReply.addEnvironment("AGENCY_MAILBOX", leadReplyMailbox);
 // Where a lead's document-upload link points: the marketing site, not the CRM.
 backend.leadReply.addEnvironment("SITE_BASE_URL", siteBaseUrl);
+backend.communications.addEnvironment("SITE_BASE_URL", siteBaseUrl);
 
 /**
  * The document-upload notification sweep.

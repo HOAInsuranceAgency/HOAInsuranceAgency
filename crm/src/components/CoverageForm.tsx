@@ -44,6 +44,7 @@ export default function CoverageForm({
   accountId,
   carriers,
   existing,
+  initialCarrierId = "",
   onSaved,
   onCancel,
 }: {
@@ -51,6 +52,7 @@ export default function CoverageForm({
   accountId: string;
   carriers: Carrier[];
   existing: Quote | Policy | null;
+  initialCarrierId?: string;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -61,8 +63,10 @@ export default function CoverageForm({
   const editing = !!existing;
   const asPolicy = existing as Policy | null;
 
+  const [initialCommission] = useState(() => str(carriers.find(carrier => carrier.id === initialCarrierId)?.standardCommissionPct));
+  const defaultedCarrier = useRef(carriers.some(carrier => carrier.id === initialCarrierId) ? initialCarrierId : '');
   const { form, setF, patch } = useFormState({
-    carrierId: existing?.carrierId ?? "",
+    carrierId: existing?.carrierId ?? initialCarrierId,
     renewalPolicyId: (existing as Quote | null)?.renewalPolicyId ?? "",
     offerExpiresAt: (existing as Quote | null)?.offerExpiresAt ?? "",
     policyNumber: asPolicy?.policyNumber ?? "",
@@ -80,7 +84,7 @@ export default function CoverageForm({
     status: (existing?.status ?? (isPolicy ? "ACTIVE" : "DRAFT")) as string,
     lines: (existing?.lines ?? []).filter((l): l is string => !!l),
     premium: str(existing?.premium),
-    commissionPct: str(existing?.commissionPct),
+    commissionPct: editing ? str(existing?.commissionPct) : initialCommission,
     brokerFee: str(existing?.brokerFee ?? 0),
     passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
@@ -111,6 +115,14 @@ export default function CoverageForm({
   const [commissionTouched, setCommissionTouched] = useState(editing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    // Carrier rows may arrive after the shortlist opens the new quote form.
+    // Seed once per carrier, never replace an existing or manually entered rate.
+    const carrier = carriers.find(item => item.id === form.carrierId);
+    if (editing || commissionTouched || !carrier || defaultedCarrier.current === carrier.id) return;
+    defaultedCarrier.current = carrier.id;
+    patch({ commissionPct: str(carrier.standardCommissionPct) });
+  }, [carriers, form.carrierId, editing, commissionTouched, patch]);
 
   const leavingIpfs = needsIpfsClosure(existing) && !form.financeWithIpfs;
   const lockedCollection = existing?.status === "BOUND" || (isPolicy && (usesIpfs(existing) || !!asPolicy?.carrierBillType));
@@ -265,8 +277,8 @@ export default function CoverageForm({
       <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="form-grid">
         <div className="field">
-          <label>Carrier</label>
-          <select value={form.carrierId} onChange={(e) => pickCarrier(e.target.value)}>
+          <label htmlFor="coverage-carrier">Carrier</label>
+          <select id="coverage-carrier" value={form.carrierId} onChange={(e) => pickCarrier(e.target.value)}>
             <option value="">—</option>
             {carriers.map((c) => (
               <option key={c.id} value={c.id}>
@@ -356,8 +368,8 @@ export default function CoverageForm({
           <p className="small muted">Client premium before fees and taxes. Actual carrier or wholesaler remittance is recorded separately on the invoice.</p>
         </div>
         <div className="field">
-          <label>Commission % (baked into premium)</label>
-          <PercentInput
+          <label htmlFor="coverage-commission">Commission % (baked into premium)</label>
+          <PercentInput id="coverage-commission"
             value={form.commissionPct}
             onChange={(v) => {
               setCommissionTouched(true);

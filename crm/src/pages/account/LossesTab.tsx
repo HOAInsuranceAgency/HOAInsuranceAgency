@@ -1,3 +1,8 @@
+import { useId } from "react";
+import "../../components/RecordTabStatus.css";
+import { Select } from "../../components/ui/Select";
+import { Input } from "../../components/ui/Input";
+import { Textarea } from "../../components/ui/Textarea";
 import {
   LINES_OF_BUSINESS,
   client,
@@ -86,8 +91,11 @@ export function LossesTab({ accountId }: { accountId: string }) {
     <ChildRowsCard
       title="Loss history"
       child={child}
+      className="record-history-card"
+      description="Review recorded claims and outstanding reserves against the latest loss runs before submitting to carriers."
+      addDisclosure="Add a loss"
       addLabel="+ Add loss"
-      emptyMessage="No losses recorded."
+      emptyMessage="No losses recorded. Confirm the loss runs before treating this as a loss-free account."
       summary={[
         `— ${child.rows.length} loss${child.rows.length === 1 ? "" : "es"}`,
         totalPaid ? `${fmtMoney(totalPaid)} paid` : "",
@@ -189,6 +197,7 @@ function LossFields({
   compact?: boolean;
   onEnter?: () => void;
 }) {
+  const fieldId = useId();
   const f = form.form;
   const set = form.setF;
   const enter = onEnter
@@ -200,12 +209,12 @@ function LossFields({
   return (
     <>
       <div className="field">
-        <label>Date of loss *</label>
-        <DateInput value={f.dateOfLoss} onChange={(v) => set("dateOfLoss", v)} />
+        <label htmlFor={`${fieldId}-dateOfLoss`}>Date of loss *</label>
+        <DateInput id={`${fieldId}-dateOfLoss`} value={f.dateOfLoss} onChange={(v) => set("dateOfLoss", v)} />
       </div>
       <div className="field">
-        <label>Line of business *</label>
-        <select
+        <label htmlFor={`${fieldId}-lineOfBusiness`}>Line of business *</label>
+        <Select id={`${fieldId}-lineOfBusiness`}
           value={f.lineOfBusiness}
           onChange={(e) => set("lineOfBusiness", e.target.value)}
         >
@@ -213,11 +222,11 @@ function LossFields({
           {LINES_OF_BUSINESS.map((l) => (
             <option key={l}>{l}</option>
           ))}
-        </select>
+        </Select>
       </div>
       <div className="field">
-        <label>Type of loss</label>
-        <input
+        <label htmlFor={`${fieldId}-typeOfLoss`}>Type of loss</label>
+        <Input id={`${fieldId}-typeOfLoss`}
           placeholder="Water damage"
           value={f.typeOfLoss}
           onChange={(e) => set("typeOfLoss", e.target.value)}
@@ -225,8 +234,8 @@ function LossFields({
         />
       </div>
       <div className="field">
-        <label>Paid ($)</label>
-        <MoneyInput
+        <label htmlFor={`${fieldId}-amountPaid`}>Paid ($)</label>
+        <MoneyInput id={`${fieldId}-amountPaid`}
           value={f.amountPaid}
           onChange={(v) => set("amountPaid", v)}
           onKeyDown={enter}
@@ -235,19 +244,19 @@ function LossFields({
       {compact ? null : (
         <>
           <div className="field">
-            <label>Claim date</label>
-            <DateInput value={f.claimDate} onChange={(v) => set("claimDate", v)} />
+            <label htmlFor={`${fieldId}-claimDate`}>Claim date</label>
+            <DateInput id={`${fieldId}-claimDate`} value={f.claimDate} onChange={(v) => set("claimDate", v)} />
           </div>
           <div className="field">
-            <label>Amount of loss ($)</label>
-            <MoneyInput
+            <label htmlFor={`${fieldId}-amountOfLoss`}>Amount of loss ($)</label>
+            <MoneyInput id={`${fieldId}-amountOfLoss`}
               value={f.amountOfLoss}
               onChange={(v) => set("amountOfLoss", v)}
             />
           </div>
           <div className="field">
-            <label>Reserved ($)</label>
-            <MoneyInput
+            <label htmlFor={`${fieldId}-amountReserved`}>Reserved ($)</label>
+            <MoneyInput id={`${fieldId}-amountReserved`}
               value={f.amountReserved}
               onChange={(v) => set("amountReserved", v)}
             />
@@ -263,8 +272,8 @@ function LossFields({
             />
           </div>
           <div className="field full">
-            <label>Description</label>
-            <textarea
+            <label htmlFor={`${fieldId}-description`}>Description</label>
+            <Textarea id={`${fieldId}-description`}
               rows={2}
               value={f.description}
               onChange={(e) => set("description", e.target.value)}

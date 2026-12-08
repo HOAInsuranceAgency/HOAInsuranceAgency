@@ -1,6 +1,10 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
+  carrierWork: 'read',
+  updateCarrierWork: 'write',
   accountPermissions: 'read',
+  documentUploadLink: 'read',
+  renewDocumentUploadLink: 'write',
   salespersonAccessSettings: 'read',
   saveSalespersonAccessSettings: 'write',
   team: 'read',
@@ -48,6 +52,10 @@ export const COMMUNICATION_OPERATION_MODES = {
   saveAttachment: 'write',
   addNote: 'write',
   setLeadDisposition: 'write',
+  saveLeadProgress: 'write',
+  accountViews: 'read',
+  saveAccountViews: 'write',
+  leadProgress: 'read',
   cancelAi: 'write',
   routeConversation: 'write',
   saveLeadSnooze: 'write',
@@ -146,3 +154,13 @@ export const COMMISSION_OPERATION_NAMES = [
 export type CommissionOperationName = typeof COMMISSION_OPERATION_NAMES[number];
 const commissions = new Set<string>(COMMISSION_OPERATION_NAMES);
 export const isCommissionOperationName = (operation: unknown): operation is CommissionOperationName => typeof operation === 'string' && commissions.has(operation);
+
+/** Newly integrated workflow operations must retain their read/write boundary
+ * even on staging's older dispatcher. Other staging operations keep their existing routing. */
+export const PR229_COMMUNICATION_OPERATIONS = new Set<string>([
+  'carrierWork', 'updateCarrierWork', 'accountPermissions', 'accountViews', 'saveAccountViews',
+  'documentUploadLink', 'renewDocumentUploadLink', 'leadProgress', 'saveLeadProgress',
+]);
+export function validIntegratedCommunicationTransport(operation: string, read: boolean): boolean {
+  return !PR229_COMMUNICATION_OPERATIONS.has(operation) || communicationOperationMode(operation) === (read ? 'read' : 'write');
+}

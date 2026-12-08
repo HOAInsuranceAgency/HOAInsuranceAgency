@@ -1,3 +1,11 @@
+import type { LeadSnooze } from "../../../shared/leadSnooze";
+import SuggestedCarriers from '../components/SuggestedCarriers';
+import LeadRecordBrief from "../components/LeadRecordBrief";
+import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
+import LeadProgressSelect from "../components/LeadProgressSelect";
+import { AccountPermissions, AccountEditBoundary } from '../components/AccountPermissions';
+import { ControlSizeProvider } from "../components/ui/ControlDensity";
+import { Tabs, TabPanel } from "../components/ui/Tabs";
 import AccountRelationships from "../components/AccountRelationships";
 import SubmissionsPanel from "../components/SubmissionsPanel";
 import HoneycombEstimates from "../components/HoneycombEstimates";
@@ -129,6 +137,7 @@ export default function AccountDetail({ profile }: { profile: UserProfile }) {
 
 function AccountDetailPage({ profile }: { profile: UserProfile }) {
   const [contactRevision, setContactRevision] = useState(0);
+  const [headerSnooze, setHeaderSnooze] = useState<LeadSnooze | null | undefined>(undefined);
   const isAdmin = useIsAdmin();
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -212,18 +221,17 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
   const activeTab = resolveTab(tab, account.stage);
 
   return (
-    <>
+    <AccountPermissions accountId={account.id}>
       {celebrate && (
         <Celebration name={account.name} onDone={() => setCelebrate(false)} />
       )}
-      <h1>
-        {account.name}{" "}
-        {/* Reads "Client"/"Lead" now, not "CLIENT"/"LEAD" — the shared table
-            has one spelling and the dashboard's sentence case is it. */}
-        <Badge {...statusBadge(ACCOUNT_STAGE_BADGE, account.stage)} />
-      </h1>
+      {account.stage === "LEAD" ? <LeadWorkspaceHeader account={account}
+        followUpOn={headerSnooze?.accountId === account.id ? headerSnooze.followUpOn : undefined}
+        followUpUnavailable={headerSnooze === null}
+        status={<LeadProgressSelect key={account.id} accountId={account.id} onNavigate={selectTab} onSnoozeChange={setHeaderSnooze} />} />
+        : <h1>{account.name} <Badge {...statusBadge(ACCOUNT_STAGE_BADGE, account.stage)} /></h1>}
       <p className="sub">
-        {account.type} · {[account.city, account.state].filter(Boolean).join(", ") || "no location"}
+        {account.type}{account.stage !== "LEAD" && ` · ${[account.city, account.state].filter(Boolean).join(", ") || "no location"}`}
         {/* Lifecycle dates, one each way: when the lead entered, and — once a
             bind converts them — when they became a client. */}
         {account.stage === "LEAD" &&
@@ -232,26 +240,36 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         {account.convertedAt && ` · client since ${fmtDate(account.convertedAt.slice(0, 10))}`}
       </p>
 
-      <div className="tabs">
-        {tabs.map(([t, label]) => (
-          <button
-            key={t}
-            className={activeTab === t ? "active" : ""}
-            onClick={() => selectTab(t)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
+      <div className="account-workspace-frame">
+      <Tabs variant="workspace" id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
+      <TabPanel className="account-workspace-panel" tabsId="account-detail" value={activeTab}>
       {activeTab === "overview" && (
         <div className="account-overview">
-          {isAdmin && account.stage === "LEAD" && <LeadAssignment key={account.id} account={account} />}
-          <OverviewTab key={account.id} account={account} onChange={setAccount} />
-          <AccountRelationships key={account.id} accountId={account.id} onChanged={() => setContactRevision(n => n + 1)} />
-          <div id="contacts"><ContactsCard key={`${account.id}:${contactRevision}`} accountId={account.id} /></div>
-          <PropertyPanel key={account.id} account={account} onChange={setAccount} />
-          {account.stage === "LEAD" && <DeleteLeadZone account={account} />}
+          <div className="account-workspace-sections">
+            <div className="account-work-main">
+              {account.stage === "LEAD" && <LeadRecordBrief key={account.id} accountId={account.id} onNavigate={selectTab} />}
+              {account.stage === "LEAD" && <SuggestedCarriers account={account} compact onOpen={() => selectTab("quotes")} />}
+              <details className="account-section" open>
+                <summary>Account details <small>Identity, renewal and notes</small></summary>
+                <AccountEditBoundary><OverviewTab key={account.id} account={account} onChange={setAccount} /></AccountEditBoundary>
+              </details>
+              <details className="account-section">
+                <summary>Property details <small>Construction, occupancy and exposures</small></summary>
+                <PropertyPanel key={account.id} account={account} onChange={setAccount} />
+              </details>
+            </div>
+            <ControlSizeProvider size="compact">
+              <div className="account-people-sidebar">
+                {isAdmin && account.stage === "LEAD" && <LeadAssignment key={`assignment:${account.id}`} account={account} />}
+                <AccountRelationships key={`relationships:${account.id}`} accountId={account.id} onChanged={() => setContactRevision(n => n + 1)} />
+                <div id="contacts"><ContactsCard key={`${account.id}:${contactRevision}`} accountId={account.id} /></div>
+              </div>
+            </ControlSizeProvider>
+          </div>
+          {isAdmin && account.stage === "LEAD" && <details className="account-section account-record-tools">
+            <summary>Record administration <small>Delete lead</small></summary>
+            <AccountEditBoundary permission="assigned"><DeleteLeadZone account={account} /></AccountEditBoundary>
+          </details>}
         </div>
       )}
       {activeTab === "property" && <PropertyCoveragePanel key={account.id} accountId={account.id} />}
@@ -278,15 +296,23 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
               sourceCommunicationId={searchParams.get("request") ?? undefined}
             />
           </div>
-          <ExtractionPanel account={account} onChange={setAccount} />
-          <FormsTab account={account} profile={profile} />
+          <details className="account-section">
+            <summary>Extract property information <small>Review data from uploaded documents</small></summary>
+            <ExtractionPanel account={account} onChange={setAccount} />
+          </details>
+          <details className="account-section">
+            <summary>Applications &amp; forms <small>Prepare account forms</small></summary>
+            <FormsTab account={account} profile={profile} />
+          </details>
         </div>
       )}
       {activeTab === "certificates" && (
         <CertificatesTab account={account} profile={profile} sourceCommunicationId={searchParams.get("request") ?? undefined} />
       )}
       {activeTab === "activity" && <ActivityTab key={account.id} accountId={account.id} />}
-    </>
+      </TabPanel>
+      </div>
+    </AccountPermissions>
   );
 }
 
