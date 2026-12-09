@@ -4,7 +4,7 @@ import {buildCrmHosting} from '../crm/scripts/build-crm-hosting.mjs';
 import {approvedCommissionSource as source} from '../crm/scripts/build-commission-scoped-release.mjs';
 const now=Date.parse('2026-12-09T20:00:00Z');
 function fixture(){
-  const pin={schema:1,nativeCommit:'a'.repeat(40),sourceCommit:source.commit,sourceTree:source.tree,expiresAt:new Date(now+60_000).toISOString()};
+  const pin={schema:1,nativeCommit:'a'.repeat(40),sourceCommit:source.commit,sourceTree:source.tree,expiresAt:new Date(now+60_000).toISOString(),preflight:{verifiedAt:new Date(now).toISOString(),backendRelease:source.backend,reportEmailsEnabled:false}};
   const env={HOA_CRM_SCOPED_RELEASE:JSON.stringify(pin),AWS_APP_ID:'d1nuh9rw1hcuxo',AWS_BRANCH:'codex-hoa-staging-migration',AWS_COMMIT_ID:pin.nativeCommit,AWS_JOB_ID:'90',
     HOA_DEPLOY_ACCOUNT_ID:'917680434255',HOA_DEPLOYMENT_MODE:'steady-state',HOA_MIGRATION_AUTH:'true',HOA_MIGRATION_PREVIEW:'false',
     VITE_HOA_MIGRATION_AUTH:'true',VITE_HOA_MIGRATION_PREVIEW:'false',SENTRY_ENVIRONMENT:'staging',VITE_SENTRY_ENVIRONMENT:'staging'};
@@ -45,6 +45,8 @@ for(const failure of ['main','wrongApp','unreviewed','expired','conflicting','wr
     if(failure==='unreviewed')f.pin.sourceCommit='b'.repeat(40);
     if(failure==='expired')f.pin.expiresAt=new Date(now-1).toISOString();
     if(failure==='conflicting')f.env.HOA_CRM_FRONTEND_ONLY_RELEASE='{}';
+    if(failure==='backendChanged')f.pin.preflight.backendRelease='other';
+    if(failure==='emailsEnabled')f.pin.preflight.reportEmailsEnabled=true;
     f.env.HOA_CRM_SCOPED_RELEASE=JSON.stringify(f.pin);
     f.run=(command,args)=>{
       if(command==='aws'&&args[0]==='sts'&&failure==='wrongAccount')return '{"Account":"other"}';

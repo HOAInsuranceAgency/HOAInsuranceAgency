@@ -8,20 +8,23 @@ export const approvedCommissionSource = {
   parent: '5fd92c8cc94fa5ded8267153b231a04cfd319903',
   backend: '82d49ab356c81e451936a1ffd302d5191f993d88',
 };
-const ledger='amplify-d1nuh9rw1hcuxo-staging-branch-3787a09124-ProducerCommissions626EB94C-11WAD4LDZ8OF6-CommissionLedger3E87F8E3-MFM0A71RMA81';
 const schedule='commission-payroll-ifyd1nuh9rw1hcuxostagingbranch3787a09124';
-const commission='amplify-d1nuh9rw1hcuxo-st-commissionslambda77608C3-BSBs98c9ZeU5';
-const worker='amplify-d1nuh9rw1hcuxo-st-commissionpayrollworkerl-KdTZcFKkPQu4';
 const need=(ok,message)=>{if(!ok)throw Error('Scoped commission release: '+message);};
 
 export function buildScopedCommissionRelease({env,run,log,now,read=path=>JSON.parse(readFileSync(path,'utf8'))}) {
   need(!Object.hasOwn(env,'HOA_CRM_FRONTEND_ONLY_RELEASE'),'conflicting release overrides');
   let pin;
   try{pin=JSON.parse(env.HOA_CRM_SCOPED_RELEASE);}catch{throw Error('Scoped commission release: invalid manifest');}
-  need(pin&&Object.keys(pin).sort().join(',')==='expiresAt,nativeCommit,schema,sourceCommit,sourceTree'&&pin.schema===1
+  need(pin&&Object.keys(pin).sort().join(',')==='expiresAt,nativeCommit,preflight,schema,sourceCommit,sourceTree'&&pin.schema===1
     &&/^[a-f0-9]{40}$/.test(pin.nativeCommit)&&pin.sourceCommit===approvedCommissionSource.commit&&pin.sourceTree===approvedCommissionSource.tree,'unreviewed source');
   const expiry=Date.parse(pin.expiresAt);
   need(Number.isFinite(expiry)&&expiry>now()&&expiry-now()<=2*60*60_000,'expired or excessive window');
+  // The operator's existing AWS connection reads Lambda versions and the
+  // payroll setting immediately before StartJob, and again after deployment.
+  // The hosted role intentionally has no extra Lambda/DynamoDB read permission.
+  const checked=Date.parse(pin.preflight?.verifiedAt);
+  need(Number.isFinite(checked)&&checked<=now()&&now()-checked<20*60_000
+    &&pin.preflight.backendRelease===approvedCommissionSource.backend&&pin.preflight.reportEmailsEnabled===false,'fresh external verification required');
   need(env.AWS_APP_ID==='d1nuh9rw1hcuxo'&&env.AWS_BRANCH==='codex-hoa-staging-migration'
     &&env.HOA_DEPLOY_ACCOUNT_ID==='917680434255'&&env.HOA_DEPLOYMENT_MODE==='steady-state'
     &&env.HOA_MIGRATION_AUTH==='true'&&env.HOA_MIGRATION_PREVIEW==='false'
@@ -39,16 +42,10 @@ export function buildScopedCommissionRelease({env,run,log,now,read=path=>JSON.pa
   }
   need(git('rev-parse',pin.sourceCommit+'^{tree}')===pin.sourceTree,'source tree differs');
   need(git('rev-list','--parents','-n','1',pin.sourceCommit)===pin.sourceCommit+' '+approvedCommissionSource.parent,'source parent differs');
-  const safeguard=(expectedRelease)=>{
-    for(const name of [commission,worker]){
-      const config=aws('lambda','get-function-configuration','--function-name',name,'--query','{release:Environment.Variables.SENTRY_RELEASE,status:LastUpdateStatus}');
-      need(config.release===expectedRelease&&config.status==='Successful','retained commission backend differs');
-    }
-    const setting=aws('dynamodb','get-item','--table-name',ledger,'--key',JSON.stringify({kind:{S:'PAYROLL_SETTINGS'},id:{S:'payroll'}}),'--consistent-read');
-    need(setting.Item?.enabled?.BOOL===false,'payroll report emails must stay disabled');
+  const safeguard=()=>{
     need(aws('scheduler','get-schedule','--name',schedule).State==='DISABLED','payroll report schedule must stay disabled');
   };
-  safeguard(approvedCommissionSource.backend);
+  safeguard();
   run('node',['scripts/assert-migration-destination.mjs','--staging-only']);
   run('git',['checkout','--detach',pin.sourceCommit]);
   // Only the disposable, explicitly bound Amplify job clone above.
@@ -60,9 +57,9 @@ export function buildScopedCommissionRelease({env,run,log,now,read=path=>JSON.pa
   run('npm',['run','synth:check']);
   run('node',['scripts/deploy-migration-backend.mjs']);
   run('node',['scripts/assert-migration-destination.mjs','--staging-only']);
-  safeguard(pin.sourceCommit);
+  safeguard();
   const contract=read('amplify/steady-state-staging.json'),outputs=read('amplify_outputs.json');
   need(outputs.auth?.user_pool_id===contract.pool&&outputs.auth?.user_pool_client_id===contract.client&&outputs.data?.url===contract.graphqlUrl,'retained outputs differ');
   need(git('rev-parse','HEAD')===pin.sourceCommit&&git('rev-parse','HEAD^{tree}')===pin.sourceTree&&!git('status','--porcelain','--untracked-files=no'),'source drifted');
-  log({hoaCommissionScopedRelease:true,nativeCommit:pin.nativeCommit,sourceCommit:pin.sourceCommit,backendDeployed:true,emailsEnabled:false});
+  log({hoaCommissionScopedRelease:true,nativeCommit:pin.nativeCommit,sourceCommit:pin.sourceCommit,backendDeployed:true,reportScheduleEnabled:false,externalPostflightRequired:true});
 }
