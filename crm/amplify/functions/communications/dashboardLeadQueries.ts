@@ -16,7 +16,7 @@ const QUOTE_TERM_FIELDS = [
   'glMedicalExpense', 'glPersonalAdvInjury', 'glGeneralAggregate',
   'glProductsCompletedOps', 'glClaimsMade', 'glAggregateAppliesTo',
   'minimumEarnedPremiumPct', 'lines', 'commissionPct', 'offerExpiresAt',
-  'renewalPolicyId', 'notes',
+  'renewalPolicyId', 'notes', 'coverageDetails', 'coverageReviewRequired',
 ];
 function configured(name: string): string {
   const model = ({ DASHBOARD_QUOTE_TABLE: 'Quote', DASHBOARD_POLICY_TABLE: 'Policy' } as Record<string, StoredModel>)[name];

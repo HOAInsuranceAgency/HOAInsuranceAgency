@@ -59,3 +59,15 @@ it('installs one shared draft line guard after native authorization for create, 
   expect(INVOICE_LINE_DRAFT_RESPONSE).toContain(`$ctx.stash.put("${INVOICE_LINE_DRAFT_STASH}", $ctx.result.line)`);
   expect(INVOICE_LINE_DRAFT_RESPONSE).not.toContain('$ctx.arguments');
 });
+
+it('places conditional quote deletion after native authorization and bypasses the native delete only for the trusted result',async()=>{
+ const {installQuoteDeleteStage,QUOTE_DELETE_RESPONSE,QUOTE_DELETE_STASH}=await import('../../amplify/quote-delete-pipeline');
+ const stack=new Stack(new App(),'DeleteQuotePipeline');
+ const fn=(name:string)=>new CfnFunctionConfiguration(stack,name,{apiId:'api',name,dataSourceName:'data',functionVersion:'2018-05-29',requestMappingTemplate:'{}',responseMappingTemplate:'$util.toJson($ctx.result)'});
+ const auth=fn('Auth'),data=fn('MutationDeleteQuoteDataResolverFn'),guard=fn('AtomicDelete');
+ const resolver=new CfnResolver(stack,'DeleteQuote',{apiId:'api',typeName:'Mutation',fieldName:'deleteQuote',kind:'PIPELINE',pipelineConfig:{functions:[auth.attrFunctionId,data.attrFunctionId]},requestMappingTemplate:'{}',responseMappingTemplate:'$util.toJson($ctx.prev.result)'});
+ installQuoteDeleteStage(resolver,data,'{"operation":"DeleteItem"}',guard.attrFunctionId);
+ expect((resolver.pipelineConfig as CfnResolver.PipelineConfigProperty).functions).toEqual([auth,guard,data].map(fn=>fn.attrFunctionId));
+ expect(data.requestMappingTemplate).toContain(`#return($ctx.stash.${QUOTE_DELETE_STASH})`);
+ expect(QUOTE_DELETE_RESPONSE).toContain('$ctx.result.committed != true');expect(QUOTE_DELETE_RESPONSE).not.toContain('$ctx.arguments');
+});

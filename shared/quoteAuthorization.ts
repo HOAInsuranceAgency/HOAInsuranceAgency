@@ -1,3 +1,4 @@
+import { normalizeCoverageDetails, hasCoverageDetails } from './coverageDetails';
 import { ipfsFinancedCents } from './ipfsCollection';
 import { brokerFeeCents } from './brokerFees';
 import { normalizeClientConditions, normalizePassThroughCharges } from './passThroughCharges';
@@ -10,5 +11,6 @@ export function authorizedQuoteTerms(q: Record<string, unknown>) {
   const financedCents = ipfsFinancedCents(q.ipfsAmountFinanced);
   const priorIpfsCents = brokerFeeCents(q.ipfsPriorBrokerFees as number | null | undefined);
   const charges = normalizePassThroughCharges(q.passThroughCharges), conditions = normalizeClientConditions(q.clientConditions);
-  return JSON.stringify({ ...Object.fromEntries(fields.map(k => [k,q[k] ?? null])), lines:Array.isArray(q.lines)?q.lines.filter(Boolean).map(String).sort():[], ...(fee > 0 ? { brokerFee: fee / 100, billType: q.billType ?? null } : {}), ...(financedCents ? { ipfsAmountFinanced: financedCents / 100 } : {}), ...(typeof q.ipfsQuoteRef === 'string' && q.ipfsQuoteRef.trim() ? { ipfsQuoteRef: q.ipfsQuoteRef.trim() } : {}), ...(!fee && q.clientBillingSelected === true ? { clientBillType: q.billType ?? null } : {}), ...(priorIpfsCents ? { ipfsPriorBrokerFees: priorIpfsCents / 100 } : {}), ...(q.carrierBillToAgency === true ? { carrierBillToAgency: true } : {}), ...(charges.length ? { passThroughCharges: charges } : {}), ...(conditions ? { clientConditions: conditions } : {}) });
+  const coverage = normalizeCoverageDetails(q.coverageDetails);
+  return JSON.stringify({ ...(hasCoverageDetails(coverage) ? { coverageDetails: coverage } : {}), ...Object.fromEntries(fields.map(k => [k,q[k] ?? null])), lines:Array.isArray(q.lines)?q.lines.filter(Boolean).map(String).sort():[], ...(fee > 0 ? { brokerFee: fee / 100, billType: q.billType ?? null } : {}), ...(financedCents ? { ipfsAmountFinanced: financedCents / 100 } : {}), ...(typeof q.ipfsQuoteRef === 'string' && q.ipfsQuoteRef.trim() ? { ipfsQuoteRef: q.ipfsQuoteRef.trim() } : {}), ...(!fee && q.clientBillingSelected === true ? { clientBillType: q.billType ?? null } : {}), ...(priorIpfsCents ? { ipfsPriorBrokerFees: priorIpfsCents / 100 } : {}), ...(q.carrierBillToAgency === true ? { carrierBillToAgency: true } : {}), ...(charges.length ? { passThroughCharges: charges } : {}), ...(conditions ? { clientConditions: conditions } : {}) });
 }

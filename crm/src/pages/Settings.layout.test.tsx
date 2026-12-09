@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ admin: true, save: vi.fn() }));
@@ -18,6 +18,8 @@ beforeEach(() => { h.admin = true; h.save.mockReset(); });
 it('keeps unsaved agency and signature drafts when switching sections and tabs', async () => {
   render(<MemoryRouter initialEntries={['/settings?tab=agency']}><Settings profile={profile}/></MemoryRouter>);
   const npn = await screen.findByLabelText('Agency NPN');
+  // Wait for the loaded identifiers to seed the form before testing draft retention.
+  await waitFor(() => expect(npn).toHaveValue('123'));
   fireEvent.change(npn, {target:{value:'789'}});
   fireEvent.click(screen.getByRole('tab',{name:'Broker fees'}));
   expect(npn).not.toBeVisible();

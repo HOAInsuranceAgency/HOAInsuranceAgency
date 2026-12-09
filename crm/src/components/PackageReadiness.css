@@ -1,0 +1,14 @@
+.package-readiness {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #d8ad50;
+  border-radius: 6px;
+  background: #fffaf0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.package-readiness.is-ready { background: var(--bg); border-left-color: var(--accent); }
+.package-readiness ul { margin: 6px 0 0; padding-left: 18px; }
+.package-readiness p { margin: 6px 0 0; }
+.package-readiness .package-internal-flag { color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px; }

@@ -803,3 +803,18 @@ it('freezes the historical bound quote and refuses quote-only HOA invoicing even
   records['Quote:qa'] = { ...quote, status:'QUOTED' };
   await expect(admin().write('Invoice','create',{accountId:'a',quoteId:'qa',status:'DRAFT',sourcePricingVersion:1})).rejects.toThrow(/IPFS/);
 });
+
+it('keeps extracted revision review requirements on server-side status edits',async()=>{
+ records['Quote:qa']={id:'qa',accountId:'a',status:'DRAFT',coverageReviewRequired:true};
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED'})).rejects.toThrow('retained terms');
+ await expect(user().write('Quote','update',{id:'qa',status:'PRESENTED'})).rejects.toThrow('retained terms');
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageReviewRequired:false})).resolves.toBeUndefined();
+});
+it('scopes quote extraction and retained sources to the assigned account',async()=>{
+ for(const readOperation of ['quoteExtraction','quoteExtractionHistory','quoteExtractionSource']){
+  await expect(authorizeCustom(user(),'communicationRead',{readOperation,input:{accountId:'a'}})).resolves.toBeUndefined();
+  await expect(authorizeCustom(user(),'communicationRead',{readOperation,input:{accountId:'b'}})).rejects.toThrow(AccessDenied);
+ }
+ await expect(authorizeCustom(user(),'communicationWrite',{operation:'confirmQuoteExtraction',input:{accountId:'a'}})).resolves.toBeUndefined();
+ await expect(authorizeCustom(user(),'communicationWrite',{operation:'confirmQuoteExtraction',input:{accountId:'b'}})).rejects.toThrow(AccessDenied);
+});

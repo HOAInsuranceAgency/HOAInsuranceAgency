@@ -1,3 +1,5 @@
+import CoverageDetailsEditor from "./CoverageDetailsEditor";
+import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
 import { str, inputValue } from "../lib/formCodec";
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { Select } from "./ui/Select";
@@ -7,7 +9,7 @@ import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Textarea";
 import { listAllPages } from "../../../shared/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
-import { useEffect, useRef, useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSaveStatus } from "./SaveStatus";
 import {
   client,
@@ -51,16 +53,18 @@ export default function CoverageForm({
   accountId,
   carriers,
   existing,
-  initialCarrierId = "",
   onSaved,
   onCancel,
+  initialCarrierId = "",
+  onBusyChange, onDirtyChange, compactHeader=false,
 }: {
   kind: "quote" | "policy";
+  onBusyChange?:(busy:boolean)=>void;onDirtyChange?:(dirty:boolean)=>void;compactHeader?:boolean;
   accountId: string;
   carriers: Carrier[];
   existing: Quote | Policy | null;
+  onSaved: (addAnother?: boolean) => void;
   initialCarrierId?: string;
-  onSaved: () => void;
   onCancel: () => void;
 }) {
   const saveStatus = useSaveStatus({ singleFlight: true });
@@ -73,7 +77,7 @@ export default function CoverageForm({
 
   const [initialCommission] = useState(() => inputValue(carriers.find(carrier => carrier.id === initialCarrierId)?.standardCommissionPct));
   const defaultedCarrier = useRef(carriers.some(carrier => carrier.id === initialCarrierId) ? initialCarrierId : '');
-  const { form, setF, patch, markSaved } = useFormState({
+  const { form, setF, patch, markSaved, dirty } = useFormState({
     carrierId: existing?.carrierId ?? initialCarrierId,
     renewalPolicyId: (existing as Quote | null)?.renewalPolicyId ?? "",
     offerExpiresAt: (existing as Quote | null)?.offerExpiresAt ?? "",
@@ -96,6 +100,8 @@ export default function CoverageForm({
     brokerFee: inputValue(existing?.brokerFee ?? 0),
     passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
+    coverageDetails: normalizeCoverageDetails(existing?.coverageDetails),
+    coverageReviewRequired: (existing as Quote | null)?.coverageReviewRequired === true,
     perOccDed: inputValue(existing?.perOccurrenceDeductible),
     perUnitDed: inputValue(existing?.perUnitDeductible),
     blanketLimit: inputValue(existing?.blanketLimit),
@@ -164,7 +170,10 @@ export default function CoverageForm({
     patch({ carrierId: id, commissionPct: std != null ? String(std) : "" });
   }
 
-  async function save() {
+  useEffect(()=>{onBusyChange?.(saving);return()=>onBusyChange?.(false);},[saving,onBusyChange]);
+  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+
+  async function save(addAnother = false) {
     const submitted = form;
     if (saveStatus.isPending()) return;
     let brokerFee: number, passThroughCharges: PassThroughCharge[], clientConditions: string;
@@ -176,6 +185,8 @@ export default function CoverageForm({
       brokerFee = brokerFeeCents(form.brokerFee.trim() === "" ? 0 : Number(form.brokerFee)) / 100;
       passThroughCharges = normalizePassThroughCharges(form.passThroughCharges.map(({ id, kind, description, amount }) => ({ id, kind, description, amountCents: brokerFeeCents(Number(amount)) })));
       clientConditions = normalizeClientConditions(form.clientConditions);
+      normalizeCoverageDetails(form.coverageDetails);
+      if (form.coverageReviewRequired && ["QUOTED", "PRESENTED"].includes(form.status)) throw new Error("Review the retained terms before marking this revised offer ready.");
     }
     catch (error) { saveStatus.markError(error instanceof Error ? error.message : "Check the broker fee."); return; }
     if (brokerFee > 0 && form.billType !== "AGENCY") {
@@ -205,7 +216,9 @@ export default function CoverageForm({
         ...(leavingIpfs ? { ipfsReleaseReference: form.ipfsReleaseReference.trim() } : {}),
         billType: (form.billType || null) as Quote["billType"],
         ...(!existing || existing.passThroughCharges != null || passThroughCharges.length > 0 ? { passThroughCharges: JSON.stringify(passThroughCharges) } : {}),
-        clientConditions: clientConditions || null } : {}),
+        clientConditions: clientConditions || null,
+        coverageDetails: JSON.stringify(normalizeCoverageDetails(form.coverageDetails)),
+        coverageReviewRequired: form.coverageReviewRequired } : {}),
       perOccurrenceDeductible: num(form.perOccDed),
       perUnitDeductible: num(form.perUnitDed),
       blanketLimit: num(form.blanketLimit),
@@ -265,7 +278,7 @@ export default function CoverageForm({
         });
         assertGraphqlErrors({ errors: errors });
       }
-      if (current()) { markSaved(submitted); onSaved(); }
+      if (current()) { markSaved(submitted); onSaved(addAnother); }
     }, { errorMessage: "Save failed" });
   }
 
@@ -278,12 +291,35 @@ export default function CoverageForm({
       : [...SELECTABLE_QUOTE_STATUSES];
 
   return (
-    <div className="card" style={{ background: "#f8fafc" }}>
-      <h3 style={{ marginTop: 0 }}>
+    <div className={compactHeader?"coverage-modal-form":"card"} style={compactHeader?undefined:{ background: "#f8fafc" }}>
+      {!compactHeader&&<h3 style={{ marginTop: 0 }}>
         {editing ? "Edit" : "New"} {isPolicy ? "policy" : "quote"}
-      </h3>
+      </h3>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <div className="form-grid">
+      <details className="coverage-entry-section" open><summary>Offer, dates & billing</summary><div className="form-grid">
+        <div className="field full">
+          <label>Lines</label>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px" }}>
+            {/* Vocabulary first, then any legacy value this record carries
+                that the vocabulary no longer names (bare "Property",
+                pre-rename spellings) — a value with no checkbox would be
+                stuck checked forever, invisible and unremovable. */}
+            {[...new Set([...LINES_OF_BUSINESS, ...form.lines])].map((l) => (
+              <label
+                key={l}
+                className="small"
+                style={{ display: "flex", gap: 4, alignItems: "center" }}
+              >
+                <Input
+                  type="checkbox"
+                  checked={form.lines.includes(l)}
+                  onChange={() => toggleLine(l)}
+                />
+                {l}
+              </label>
+            ))}
+          </div>
+        </div>
         <Field label="Carrier">
           {control => <Select {...control} value={form.carrierId} onChange={(e) => pickCarrier(e.target.value)}>
             <option value="">—</option>
@@ -375,15 +411,6 @@ export default function CoverageForm({
             onChange={(v) => setF("premium", v)}
           />}
         </Field>
-        <Field label="Commission % (baked into premium)">
-          {control => <PercentInput {...control}
-            value={form.commissionPct}
-            onChange={(v) => {
-              setCommissionTouched(true);
-              setF("commissionPct", v);
-            }}
-          />}
-        </Field>
         <Field label="HOA broker fee ($)" id="coverage-broker-fee">
           {control => <MoneyInput {...control} value={form.brokerFee} disabled={isPolicy || existing?.status === "BOUND"} onChange={v => patch({ brokerFee: v, ...(Number(v) > 0 ? { billType: "AGENCY" } : {}) })} />}
         </Field>
@@ -426,6 +453,8 @@ export default function CoverageForm({
             onChange={(v) => setF("expirationDate", v)}
           />}
         </Field>
+      </div></details>
+      {(coverageGroups(form.lines).includes("property") || form.perOccDed || form.perUnitDed || form.blanketLimit || form.coinsurance || form.rcType) && <details className="coverage-entry-section" open><summary>Property coverage terms</summary><div className="form-grid">
         <Field label="Per-occurrence deductible ($)">
           {control => <MoneyInput {...control}
             value={form.perOccDed}
@@ -460,6 +489,8 @@ export default function CoverageForm({
             ))}
           </Select>}
         </Field>
+      </div></details>}
+      {(coverageGroups(form.lines).includes("liability") || form.glEachOcc || form.glRented || form.glMed || form.glPersAdv || form.glGenAgg || form.glProdAgg) && <details className="coverage-entry-section" open><summary>General liability limits</summary><div className="form-grid">
         <div className="field full">
           <h4 style={{ margin: "6px 0 0" }}>General liability limits</h4>
           <p className="muted small" style={{ margin: "2px 0 0" }}>
@@ -505,37 +536,29 @@ export default function CoverageForm({
             Claims made (otherwise occurrence)
           </label>
         </div>
-        <div className="field full">
-          <label>Lines</label>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px" }}>
-            {/* Vocabulary first, then any legacy value this record carries
-                that the vocabulary no longer names (bare "Property",
-                pre-rename spellings) — a value with no checkbox would be
-                stuck checked forever, invisible and unremovable. */}
-            {[...new Set([...LINES_OF_BUSINESS, ...form.lines])].map((l) => (
-              <label
-                key={l}
-                className="small"
-                style={{ display: "flex", gap: 4, alignItems: "center" }}
-              >
-                <Input
-                  type="checkbox"
-                  checked={form.lines.includes(l)}
-                  onChange={() => toggleLine(l)}
-                />
-                {l}
-              </label>
-            ))}
-          </div>
-        </div>
+      </div></details>}
+      <CoverageDetailsEditor value={form.coverageDetails} lines={form.lines} disabled={isPolicy || existing?.status === "BOUND"} onChange={value => setF("coverageDetails", value)} />
+      {(existing as Quote | null)?.coverageReviewRequired && <div className="notice"><p>This revision retains terms that were not extracted from the new PDF. Check all coverage terms, endorsements, charges and conditions against the current carrier offer.</p><label><Input type="checkbox" checked={!form.coverageReviewRequired} onChange={e => setF("coverageReviewRequired", !e.target.checked)} /> I reviewed the retained terms against the revised offer.</label></div>}
+      <details className="coverage-entry-section"><summary>Internal notes & commission</summary><div className="form-grid">
+        <Field label="Commission % (baked into premium)">
+          {control => <PercentInput {...control}
+            value={form.commissionPct}
+            onChange={(v) => {
+              setCommissionTouched(true);
+              setF("commissionPct", v);
+            }}
+          />}
+        </Field>
+        <p className="muted small">Missing commission is an internal follow-up. It does not block proposal preparation.</p>
         <Field label="Notes" className="full">
           {control => <Textarea {...control} rows={2} value={form.notes} onChange={(e) => setF("notes", e.target.value)} />}
         </Field>
-      </div>
+      </div></details>
       <div className="form-actions">
-        <Button variant="primary"  disabled={saving} onClick={save}>
+        <Button variant="primary"  disabled={saving} onClick={() => void save()}>
           {saving ? "Saving…" : editing ? "Save changes" : "Save quote"}
         </Button>
+        {!editing && !isPolicy && <Button variant="secondary" disabled={saving} onClick={() => void save(true)}>Save & add another quote</Button>}
         <Button variant="link"  disabled={saving} onClick={() => { if (!saveStatus.isPending()) onCancel(); }}>
           Cancel
         </Button>

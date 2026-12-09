@@ -827,6 +827,7 @@ const schema = a
     // `extractLead` reads them, both without an explicit authMode. Neither is
     // affected — see the note on `allow.resource` at the bottom of this file.
     Quote: a.model({
+      coverageReviewRequired: a.boolean(),
       accountId: a.id().required(),
       account: a.belongsTo("Account", "accountId"),
       // Who made this write — see the Contact model's note.
@@ -856,6 +857,7 @@ const schema = a
       carrierBillToAgency: a.boolean(),
       passThroughCharges: a.json(),
       clientConditions: a.string(),
+      coverageDetails: a.json(),
       billType: a.ref("BillType"),
       // Agency commission, % of premium. NOTE: already baked into the
       // quoted premium — commission $ is informational, never additive.
@@ -965,6 +967,7 @@ const schema = a
       brokerFee: a.float(),
       passThroughCharges: a.json(),
       clientConditions: a.string(),
+      coverageDetails: a.json(),
       /** Server-owned actual fee receipts; independent of policy cancellation. */
       brokerFeeReportingKey: a.string(), // Server-owned sparse reporting partition.
       brokerFeeCollected: a.float(),

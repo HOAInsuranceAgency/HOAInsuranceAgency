@@ -1,3 +1,5 @@
+import { assertQuoteDeletion } from './quote-deletion';
+import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { assertHoaCollection } from '../ipfs-invoice';
 import { needsIpfsClosure, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
 import type { TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
@@ -260,7 +262,14 @@ export class AccountAccess {
       const quote = await this.get("Quote",id(input.id));
       if (usesIpfs(quote)) throw new Error("Resolve the IPFS collection before removing this quote.");
       const fee=await getFee(id(input.id));
-      if(fee&&(fee.signedAt||fee.submittedCents>0||fee.collectedCents>0||fee.policyId))throw new Error("Quotes with signed fee or payment history cannot be deleted. Preserve the record and its adjustments.");
+      if(fee&&(fee.signedAt||fee.submittedCents>0||fee.collectedCents>0||fee.policyId||fee.issuedInvoiceIds?.length||fee.issuedLoanIds?.length))throw new Error("Quotes with signed fee or payment history cannot be deleted. Preserve the record and its adjustments.");
+      if (!quote) throw new Error("Quote not found.");
+      await assertQuoteDeletion(quote,(model,key)=>this.get(model,key));
+    }
+    if (["Quote", "Policy"].includes(model) && ["create", "update"].includes(operation) && Object.hasOwn(input, "coverageDetails")) {
+      const details = normalizeCoverageDetails(input.coverageDetails);
+      const previous = input.id ? await this.get(model, id(input.id)) : undefined;
+      if ((model === "Policy" || previous?.status === "BOUND") && JSON.stringify(details) !== JSON.stringify(normalizeCoverageDetails(previous?.coverageDetails))) throw new Error("Bound coverage terms require a reviewed servicing change.");
     }
     if (model === "Quote" && ["create","update"].includes(operation)) {
       if (Object.hasOwn(input, 'ipfsRegisteredPolicyId')) throw new Error('The historical IPFS collection link is server-owned.');
@@ -268,6 +277,8 @@ export class AccountAccess {
       if(Object.hasOwn(input,"clientConditions"))normalizeClientConditions(input.clientConditions);
       if (Object.hasOwn(input,"brokerFee")) brokerFeeCents(input.brokerFee as number|null);
       const previous = input.id ? await this.get("Quote",id(input.id)) : undefined;
+      const reviewRequired = Object.hasOwn(input, 'coverageReviewRequired') ? input.coverageReviewRequired : previous?.coverageReviewRequired;
+      if (reviewRequired === true && ['QUOTED','PRESENTED'].includes(String(input.status ?? previous?.status))) throw new Error('Review the retained terms before marking this revised offer ready.');
       if (previous?.ipfsRegisteredPolicyId != null) throw new Error('This registered IPFS quote is retained with its bound policy.');
       const nextBilling = { ...previous, ...input };
       validateCollectionRoute(nextBilling);

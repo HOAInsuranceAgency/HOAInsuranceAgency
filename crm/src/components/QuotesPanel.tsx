@@ -1,6 +1,10 @@
-import { usesIpfs } from "../../../shared/ipfsCollection";
-import SuggestedCarriers from './SuggestedCarriers';
+import './QuoteWorkflow.css';
+import { quoteReference } from '../lib/quoteDisplay';
+import {quoteDeletionReason} from '../../../shared/quoteDeletion';
 import RecordTabStatus from "./RecordTabStatus";
+import QuotePdfReview from './QuotePdfReview';
+import SuggestedCarriers from './SuggestedCarriers';
+import { usesIpfs } from "../../../shared/ipfsCollection";
 import { useAccountPermissions } from './AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
 import { readBrokerFeeStatus, bindCommissionPolicy, type BrokerFeeStatus } from '../lib/brokerFees';
@@ -9,7 +13,8 @@ import { Button } from "./ui/Button";
 import { Table } from "./ui/Table";
 import { Select } from "./ui/Select";
 import { Input } from "./ui/Input";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useMounted } from "../lib/useMounted";
 import QuotePackages from "./QuotePackages";
 import "./QuotesPanel.css";
 import { packageTerms } from '../../../shared/quotePackages';
@@ -20,6 +25,7 @@ import { useAsyncResource } from "../lib/useAsyncResource";
 import { isAuthorizationError } from "../../../shared/authorizationError";
 import { useSort, SortTh } from "../lib/useSort";
 import CoverageForm from "./CoverageForm";
+import Modal from "./Modal";
 import { communicationRequest } from "../lib/communications";
 import { authorizedQuoteTerms } from "../../../shared/quoteAuthorization";
 import { SaveStatus, useSaveStatus } from "./SaveStatus";
@@ -35,7 +41,7 @@ import { brokerFeeCents } from "../../../shared/brokerFees";
 import PolicyCharges from "./PolicyCharges";
 import { readCarrierPaymentPreview } from '../lib/commissions';
 import { COMMISSION_BASES } from '../../../shared/commissions';
-import { useIsOwner } from '../lib/auth';
+import { useIsOwner, useIsAdmin } from '../lib/auth';
 
 /** Commission is baked into the premium — the $ figure is the agency's cut,
  * never an addition on top. */
@@ -77,15 +83,42 @@ export default function QuotesPanel(props: Parameters<typeof QuotesPanelContent>
 function QuotesPanelContent({
   account,
   onAccountChange,
+  onOpenDocuments,
 }: {
   account: Account;
   onAccountChange: (a: Account) => void;
+  onOpenDocuments?:()=>void;
 }) {
   const today = useAgencyDay();
-  const [newCarrier, setNewCarrier] = useState("");
-  const editorRef = useRef<HTMLDivElement>(null);
+  const canDelete=useIsAdmin();
+  const [deleting,setDeleting]=useState<Quote|null>(null),[deleteBusy,setDeleteBusy]=useState(false),[deleteError,setDeleteError]=useState('');
+  const deleteLock=useRef(false);
+  async function deleteQuote(){
+    if(!deleting||deleteLock.current||!canDelete)return;
+    deleteLock.current=true;setDeleteBusy(true);setDeleteError('');
+    try{
+      const q=deleting;
+      const [commercial,policies,invoices,loans,documents]=await Promise.all([
+        communicationRequest('commercialTable',{accountIds:[account.id]}),
+        listAllPages(nextToken=>client.models.Policy.list({filter:{accountId:{eq:account.id}},nextToken})),
+        listAllPages(nextToken=>client.models.Invoice.list({filter:{accountId:{eq:account.id}},nextToken})),
+        listAllPages(nextToken=>client.models.PfLoan.list({filter:{accountId:{eq:account.id}},nextToken})),
+        listAllPages(nextToken=>client.models.Document.list({filter:{or:[{quoteId:{eq:q.id}},{and:[{entityType:{eq:'QUOTE'}},{entityId:{eq:q.id}}]}]},nextToken}))
+      ]);
+      const reason=quoteDeletionReason(q,{package:commercial.items.some(i=>i.plan.options.some(o=>o.quoteIds.includes(q.id))),policy:policies.some(p=>p.quoteId===q.id),billing:[...invoices,...loans].some(p=>p.quoteId===q.id),document:documents.length>0});
+      if(reason)throw new Error(reason);
+      const result=await client.models.Quote.delete({id:q.id});assertGraphqlErrors(result);if(!result.data)throw new Error('Deletion could not be confirmed. Refresh before retrying.');
+      setDeleting(null);await refresh();
+    }catch(e){setDeleteError(e instanceof Error?e.message:'Could not delete the quote.');}
+    finally{deleteLock.current=false;setDeleteBusy(false);}
+  }
   const [showForm, setShowForm] = useState(false);
-  useEffect(() => { if (newCarrier && showForm) editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [newCarrier, showForm]);
+  const [newCarrier,setNewCarrier]=useState("");
+  const [entryNumber,setEntryNumber]=useState(0);
+  const [editorBusy,setEditorBusy]=useState(false);
+  const [editorDirty,setEditorDirty]=useState(false);
+  const [discardEditor,setDiscardEditor]=useState(false);
+  function closeEditor(){if(editorBusy)return;if(editorDirty){setDiscardEditor(true);return;}setShowForm(false);setEditing(null);}
   const [editing, setEditing] = useState<Quote | null>(null);
   const permissions = useAccountPermissions();
   const [binding, setBinding] = useState<Quote | null>(null);
@@ -100,7 +133,7 @@ function QuotesPanelContent({
   // and retire the confirmation, so a timer is what retires it.
   const statusSave = useSaveStatus({ autoClearMs: 4000 });
   const statusLock = useRef(false);
-  useLiveUpdateBlock(showForm || !!editing || !!binding || !!authorization || authorizing);
+  useLiveUpdateBlock(showForm || !!editing || !!binding || !!authorization);
 
   const quoteRes = useAsyncResource(
     () =>
@@ -127,9 +160,22 @@ function QuotesPanelContent({
     { initialData: [] as Carrier[], clearDataOnError: isAuthorizationError , live: true }
   );
   const carrierRows = carrierRes.data;
+  async function completeImportedQuote(id:string){
+    const result=await client.models.Quote.get({id});assertGraphqlErrors(result);
+    const quote=result.data;
+    if(!quote||quote.accountId!==account.id)throw new Error('The imported quote is unavailable on this account. Refresh and try again.');
+    if(quote.status==='BOUND')throw new Error('This quote has already been bound. Continue in Policies.');
+    quoteRes.setData(rows=>[...(rows??[]).filter(q=>q.id!==quote.id),quote]);
+    setShowForm(false);setEditing(quote);
+  }
 
   async function setStatus(quote: Quote, status: Quote["status"]) {
     if (statusLock.current) return;
+    if (quote.coverageReviewRequired && ["QUOTED", "PRESENTED"].includes(status)) {
+      setShowForm(false);
+      setEditing(quote);
+      return;
+    }
     statusLock.current = true;
     try { await statusSave.run(
       async () => {
@@ -177,34 +223,28 @@ function QuotesPanelContent({
   return (
     <div className="quotes-workspace">
       {quoteRes.loaded && !quoteRes.error && !quoteRes.refreshError && <RecordTabStatus label="Quote work summary" metrics={[
-        { label: "Recorded quotes", value: quotes.length },
-        { label: "Draft / submitted", value: quotes.filter(q => q.status === "DRAFT" || q.status === "SUBMITTED").length },
-        { label: "Quoted / presented", value: quotes.filter(q => q.status === "QUOTED" || q.status === "PRESENTED").length },
-        { label: "Bound", value: quotes.filter(q => q.status === "BOUND").length },
-      ]}>{quotes.length ? "Review the recorded offers and terms below before updating the client's package." : "Add a carrier quote, review its terms, then build the client's package."}</RecordTabStatus>}
-      {!showForm && !editing && <SuggestedCarriers account={account} onEnterQuote={carrierId => { setNewCarrier(carrierId); setShowForm(true); }} />}
-      <QuotePackages
-        accountId={account.id}
-        quotes={quotes}
-        carriers={carrierRows}
-      />
+        {label:"Recorded quotes",value:quotes.length},
+        {label:"Draft / submitted",value:quotes.filter(q=>q.status==='DRAFT'||q.status==='SUBMITTED').length},
+        {label:"Quoted / presented",value:quotes.filter(q=>q.status==='QUOTED'||q.status==='PRESENTED').length},
+        {label:"Bound",value:quotes.filter(q=>q.status==='BOUND').length},
+      ]}>{quotes.length ? "Review the offers below, then build or update the package. Record client authorization and carrier confirmation before binding." : "Add a carrier quote or import a PDF, review its terms, then build the client's package."}</RecordTabStatus>}
+      {!showForm && !editing && <details className="coverage-entry-section"><summary>Suggested carriers & carrier work</summary><SuggestedCarriers account={account} onEnterQuote={carrierId=>{setNewCarrier(carrierId);setEntryNumber(value=>value+1);setEditing(null);setShowForm(true);}} /></details>}
       <section className="card quotes-card" id="quote-list" aria-label="Quotes">
         <div className="quotes-heading">
           <div>
             <h2>Quotes</h2>
             <p>Manage carrier quotes and confirmed bindings.</p>
           </div>
-          <Button
+          <div className="quote-entry-actions"><QuotePdfReview accountId={account.id} carriers={carriers} quotes={quotes} onSaved={()=>void refresh()} onReviewQuote={completeImportedQuote} onOpenDocuments={onOpenDocuments}/><Button
             variant={showForm ? "secondary" : "primary"}
             disabled={!permissions.edit}
             onClick={() => {
               setEditing(null);
-              setNewCarrier("");
-              setShowForm(!showForm);
+              setNewCarrier("");setEntryNumber(value=>value+1);setShowForm(!showForm);
             }}
           >
             {showForm ? "Cancel" : "+ New quote"}
-          </Button>
+          </Button></div>
         </div>
 
         <div className="quotes-save-status">
@@ -213,25 +253,27 @@ function QuotesPanelContent({
         </div>
 
         {(showForm || editing) && (
-          <div className="quotes-editor" ref={editorRef}>
+          <Modal title={editing?"Edit carrier quote":"Add carrier quote"} className="quote-editor-modal" onClose={closeEditor}>
+            {editing?.coverageReviewRequired && <p className="muted small" role="status">This revised quote needs a terms review. Review the retained terms below, then choose the status and save.</p>}
+            {discardEditor&&<div className="quote-import-errors" role="alert"><p>Discard the unsaved quote changes?</p><Button variant="secondary" onClick={()=>setDiscardEditor(false)}>Keep editing</Button> <Button onClick={()=>{setDiscardEditor(false);setShowForm(false);setEditing(null);}}>Discard changes</Button></div>}
+            <div className="quotes-editor">
             <CoverageForm
-              key={editing?.id ?? `new:${newCarrier}`}
+              key={editing?.id ?? `new-${entryNumber}`}
+              initialCarrierId={newCarrier}
+              onBusyChange={setEditorBusy} onDirtyChange={setEditorDirty} compactHeader
               kind="quote"
               accountId={account.id}
               carriers={carriers}
               existing={editing}
-              initialCarrierId={newCarrier}
-              onSaved={() => {
-                setShowForm(false);
+              onSaved={(addAnother) => {
+                setDiscardEditor(false);setEditorDirty(false);setShowForm(!!addAnother);
+                if(addAnother)setEntryNumber(value=>value+1);
                 setEditing(null);
                 refresh();
               }}
-              onCancel={() => {
-                setShowForm(false);
-                setEditing(null);
-              }}
+              onCancel={closeEditor}
             />
-          </div>
+          </div></Modal>
         )}
 
         {/* Surfaced rather than ignored: without carriers every row's first
@@ -322,7 +364,7 @@ function QuotesPanelContent({
               <tbody>
                 {sorted.map((qt) => (
                   <tr key={qt.id}>
-                    <td>{carrierName(qt.carrierId)}</td>
+                    <td>{carrierName(qt.carrierId)}{quoteReference(qt)&&<span className="quote-reference-label">Ref {quoteReference(qt)}</span>}</td>
                     <td className="small">
                       {(qt.lines ?? []).filter(Boolean).join(", ") || "—"}
                     </td>
@@ -346,6 +388,7 @@ function QuotesPanelContent({
                         >
                           Edit
                         </Button>
+                        <Button variant="link" className="quote-action" onClick={()=>{setDeleting(qt);setDeleteError('');}}>Delete quote</Button>
                         {isOpenQuoteStatus(qt.status) && (
                           <>
                             <Select
@@ -401,6 +444,7 @@ function QuotesPanelContent({
           </div>
         )}
 
+        {deleting&&<Modal title="Delete carrier quote?" onClose={()=>{if(!deleteBusy)setDeleting(null);}} className="quote-delete-modal"><p><strong>{carriers.find(c=>c.id===deleting.carrierId)?.name??'Carrier quote'}</strong> · {fmtMoney(deleting.premium)} · {deleting.lines?.join(', ')}</p>{quoteReference(deleting)&&<p className="quote-reference-label">Ref {quoteReference(deleting)}</p>}<p>This removes the quote from the account. Quotes used in packages, proposals, binding or billing must be retained.</p>{!canDelete?<p role="status">An administrator can delete an unused quote. Your current role does not have delete permission.</p>:quoteDeletionReason(deleting)?<p role="status">{quoteDeletionReason(deleting)}</p>:<Button variant="primary" disabled={deleteBusy} onClick={()=>void deleteQuote()}>{deleteBusy?'Checking and deleting…':'Delete quote permanently'}</Button>} <Button variant="secondary" disabled={deleteBusy} onClick={()=>setDeleting(null)}>Keep quote</Button>{deleteError&&<p className="error-text" role="alert">{deleteError}</p>}</Modal>}
         {authorization && (
           <section
             className="quote-flow-panel"
@@ -470,6 +514,7 @@ function QuotesPanelContent({
             </div>
           </section>
         )}
+
         {binding && (
           <BindForm
             key={binding.id}
@@ -489,6 +534,7 @@ function QuotesPanelContent({
           </p>
         )}
       </section>
+      <QuotePackages accountId={account.id} quotes={quotes} carriers={carrierRows}/>
     </div>
   );
 }
@@ -550,11 +596,11 @@ function BindForm({
   const currentFeeSigned = Boolean(feeStatus.data?.signedAt && feeStatus.data.amountCents === brokerFeeCents(quote.brokerFee) && feeStatus.data.terms === authorizedQuoteTerms(quote));
   const ipfsReady = !ipfs || Boolean(ipfsAgreementRef.trim() && ipfsConfirmation === ipfsKey && (!hasBrokerFee || currentFeeSigned));
   const bindLock = useRef(false);
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useMounted();
 
   // A quote must carry real terms before it can become a policy.
   const blockers = [
+    quote.coverageReviewRequired === true && "review of the retained terms from the revised quote",
     quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote) && "renewed client authorization for the changed terms",
     !quote.carrierId && "a carrier",
     !(quote.premium && quote.premium > 0) && "a premium",

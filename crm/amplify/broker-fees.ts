@@ -68,6 +68,7 @@ export function installBrokerFees(backend: typeof Backend, communicationTable: D
   // Native Quote financial edits share a transaction with fee/loan checkout
   // fences. No browser or public signing role receives these mutation grants.
   add(backend.crmAccess,['dynamodb:UpdateItem','dynamodb:ConditionCheckItem'],['Quote','PfLoan'].map(modelArn));
+  add(backend.crmAccess,['dynamodb:DeleteItem'],[modelArn('Quote')]);
   add(backend.crmAccess,['dynamodb:ConditionCheckItem'],[modelArn('Invoice'),communicationTable.tableArn]);
   add(backend.crmAccess,['dynamodb:UpdateItem'],[modelArn('Invoice')]);
   add(backend.sendInvoice,['dynamodb:UpdateItem'],[modelArn('Quote')]);

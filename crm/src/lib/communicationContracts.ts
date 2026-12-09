@@ -50,7 +50,7 @@ export interface LegacyManagerCandidate { id: string; contact: Contact; accountN
 export type EligibilityPatch = Partial<Pick<TeamEligibility, 'receiveNewLeads' | 'autoRepliesEnabled' | 'frontId' | 'frontChannelId' | 'frontSignatureId' | 'dialpadId'>>;
 export type CommercialChange =
   | { action: 'ESTIMATE'; amount: string | null }
-  | { action: 'SAVE_OPTION'; optionId?: string; name: string; quoteIds: string[] }
+  | { action: 'SAVE_OPTION'; optionId?: string; name: string; quoteIds: string[]; requiredLines: string[]; reviewed: boolean }
   | { action: 'SELECT'; optionId: string; clientSelected: boolean }
   | { action: 'REMOVE_OPTION'; optionId: string }
   | { action: 'CLEAR_SELECTION' };
@@ -65,6 +65,9 @@ export interface NewLeadFields {
 }
 
 export interface CommunicationReadContracts {
+  quoteExtractionSource: Operation<{accountId:string;reviewId:string},{url:string}>;
+  quoteExtractionHistory: Operation<{accountId:string},{history:import('../../../shared/quoteExtraction').QuoteExtractionHistory[]}>;
+  quoteExtraction: Operation<{accountId:string;documentId:string},{extraction:import('../../../shared/quoteExtraction').QuoteExtraction}>;
   carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork; losses: import('../../../shared/carrierWork').CarrierLossFact[] }>;
   documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   accountViews: Operation<{stage:'LEAD'|'CLIENT'}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
@@ -101,6 +104,7 @@ export interface CommunicationReadContracts {
   lastContacts: Operation<{ accounts: { accountId: string; nextToken?: string }[] }, { items: { accountId: string; contact: ContactStamp | null; complete: boolean; nextToken?: string }[] }>;
 }
 export interface CommunicationWriteContracts {
+  confirmQuoteExtraction: Operation<{accountId:string;documentId:string;sourceVersion:string;offerId:string;componentIds?:string[];confirmed:boolean;values:Record<string,unknown>;revisionQuoteId?:string;quoteVersion?:string},{quoteId:string}>;
   updateCarrierWork: Operation<{ accountId: string; version: number; carrierId: string; action: 'add' | 'remove' }, { work: import('../../../shared/carrierWork').CarrierWork }>;
   renewDocumentUploadLink: Operation<{ accountId: string; portalId: string | null; version: number }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   saveAccountViews: Operation<{stage:'LEAD'|'CLIENT';version:number;views:import('../../../shared/accountViews').SavedAccountView[]}, {views:import('../../../shared/accountViews').SavedAccountView[];version:number}>;
