@@ -168,3 +168,27 @@ it.each([false,true])('handles a delayed carrier default without overwriting a m
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
   expect(h.create).toHaveBeenCalledWith(expect.objectContaining({carrierId:'market',commissionPct:manual?7:15,premium:1000}));
 });
+
+it('shows D&O fields only when selected and saves their reviewed values', async () => {
+  h.create.mockResolvedValue({ data: {} });
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  expect(screen.queryByLabelText('D&O limit')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Each occurrence ($)')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('D&O', { exact: true }));
+  fireEvent.change(screen.getByLabelText('D&O limit'), { target: { value: '$1,000,000' } });
+  expect(screen.queryByLabelText('Blanket limit ($)')).not.toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save quote' })));
+  expect(JSON.parse(h.create.mock.calls[0][0].coverageDetails).terms.directors.limit).toBe('$1,000,000');
+});
+
+it('requires retained revision terms to be reviewed before marking the offer quoted', async () => {
+  h.update.mockResolvedValue({ data: {} });
+  const existing = { id: 'revised', status: 'DRAFT', coverageReviewRequired: true } as import('../lib/client').Quote;
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={existing} onSaved={() => {}} onCancel={() => {}} />);
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'QUOTED' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(h.update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('I reviewed the retained terms against the revised offer.'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
+  expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'QUOTED', coverageReviewRequired: false }));
+});

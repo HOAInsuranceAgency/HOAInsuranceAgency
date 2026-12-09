@@ -1,7 +1,9 @@
+import { formatUsdCents } from './money';
 import { authorizedQuoteTerms } from './quoteAuthorization';
 import { validCalendarDate } from './renewalPolicy';
 import { brokerFeeCents } from './brokerFees';
-import { normalizeClientConditions, passThroughTotalCents } from './passThroughCharges';
+import { clientChargeTotals } from './clientCharges';
+import { normalizeClientConditions, normalizePassThroughCharges } from './passThroughCharges';
 
 export interface PackageQuote {
   id: string;
@@ -19,6 +21,8 @@ export interface PackageQuote {
   carrierBillToAgency?: boolean | null;
   passThroughCharges?: unknown;
   clientConditions?: string | null;
+  coverageDetails?: unknown;
+  coverageReviewRequired?: boolean | null;
   billType?: string | null;
   effectiveDate?: string | null;
   expirationDate?: string | null;
@@ -41,13 +45,7 @@ export interface CommercialPlan {
   selectedTerms?: Record<string, string>;
   selectedAt?: string;
 }
-export const formatCommission = (cents: number) =>
-  new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: cents % 100 ? 2 : 0,
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
+export const formatCommission = (cents: number) => formatUsdCents(cents, 'optionalCents');
 export const emptyCommercialPlan = (accountId: string): CommercialPlan => ({
   accountId,
   version: 0,
@@ -79,11 +77,17 @@ export const commissionCents = (q: PackageQuote): number | null => {
   const cents = Math.round(q.premium * q.commissionPct);
   return Number.isSafeInteger(cents) ? cents : null;
 };
+// Only this explicit legacy name is equivalent. Do not equate broad coverage
+// groups (for example umbrella and excess) or infer coverage from partial text.
+const coverageKey = (line: string) => {
+  const key = line.trim().toLowerCase();
+  return key === 'commercial property' ? 'property' : key;
+};
 const linesOf = (lines: (string | null)[] | null | undefined) => [
   ...new Set(
     (lines ?? [])
       .filter((v): v is string => !!v)
-      .map((v) => v.trim().toLowerCase())
+      .map(coverageKey)
       .filter(Boolean),
   ),
 ];
@@ -98,6 +102,7 @@ export function packageAssessment(
     quotes.find((q) => q.id === id && q.accountId === plan.accountId),
   );
   const problems: string[] = [];
+  if (selected.some(q => q?.coverageReviewRequired)) problems.push('Review retained terms against the revised carrier quote');
   if (!plan.requiredLines.length) problems.push('Choose the coverages needed');
   if (!selected.length) problems.push('Choose quotes for this option');
   if (new Set(option.quoteIds).size !== option.quoteIds.length)
@@ -134,35 +139,33 @@ export function packageAssessment(
     problems.push('Renewal quotes belong in renewal work');
   const included = new Set(valid.flatMap((q) => linesOf(q.lines)));
   const missing = plan.requiredLines.filter(
-    (line) => !included.has(line.trim().toLowerCase()),
+    (line) => !included.has(coverageKey(line)),
   );
   if (missing.length) problems.push(`Missing ${missing.join(', ')}`);
   if (valid.some((q) => !linesOf(q.lines).length))
     problems.push('Record each quote’s coverages');
-  if (valid.some((q) => commissionCents(q) == null))
-    problems.push('Commission information is missing');
-  const fees = valid.map(q => {
-    try { return brokerFeeCents(q.brokerFee); }
-    catch { problems.push('Check the broker fee amounts'); return 0; }
+  const commissionReady = valid.every(q => commissionCents(q) != null);
+  const internalFlags = commissionReady ? [] : ['Commission setup pending'];
+  if (valid.some(q => q.premium == null || !Number.isFinite(q.premium) || q.premium <= 0))
+    problems.push('Record a positive quoted premium');
+  const chargeSources = valid.map(q => {
+    let fee = 0, passThroughCharges;
+    try { fee = brokerFeeCents(q.brokerFee); }
+    catch { problems.push('Check the broker fee amounts'); }
+    try { normalizeClientConditions(q.clientConditions); passThroughCharges = normalizePassThroughCharges(q.passThroughCharges); }
+    catch { problems.push('Review the pass-through charges and client conditions'); }
+    return { premium: q.premium, brokerFee: fee / 100, passThroughCharges };
   });
-  const feeTotal = fees.reduce((sum, fee) => sum + fee, 0);
-  const passThroughTotal = valid.reduce((sum, q) => {
-    try { normalizeClientConditions(q.clientConditions); return sum + passThroughTotalCents(q.passThroughCharges); }
-    catch { problems.push('Review the pass-through charges and client conditions'); return sum; }
-  }, 0);
+  let charges = clientChargeTotals([]);
+  try { charges = clientChargeTotals(chargeSources); }
+  catch { problems.push('Check the recorded amounts'); }
   if (valid.some(q => (q.brokerFee ?? 0) > 0 && q.billType !== 'AGENCY'))
     problems.push('Broker fees require agency billing.');
-  const premiumTotal = valid.reduce((sum, q) => sum + Math.round((q.premium ?? 0) * 100), 0);
   if (
-    !Number.isSafeInteger(
-      valid.reduce((sum, q) => sum + Math.round((q.premium ?? 0) * 100), 0),
-    ) ||
     !Number.isSafeInteger(
       valid.reduce((sum, q) => sum + (commissionCents(q) ?? 0), 0),
     )
   )
-    problems.push('Check the recorded amounts');
-  if (!Number.isSafeInteger(feeTotal) || !Number.isSafeInteger(premiumTotal + feeTotal + passThroughTotal))
     problems.push('Check the recorded amounts');
   if (
     requireReview &&
@@ -177,18 +180,17 @@ export function packageAssessment(
   return {
     problems: [...new Set(problems)],
     complete: problems.length === 0,
-    premiumCents: premiumTotal,
-    brokerFeeCents: feeTotal,
-    passThroughCents: passThroughTotal,
-    clientTotalCents: premiumTotal + feeTotal + passThroughTotal,
-    agencyRevenueCents: valid.reduce((sum, q) => sum + (commissionCents(q) ?? 0), 0) + feeTotal,
-    commissionCents: valid.reduce(
+    commissionReady,
+    internalFlags,
+    ...charges,
+    agencyRevenueCents: commissionReady ? valid.reduce((sum, q) => sum + (commissionCents(q) ?? 0), 0) + charges.brokerFeeCents : null,
+    commissionCents: commissionReady ? valid.reduce(
       (sum, q) => sum + (commissionCents(q) ?? 0),
       0,
-    ),
-    pendingCents: valid
+    ) : null,
+    pendingCents: commissionReady ? valid
       .filter((q) => q.status !== 'BOUND')
-      .reduce((sum, q) => sum + (commissionCents(q) ?? 0), 0),
+      .reduce((sum, q) => sum + (commissionCents(q) ?? 0), 0) : null,
     boundCount,
     quoteCount: option.quoteIds.length,
     // Overlap can be legitimate (layers / different limits). It requires the
@@ -223,6 +225,8 @@ export function pendingCommission(
       label:
         !selected?.complete || !currentSelection
           ? 'Selected package needs review'
+          : !selected.commissionReady
+            ? 'Commission setup pending'
           : selected.boundCount === selected.quoteCount
             ? 'Fully bound'
             : selected.boundCount
@@ -232,17 +236,24 @@ export function pendingCommission(
       unfinished: !!selected && selected.boundCount < selected.quoteCount,
     };
   }
+  // An unpriced alternative may earn less than the known alternatives. Do not
+  // claim a lowest complete-package forecast until all complete options are priced.
+  if (options.some(o => o.complete && o.boundCount === 0 && !o.commissionReady)) return {
+    cents: null, label: 'Commission setup pending', optionId: undefined, unfinished: false,
+  };
   const ready = options
-    .filter((o) => o.complete && o.boundCount === 0)
+    .filter((o) => o.complete && o.boundCount === 0 && o.commissionReady)
     .sort(
       (a, b) =>
-        a.commissionCents - b.commissionCents ||
+        (a.commissionCents ?? 0) - (b.commissionCents ?? 0) ||
         a.option.id.localeCompare(b.option.id),
     );
   return {
     cents: ready[0]?.commissionCents ?? null,
     label: ready.length
       ? 'Lowest complete package'
+      : options.some(o => o.complete && !o.commissionReady)
+        ? 'Commission setup pending'
       : plan.options.length
         ? 'Incomplete package'
         : 'No package options',

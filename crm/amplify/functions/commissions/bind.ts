@@ -59,6 +59,7 @@ export async function bindPolicy(event: Event, input: Data) {
     if (previous.brokerFeeCents && !previous.ipfsCollectionRef) await reconcileQuotePayments(quoteId);
     return { policy, account, replayed: true };
   }
+  if (quote.coverageReviewRequired === true) throw new Error('Review the retained terms before binding this revised quote.');
   if (!['DRAFT', 'SUBMITTED', 'QUOTED', 'PRESENTED'].includes(String(quote.status)))
     throw new Error('This quote is no longer open. Refresh before binding.');
   if (input.terms !== packageTerms(quote as unknown as PackageQuote))
@@ -217,6 +218,7 @@ export async function bindPolicy(event: Event, input: Data) {
     'glProductsCompletedOps',
     'glClaimsMade',
     'glAggregateAppliesTo',
+    'coverageDetails',
     'perOccurrenceDeductible',
     'perUnitDeductible',
     'blanketLimit',

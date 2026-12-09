@@ -70,6 +70,9 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       return { ok: true, ...await relationshipOperation(op!, input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request) };
     }
     const requireAdmin = () => { if (!admin) throw new Error("Only an admin can change integration or team settings"); };
+    if (op === 'quoteExtractionSource') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionSource(input)};
+    if (op === 'quoteExtractionHistory') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionHistory(input)};
+    if (op === 'quoteExtraction' || op === 'confirmQuoteExtraction') return {ok:true,...await (await import('./quoteExtraction')).quoteExtractionOperation(op,input,actor)};
     if (op === 'carrierWork' || op === 'updateCarrierWork') {
       return { ok: true, ...await (await import('./carrierWork')).carrierWorkOperation(op, input, actor) };
     }

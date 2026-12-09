@@ -104,3 +104,9 @@ it('shows distinct payment instructions for IPFS, carrier and agency policies in
   const { all } = await contents((await createBusinessProposalPdf(input)).bytes);
   for (const expected of ['Pay IPFS', 'full $250.00 broker fee is financed', 'Pay the carrier directly', 'Agency billed - pay HOA Insurance Agency', 'broker fee is due in full']) expect(all).toContain(expected);
 });
+
+it('renders expanded coverage and exclusions without internal source references',async()=>{
+ const input=fixture();input.quotes[0].coverageDetails={quoteReference:'CARRIER-2027',program:'',revisionDate:'',terms:{directors:{limit:'$2,000,000 each claim'}},endorsements:[{title:'Water exclusion',form:'EX-1',edition:'2027',status:'EXCLUDED',explanation:'Recorded exclusion'}],requirements:[]};
+ const rendered=await contents((await createBusinessProposalPdf(input)).bytes);
+ for(const value of ['CARRIER-2027','$2,000,000 each claim','Water exclusion','Excluded','Recorded exclusion'])expect(rendered.all).toContain(value);
+});

@@ -180,3 +180,11 @@ it('preserves a legacy package approval when optional packet fields are saved em
   await projectAccount('a', today, at);
   expect(snapshot().item.forecast).toMatchObject({ cents: 10000, label: 'Lowest complete package' });
 });
+
+it('retains expanded terms and outstanding review flags in compact account reads', async () => {
+  const quote = { id: 'expanded', accountId: 'a', status: 'QUOTED', coverageDetails: JSON.stringify({ version: 1, terms: { property: { windHail: '2%' } } }), coverageReviewRequired: true };
+  h.records.set('quotes|expanded', quote);
+  const source = await readProjectionSource('a');
+  expect(source.quotes[0]).toMatchObject(quote);
+  expect(packageTerms(source.quotes[0] as never)).toBe(packageTerms(quote));
+});

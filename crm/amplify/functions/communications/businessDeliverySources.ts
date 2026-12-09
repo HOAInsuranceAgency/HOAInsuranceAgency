@@ -1,3 +1,4 @@
+import { publicCoverageDetails } from '../../../../shared/coverageDetails';
 import { ipfsOfferGroups } from '../../../../shared/ipfsAgreementAllocation';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
 import type { Schema } from '../../data/resource';
@@ -45,7 +46,7 @@ function version(model: SourceVersion['model'], record: { id: string; updatedAt:
 const publicFields = ['perOccurrenceDeductible', 'perUnitDeductible', 'blanketLimit', 'coinsurancePct', 'replacementCostType', 'glEachOccurrence', 'glDamageToRentedPremises', 'glMedicalExpense', 'glPersonalAdvInjury', 'glGeneralAggregate', 'glProductsCompletedOps', 'glClaimsMade', 'glAggregateAppliesTo', 'minimumEarnedPremiumPct'] as const;
 // Include private review inputs only in the server-side terms comparison, never
 // in public output. Fetching a partial review input would invalidate its fence.
-const quoteSourceFields = ['id', 'accountId', 'carrierId', 'status', 'premium', 'brokerFee', 'ipfsRegisteredPolicyId', 'ipfsAmountFinanced', 'ipfsPriorBrokerFees', 'ipfsQuoteRef', 'clientBillingSelected', 'carrierBillToAgency', 'passThroughCharges', 'clientConditions', 'billType', 'commissionPct', 'lines', 'effectiveDate', 'expirationDate', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'updatedAt', ...publicFields] as const;
+const quoteSourceFields = ['id', 'accountId', 'carrierId', 'status', 'premium', 'brokerFee', 'ipfsRegisteredPolicyId', 'ipfsAmountFinanced', 'ipfsPriorBrokerFees', 'ipfsQuoteRef', 'clientBillingSelected', 'carrierBillToAgency', 'passThroughCharges', 'clientConditions', 'billType', 'commissionPct', 'lines', 'effectiveDate', 'expirationDate', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'coverageDetails', 'coverageReviewRequired', 'updatedAt', ...publicFields] as const;
 async function sourceReads<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   // Bounded batches retain input order regardless of request completion order.
@@ -93,7 +94,7 @@ export async function loadDeliverySource(input: BusinessDeliverySelection): Prom
       versions.push(version('QUOTE', q), version('CARRIER', carrier));
       quoteTerms[q.id] = packageTerms(q);
       if (q.ipfsQuoteRef) ipfsQuoteRefs[q.id] = q.ipfsQuoteRef;
-      const publicQuote: PublicProposalQuote = { id: q.id, carrierName: carrier.name, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
+      const publicQuote: PublicProposalQuote = { coverageDetails: publicCoverageDetails(q.coverageDetails), id: q.id, carrierName: carrier.name, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
         ...(q.ipfsAmountFinanced != null ? { ipfsAmountFinanced: q.ipfsAmountFinanced } : {}),
         ...(q.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: q.ipfsPriorBrokerFees } : {}),
         passThroughCharges: normalizePassThroughCharges(q.passThroughCharges), clientConditions: q.clientConditions,

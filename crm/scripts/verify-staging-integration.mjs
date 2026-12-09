@@ -15,6 +15,7 @@ const commands = [
   ['scripts/build-front-sidebar.mjs'],
   ['node_modules/vite/bin/vite.js', 'build', '--config', 'scripts/lead-list-preview/vite.config.ts', '--outDir', '../../.staging-list-preview'],
   ['node_modules/vite/bin/vite.js', 'build', '--config', 'scripts/lead-record-preview/vite.config.ts', '--outDir', '../../.staging-record-preview'],
+  ['node_modules/vite/bin/vite.js', 'build', '--config', 'scripts/quotes-preview/vite.config.ts', '--outDir', '../../.staging-quotes-preview'],
   ['--import', 'tsx', 'scripts/synth-check.ts'],
 ];
 if (process.argv.slice(2).length) throw new Error('Unexpected verification argument.');

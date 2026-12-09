@@ -173,6 +173,7 @@ describe('scoped quote terms and states', () => {
       brokerFee, billType: 'AGENCY', passThroughCharges: JSON.stringify([{ id: 'rt', kind: 'WHOLESALER_FEE', description: 'Supplier fee', amountCents: 25000 }]),
       clientConditions: 'Signed statement of values required.',
       offerExpiresAt: '2026-10-01', renewalPolicyId: 'p1', notes: 'Quote note',
+      coverageDetails: JSON.stringify({ version: 1, terms: { property: { windHail: '2%' } } }), coverageReviewRequired: false,
       bindAuthorizedTerms: 'Large signed snapshot', lastWriteBy: 'private-user',
     };
     send.mockImplementation(async command => {
@@ -187,6 +188,7 @@ describe('scoped quote terms and states', () => {
     const plan = { ...emptyCommercialPlan('a1'), requiredLines: ['Property'], selectedOptionId: 'o', selectedTerms: option.reviewed.terms, options: [option] };
     expect(pendingCommission(plan, [projectedBusiness], '2026-09-30').cents).toBe(9600);
     for (const field of ['brokerFee', 'billType', 'passThroughCharges', 'clientConditions']) expect(send.mock.calls[0][0].input.Statement).toContain(`"${field}"`);
+    expect(page.items[0]).toMatchObject({ coverageDetails: quote.coverageDetails, coverageReviewRequired: false });
     expect(page.items[0]).not.toHaveProperty('bindAuthorizedTerms');
     expect(page.items[0]).not.toHaveProperty('lastWriteBy');
     expect(send.mock.calls[0][0].input.Limit).toBe(20);

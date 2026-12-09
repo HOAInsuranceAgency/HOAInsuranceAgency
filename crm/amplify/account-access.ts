@@ -1,4 +1,5 @@
-import { installQuoteFinancialStage, QUOTE_FINANCIAL_RESPONSE, QUOTE_REGISTRATION_FENCE } from "./quote-financial-pipeline";
+import { installQuoteDeleteStage, QUOTE_DELETE_RESPONSE } from './quote-delete-pipeline';
+import { installQuoteFinancialStage, QUOTE_FINANCIAL_RESPONSE } from "./quote-financial-pipeline";
 import { readFileSync } from "node:fs";
 import { Asset } from "aws-cdk-lib/aws-s3-assets";
 import { Stack, CfnResource, AssetStaging } from "aws-cdk-lib";
@@ -112,8 +113,8 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     const listAdminBypass = administratorListBypassTemplate(model);
     const fn = new CfnFunctionConfiguration(api, `Access_${key}`, {
       apiId: api.apiId, name: `access_${key}`, dataSourceName: source.name, functionVersion: "2018-05-29",
-      requestMappingTemplate: `#if($util.authType() == "IAM Authorization")\n#if(!$util.isNull($ctx.identity.cognitoIdentityId))\n$util.unauthorized()\n#end\n#return($ctx.prev.result)\n#end\n${mode === "list" ? listAdminBypass : mode === "read" ? '#if(!$util.isNull($ctx.stash.assignmentList))\n#return($ctx.prev.result)\n#end\n' : ''}{"version":"2018-05-29","operation":"Invoke","payload":{"mode":"${mode}","model":"${model}","field":$util.toJson($ctx.info.fieldName),"operation":"${operation}","identity":$util.toJson($ctx.identity),"request":$util.toJson($ctx.request),"arguments":$util.toJson($ctx.arguments),"previous":$util.toJson($ctx.prev.result)${mode === "quote-financial" ? ',"nativeConditions":$util.toJson($ctx.stash.conditions),"nativeAuthFilter":$util.toJson($ctx.stash.authFilter)' : ''}}}`,
-      responseMappingTemplate: `#if($ctx.error)\n$util.error($ctx.error.message, $ctx.error.type)\n#end\n${mode === "write" && model === "Quote" && operation === "delete" ? QUOTE_REGISTRATION_FENCE : ''}${mode === "list" ? '$util.qr($ctx.stash.put("assignmentList", $ctx.result))\n' : ''}${mode === "quote-financial" ? QUOTE_FINANCIAL_RESPONSE : '$util.toJson($ctx.result)'}`,
+      requestMappingTemplate: `#if($util.authType() == "IAM Authorization")\n#if(!$util.isNull($ctx.identity.cognitoIdentityId))\n$util.unauthorized()\n#end\n#return($ctx.prev.result)\n#end\n${mode === "list" ? listAdminBypass : mode === "read" ? '#if(!$util.isNull($ctx.stash.assignmentList))\n#return($ctx.prev.result)\n#end\n' : ''}{"version":"2018-05-29","operation":"Invoke","payload":{"mode":"${mode}","model":"${model}","field":$util.toJson($ctx.info.fieldName),"operation":"${operation}","identity":$util.toJson($ctx.identity),"request":$util.toJson($ctx.request),"arguments":$util.toJson($ctx.arguments),"previous":$util.toJson($ctx.prev.result)${(mode === "quote-financial" || mode === "quote-delete") ? ',"nativeConditions":$util.toJson($ctx.stash.conditions),"nativeAuthFilter":$util.toJson($ctx.stash.authFilter)' : ''}}}`,
+      responseMappingTemplate: `#if($ctx.error)\n$util.error($ctx.error.message, $ctx.error.type)\n#end\n${mode === "list" ? '$util.qr($ctx.stash.put("assignmentList", $ctx.result))\n' : ''}${mode === "quote-delete" ? QUOTE_DELETE_RESPONSE : mode === "quote-financial" ? QUOTE_FINANCIAL_RESPONSE : '$util.toJson($ctx.result)'}`,
     });
     // CDK's diagnostic construct paths duplicate these already descriptive
     // access_* names. Omit only that metadata to keep the staging data template
@@ -154,9 +155,9 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
         if (!operation) throw new Error(`Unclassified model mutation: ${field}`);
         if (ADMIN_MODEL_OPERATIONS[model]?.includes(operation)) extend(resolver, [makeGuard("admin", "")], []);
         if (scoped || model === "UserProfile") extend(resolver, [makeGuard("write", model, operation)], []);
-        if (model === "Quote" && operation === "update") {
+        if (model === "Quote" && (operation === "update" || operation === "delete")) {
           const pipeline = resolver.pipelineConfig as CfnResolver.PipelineConfigProperty;
-          const data = Object.values(resources.cfnFunctionConfigurations).find(fn => pipeline.functions?.includes(fn.attrFunctionId) && fn.name === 'MutationUpdateQuoteDataResolverFn');
+          const data = Object.values(resources.cfnFunctionConfigurations).find(fn => pipeline.functions?.includes(fn.attrFunctionId) && fn.name === `Mutation${field[0].toUpperCase()}${field.slice(1)}DataResolverFn`);
           if (!data) throw new Error('Missing native Quote update data stage');
           let template = data.requestMappingTemplate;
           if (data.requestMappingTemplateS3Location) {
@@ -166,7 +167,8 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
             template = readFileSync((asset.node.findChild('Stage') as AssetStaging).absoluteStagedPath, 'utf8');
           }
           if (!template) throw new Error('Empty native Quote update request template');
-          installQuoteFinancialStage(resolver, data, template, makeGuard('quote-financial', 'Quote', 'update'));
+          if (operation === 'delete') installQuoteDeleteStage(resolver, data, template, makeGuard('quote-delete', 'Quote', 'delete'));
+          else installQuoteFinancialStage(resolver, data, template, makeGuard('quote-financial', 'Quote', 'update'));
         }
       } else if (scoped) {
         if (ADMIN_MODEL_OPERATIONS[model]?.includes("read")) extend(resolver, [makeGuard("admin", "")], []);

@@ -1,0 +1,11 @@
+.coverage-entry-section{border:1px solid var(--border);border-radius:8px;margin:12px 0;background:var(--panel,#fff)}.coverage-entry-section>summary{padding:14px 16px;font-weight:600;font-size:14px;cursor:pointer}.coverage-entry-section>.form-grid{padding:0 16px 16px}.coverage-entry-section>.suggested-carriers{border:0;margin:0}
+.quote-pdf-review{display:grid;grid-template-columns:minmax(350px,1fr) minmax(350px,1fr);gap:22px;align-items:start}.quote-pdf-review .proposal-pdf-stage{position:sticky;top:0}.quote-review-lines{display:flex;flex-wrap:wrap;gap:8px 14px;margin:16px 0}.quote-review-lines label{display:flex;align-items:center;gap:6px;font-size:12px}.quote-review-lines input{width:auto}.quote-extraction-fields{display:grid;grid-template-columns:1fr 1fr;gap:16px}.quote-source-evidence{font-size:11px;line-height:1.5;border-left:2px solid #d3ac5a;padding-left:9px;margin-top:6px}.quote-source-evidence span,.quote-source-evidence small{display:block;color:var(--muted)}
+@media(max-width:900px){.quote-pdf-review{grid-template-columns:1fr}.quote-pdf-review .proposal-pdf-stage{position:static}}
+.pdf-preview{width:100%;min-width:0}
+.pdf-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px;border-bottom:1px solid var(--border);font-size:12px;background:var(--surface,#fff)}
+.pdf-preview-page{width:100%;min-height:320px;overflow:auto;text-align:center;padding:12px 0;box-sizing:border-box;background:#e7ebf0}
+.pdf-preview-page canvas{display:block;margin:auto;max-width:100%;background:white;box-shadow:0 2px 12px #1429461a}
+.pdf-preview-text{padding:10px;font-size:12px}.pdf-preview-text p{white-space:pre-wrap;line-height:1.6}
+.quote-import-workspace>.toolbar{align-items:flex-end}.quote-import-workspace>.toolbar>.field{flex:1;max-width:700px}
+
+.quote-review-modal{width:min(1500px,96vw);height:90vh}.quote-review-modal .preview-body{display:block;overflow:auto;min-height:0}.quote-review-source{border:1px solid var(--border);border-radius:8px;overflow:hidden}.quote-review-attestation{display:flex;gap:10px;align-items:flex-start}.quote-reference-label{display:block;font-size:11px;color:var(--muted);margin-top:4px}
