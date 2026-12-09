@@ -26,3 +26,8 @@ it('runs the frontend release fail-closed command contracts in repository CI', (
   expect(() => execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../../../scripts/crm-hosting-release.test.mjs', import.meta.url))],
     { encoding: 'utf8', stdio: 'pipe' })).not.toThrow();
 });
+
+it('runs the staging-only commission source and email safeguard contracts', () => {
+  expect(() => execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../../../scripts/commission-scoped-release.test.mjs', import.meta.url))],
+    { encoding: 'utf8', stdio: 'pipe' })).not.toThrow();
+});

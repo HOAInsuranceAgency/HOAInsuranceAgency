@@ -45,10 +45,10 @@ applications:
           commands:
             - |
               set -euo pipefail
-              if [ "${HOA_CRM_FRONTEND_ONLY_RELEASE+x}" = x ]; then
+              if [ "${HOA_CRM_FRONTEND_ONLY_RELEASE+x}" = x ] || [ "${HOA_CRM_SCOPED_RELEASE+x}" = x ]; then
                 node --input-type=module <<'NODE'
               import {execFileSync} from 'node:child_process';
-              const p=JSON.parse(process.env.HOA_CRM_FRONTEND_ONLY_RELEASE);
+              const p=JSON.parse(process.env.HOA_CRM_SCOPED_RELEASE??process.env.HOA_CRM_FRONTEND_ONLY_RELEASE);
               const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
               if(Date.parse(p.expiresAt)<=Date.now()||git('rev-parse','HEAD')!==p.sourceCommit||git('rev-parse','HEAD^{tree}')!==p.sourceTree||git('status','--porcelain','--untracked-files=no')) throw Error('Frontend release source drifted.');
               NODE

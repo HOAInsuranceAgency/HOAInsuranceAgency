@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {buildScopedCommissionRelease} from './build-commission-scoped-release.mjs';
 
 // Loaded before a pinned checkout, using builtins only. Repository amplify.yml
 // takes precedence over Amplify's API buildSpec setting.
@@ -19,6 +20,7 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
   execFileSync(command, args, { stdio: capture ? "pipe" : "inherit", encoding: "utf8" }),
   read = path => JSON.parse(readFileSync(path, "utf8")), log = value => console.log(JSON.stringify(value)),
   now = Date.now } = {}) {
+  if(Object.hasOwn(env,'HOA_CRM_SCOPED_RELEASE'))return buildScopedCommissionRelease({env,run,read,log,now});
   if (!Object.hasOwn(env, overrideKey)) {
     run("node", ["scripts/assert-migration-destination.mjs"]);
     run("npm", ["ci", "--cache", ".npm", "--prefer-offline"]);
