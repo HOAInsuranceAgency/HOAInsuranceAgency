@@ -1,4 +1,5 @@
-import CommissionPlanSettings from './CommissionPlanSettings';
+import {AssignmentForm} from './CommissionPlanSettings';
+import {CommissionSetupReviewContext,CommissionSetupRequirementsContext,useCommissionSetupReview} from '../lib/commissionSetupReview';
 import { useEffect,useRef,useState,type ReactNode } from "react";
 import type {
 CommissionAccount,
@@ -209,6 +210,7 @@ function PolicyTrackingForm({
   reloadContext: () => Promise<void>;
   denied: (e: unknown) => void;
 }) {
+  const setupReview=useCommissionSetupReview();
   const [draft, setDraft] = useState({
     producerId: c.suggestedProducerId,
     boundOn: c.boundOn,
@@ -241,6 +243,10 @@ function PolicyTrackingForm({
     { clearDataOnError: () => true },
   );
   const plan = data.plans.find((p) => p.producerId === draft.producerId);
+  const rateDate=draft.transaction==='NEW'?draft.boundOn:draft.effectiveDate;
+  const earliest=plan?.terms[0],cutoff=earliest?.accountBoundFrom??plan?.accountBoundFrom;
+  const planCoversDate=plan?.terms.some(t=>t.from<=rateDate&&(!t.to||t.to>=rateDate))||
+    !!(earliest&&cutoff&&c.classification?.firstBoundOn&&c.classification.firstBoundOn<cutoff&&rateDate<cutoff&&earliest.from<=cutoff&&(!earliest.to||earliest.to>=cutoff));
   const field = (key: keyof typeof draft, label: string, type = "text") => (
     <label className="field" key={key}>
       {label}
@@ -263,7 +269,7 @@ function PolicyTrackingForm({
     </label>
   );
   return (
-    <div>
+    <CommissionSetupRequirementsContext.Provider value={{boundOn:draft.boundOn,rateDate}}><CommissionSetupReviewContext.Provider value={setupReview}><div>
       <div className="commission-notice">
         <strong>{c.accountName}</strong>
         <p className="small">
@@ -284,27 +290,19 @@ function PolicyTrackingForm({
       </div>}
       <CommissionPanel open={historyNeedsReview || historyError} title="Account eligibility & first bind history"
         hint={c.classification?.firstBoundOn ? 'Saved first bind: ' + c.classification.firstBoundOn : 'Confirm prior account history here, then continue with this policy'}>
-        {renderAccountSetup(c.accountId, async () => {
+        <CommissionSetupReviewContext.Provider value={historyNeedsReview||historyError?setupReview:null}>{renderAccountSetup(c.accountId, async () => {
           setConfirmed(false);
           setError('');
           await reloadContext();
           await refresh();
-        })}
+        })}</CommissionSetupReviewContext.Provider>
       </CommissionPanel>
-      {!plan && team.data && (
+      {!planCoversDate && (
         <CommissionPanel
-          title="Assign the missing employee plan"
+          title="Assign the missing employee plan" open
           hint="Saved plan rates will be reused"
         >
-          <CommissionPlanSettings
-            definitions={data.planDefinitions ?? []}
-            plans={data.plans}
-            team={team.data.team.filter(
-              (p) => !draft.producerId || p.userId === draft.producerId,
-            )}
-            refresh={refresh}
-            denied={denied}
-          />
+          {draft.producerId?<AssignmentForm key={draft.producerId} plan={plan} producerId={draft.producerId} name={team.data?.team.find(p=>p.userId===draft.producerId)?.name||plan?.name||draft.producerId} definitions={data.planDefinitions??[]} refresh={refresh} denied={denied}/>:<p>Choose the original producer below to show the applicable agreement options here.</p>}
         </CommissionPanel>
       )}
       <form
@@ -316,6 +314,7 @@ function PolicyTrackingForm({
           setError("");
           void (async () => {
             try {
+              await setupReview.run();
               await commissionAction("adoptPolicy", {
                 policyId,
                 ...draft,
@@ -327,7 +326,7 @@ function PolicyTrackingForm({
                   " as of " +
                   c.updatedAt +
                   " and the attached carrier statement.",
-                confirmed,
+                confirmed: true,
               });
               markClean();
               await refresh();
@@ -417,20 +416,12 @@ function PolicyTrackingForm({
             />{" "}
             Correct existing policy details
           </label>
-          <label className="commission-check">
-            <Input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(e) => setConfirmed(e.target.checked)}
-            />{" "}
-            I verified the original producer, transaction and policy terms
-            against source records.
-          </label>
+          <p>Confirm the displayed account history, original producer, agreement and policy terms together. Any completed setup is saved if a later step needs correction.</p>
           <Button
             variant="primary"
-            disabled={!confirmed || !plan || historyNeedsReview || historyError}
+            disabled={!draft.producerId || busy || !team.data}
           >
-            Save tracking & use policy
+            Confirm facts & use policy
           </Button>
         </fieldset>
         {error && (
@@ -439,6 +430,6 @@ function PolicyTrackingForm({
           </p>
         )}
       </form>
-    </div>
+    </div></CommissionSetupReviewContext.Provider></CommissionSetupRequirementsContext.Provider>
   );
 }

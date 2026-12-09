@@ -1,6 +1,7 @@
 import CommissionReferenceField from './CommissionReferenceField';
+import {CommissionSetupRequirementsContext,useCommissionSetupStep} from '../lib/commissionSetupReview';
 import { useLiveUpdateBlock } from '../lib/useLiveUpdates';
-import { useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
+import { useContext,useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
 import { decimal,type CommissionPlan,type CommissionPlanDefinition } from '../../../shared/commissions';
 import { isAuthorizationError } from '../../../shared/authorizationError';
 import { useCommissionUnsavedChanges as useUnsavedChanges } from '../lib/commissionEditProtection';
@@ -13,15 +14,17 @@ import { Select } from './ui/Select';
 import { Table } from './ui/Table';
 
 type Actions = { refresh: () => Promise<void>; denied: (error: unknown) => void; dirty?: (dirty: boolean) => void };
-function Form({ children, label, save, refresh, denied }: Actions & { children: ReactNode; label: string; save: () => Promise<unknown> }) {
+function Form({ children, label, save, refresh, denied,disabled=false }: Actions & { children: ReactNode; label: string; save: () => Promise<unknown>;disabled?:boolean }) {
+  const form=useRef<HTMLFormElement>(null);
+  const {deferred,locked}=useCommissionSetupStep(label,save,form,disabled);
   const lock = useRef(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   useLiveUpdateBlock(busy, 'write');
   async function submit(e: FormEvent) {
-    e.preventDefault(); if (lock.current) return; lock.current = true; setBusy(true); setError('');
+    e.preventDefault(); if (lock.current||deferred) return; lock.current = true; setBusy(true); setError('');
     try { await save(); await refresh(); } catch (error) { setError(error instanceof Error ? error.message : 'Could not save commission settings.'); if (isAuthorizationError(error)) denied(error); }
     finally { lock.current = false; setBusy(false); }
   }
-  return <form className="commission-setting-form" onSubmit={e => void submit(e)}><fieldset disabled={busy}><div className="commission-form-body">{children}</div><div className="form-actions"><Button variant="primary" type="submit">{busy ? 'Saving...' : label}</Button></div></fieldset>{error && <p className="error-text" role="alert">{error}</p>}</form>;
+  return <form ref={form} className="commission-setting-form" onSubmit={e => void submit(e)}><fieldset disabled={busy||locked}><div className="commission-form-body">{children}</div><div className="form-actions" hidden={deferred}><Button variant="primary" type="submit">{busy ? 'Saving...' : label}</Button></div>{deferred&&<p>This assignment is included in the policy confirmation below.</p>}</fieldset>{error && <p className="error-text" role="alert">{error}</p>}</form>;
 }
 function LabeledInput({ label, value, set, type = 'text', required = true }: { label: string; value: string; set: (value: string) => void; type?: string; required?: boolean }) {
   return <label className="field">{label}<Input type={type} required={required} value={value} onChange={e => set(e.target.value)} /></label>;
@@ -88,7 +91,8 @@ function DefinitionForm({ definition: d, selected, ...actions }: Actions & { def
     {d && <label className="commission-check"><Input type="checkbox" checked={draft.archived} onChange={e => update({ archived: e.target.checked })} /> Archive plan for new assignments (existing assignments remain valid)</label>}
   </Form>;
 }
-function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Actions & { plan?: CommissionPlan; producerId: string; name: string; definitions: CommissionPlanDefinition[] }) {
+export function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Actions & { plan?: CommissionPlan; producerId: string; name: string; definitions: CommissionPlanDefinition[] }) {
+  const requirements=useContext(CommissionSetupRequirementsContext);
   const blank = () => ({ id: crypto.randomUUID() as string, planId: '', planVersion: 0, from: '', to: '', agreement: '', accountBoundFrom: '', receiptsFrom: '', notes: '' });
   const [initial] = useState(() => plan?.terms.map((t, i) => ({ id: t.assignment?.id ?? `legacy:${i}`, planId: t.assignment?.planId ?? '', planVersion: t.assignment?.planVersion ?? 0, from: t.from, to: t.to ?? '', agreement: t.agreement, accountBoundFrom: t.accountBoundFrom ?? plan.accountBoundFrom ?? '', receiptsFrom: t.receiptsFrom ?? plan.receiptsFrom ?? '', notes: t.assignment?.notes ?? '' })) ?? [blank()]);
   const [rows, setRows] = useState(initial), [saved, setSaved] = useState(false);
@@ -96,7 +100,9 @@ function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Act
   useUnsavedChanges(changed);
   useEffect(() => { actions.dirty?.(changed); }, [changed, actions.dirty]);
   const update = (index: number, patch: Partial<typeof rows[number]>) => { setSaved(false); setRows(all => all.map((r, i) => i === index ? { ...r, ...patch } : r)); };
-  return <Form {...actions} label="Save producer assignments" save={async () => { await commissionAction('savePlanAssignments', { producerId, name, version: plan?.version ?? 0, assignments: rows }); setSaved(true); }}>
+  const missingCoverage=!!requirements&&!rows.some(r=>r.from&&r.from<=requirements.rateDate&&(!r.to||r.to>=requirements.rateDate));
+  return <Form {...actions} disabled={missingCoverage} label="Save producer assignments" save={async () => { await commissionAction('savePlanAssignments', { producerId, name, version: plan?.version ?? 0, assignments: rows }); setSaved(true); }}>
+    {missingCoverage&&<p role="alert">Choose the documented agreement dates covering {requirements?.rateDate}. The policy date does not establish when an agreement was signed.</p>}
     {rows.map((row, i) => {
       const prior = plan?.terms.find((t, index) => (t.assignment?.id ?? `legacy:${index}`) === row.id);
       const choices = definitions.filter(d => !d.archived).map(d => ({ key: `${d.id}:${d.version}`, id: d.id, version: d.version, name: `${d.name} - v${d.version} (${d.newBps / 100}% new / ${d.renewalBps / 100}% renewal)` }));

@@ -11,21 +11,24 @@ const d:CommissionDeposit={id:'d',version:1,payor:'TEST Carrier',reference:'BANK
 const s={id:'s',version:3,reference:'TEST-STMT',carrierId:'c',carrierName:'TEST Carrier',status:'OPEN',documentReceivedOn:'2026-10-23',totalCents:150000} as StatementIntake;
 const props=()=>({workspace:{deposits:[d],intakes:[s],settlements:[],templates:[]} as IntakeWorkspace,carriers:[],refresh:vi.fn().mockResolvedValue(undefined),onError:vi.fn(),openStatement:vi.fn()});
 beforeEach(()=>vi.resetAllMocks());
-it('keeps matching as a suggestion until the Owner selects and confirms',async()=>{
+it('carries the sole exact balance into a proposal and saves only after confirmation',async()=>{
  const p=props();h.action.mockResolvedValue({ok:true});render(<CommissionDeposits {...p}/>);
  fireEvent.click(screen.getByRole('button',{name:'Review deposit'}));
- expect(screen.getByLabelText('Statement to match')).toHaveValue('');expect(h.action).not.toHaveBeenCalled();
- fireEvent.change(screen.getByLabelText('Statement to match'),{target:{value:'s'}});
- const confirm=screen.getByRole('button',{name:'Confirm match & continue'});expect(confirm).toBeDisabled();
- fireEvent.click(screen.getByLabelText(/I checked the remittance/));fireEvent.click(confirm);
- await waitFor(()=>expect(p.openStatement).toHaveBeenCalledWith('s'));
- expect(h.action).toHaveBeenCalledWith('recordIntakeSettlement',{id:'s',version:3,depositId:'d',depositVersion:1,confirmed:true});
+ expect(screen.getByLabelText(/TEST-STMT.*unpaid/)).toHaveValue('$1,500.00');expect(h.action).not.toHaveBeenCalled();
+ const confirm=screen.getByRole('button',{name:'Confirm remittance breakdown & use saved receipt'});expect(confirm).toBeEnabled();
+ fireEvent.click(confirm);
+ await waitFor(()=>expect(p.refresh).toHaveBeenCalled());
+ expect(h.action).toHaveBeenCalledWith('matchCommissionDeposit',expect.objectContaining({id:'d',version:1,confirmed:true,allocations:[{intakeId:'s',version:3,amountCents:150000}]}));
  expect(screen.getByText(/Saved evidence: TEST bank trace/)).toBeInTheDocument();
 });
-it('resets match confirmation after the selected statement changes',()=>{
+it('requires a choice for competing balances and prevents over-allocation',()=>{
  const p=props();p.workspace.intakes.push({...s,id:'s2',reference:'TEST-STMT-2'});render(<CommissionDeposits {...p}/>);
- fireEvent.click(screen.getByRole('button',{name:'Review deposit'}));fireEvent.change(screen.getByLabelText('Statement to match'),{target:{value:'s'}});fireEvent.click(screen.getByLabelText(/I checked the remittance/));
- fireEvent.change(screen.getByLabelText('Statement to match'),{target:{value:'s2'}});expect(screen.getByRole('button',{name:'Confirm match & continue'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Review deposit'}));
+ const confirm=screen.getByRole('button',{name:'Confirm remittance breakdown & use saved receipt'});expect(confirm).toBeDisabled();
+ fireEvent.change(screen.getByLabelText(/TEST-STMT ·/),{target:{value:'1000'}});
+ fireEvent.change(screen.getByLabelText(/TEST-STMT-2/),{target:{value:'600'}});
+ expect(confirm).toBeDisabled();expect(screen.getByRole('alert')).toHaveTextContent('exceed');
+ fireEvent.change(screen.getByLabelText(/TEST-STMT-2/),{target:{value:'500'}});expect(confirm).toBeEnabled();
 });
 it('opens a new deposit directly, formats currency, and resets confirmation on edits',async()=>{
  const p=props();h.action.mockResolvedValue({depositId:'saved'});render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',depositId:'new'},navigate:vi.fn()}}><CommissionDeposits {...p}/></CommissionWorkflowContext.Provider>);
@@ -43,5 +46,5 @@ it('requires a reason and fresh explicit confirmation to resolve without commiss
 });
 it('keeps an unmatched deposit visible when there are no valid statement candidates',()=>{
  const p=props();p.workspace.intakes=[];render(<CommissionDeposits {...p}/>);fireEvent.click(screen.getByRole('button',{name:'Review deposit'}));
- expect(screen.getByText(/No statement currently fits/)).toBeInTheDocument();expect(h.action).not.toHaveBeenCalled();
+ expect(screen.getByText(/Add the missing statements/)).toBeInTheDocument();expect(h.action).not.toHaveBeenCalled();
 });

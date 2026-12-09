@@ -5,6 +5,7 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { useLiveUpdateBlock } from "../../lib/useLiveUpdates";
 import { FinancialStale } from './context';
+import {useCommissionSetupStep} from '../../lib/commissionSetupReview';
 
 export function ActionForm({
   title,
@@ -32,11 +33,13 @@ export function ActionForm({
   const stale = useContext(FinancialStale);
   const invalidate = useContext(CommissionAccessContext);
   const serialized = JSON.stringify(draft);
+  const form=useRef<HTMLFormElement>(null);
+  const {deferred,locked}=useCommissionSetupStep(title,submit,form,stale||disabled);
   const baseline = useRef(serialized);
   useLiveUpdateBlock(busy || serialized !== baseline.current);
   async function run(e: FormEvent) {
     e.preventDefault();
-    if (lock.current || stale) return;
+    if (lock.current || stale || deferred) return;
     lock.current = true;
     setBusy(true);
     setError('');
@@ -56,15 +59,16 @@ export function ActionForm({
     }
   }
   return (
-    <form className="card commission-form" onSubmit={(e) => void run(e)}>
+    <form ref={form} className="card commission-form" onSubmit={(e) => void run(e)}>
       <h2>{title}</h2>
-      <fieldset disabled={busy || stale}>
+      <fieldset disabled={busy || stale || locked}>
         <div className="commission-form-body">{children}</div>
-        <div className="form-actions">
+        <div className="form-actions" hidden={deferred}>
           <Button variant="primary" type="submit" disabled={disabled}>
             {busy ? 'Saving…' : button}
           </Button>
         </div>
+        {deferred&&<p>These facts are included in the single policy confirmation below.</p>}
       </fieldset>
       {error && (
         <p role="alert" className="error-text">

@@ -6,8 +6,13 @@ export interface CommissionDeposit {
   receivedOn: string; totalCents: number; evidence: string;
   status: 'AWAITING_REMITTANCE' | 'LINKED' | 'NO_EMPLOYEE_COMMISSION' | 'VOID';
   intakeId?: string; settlementId?: string; resolutionReason?: string;
+  /** One bank receipt, with independently posted statement portions. Never duplicate its total. */
+  allocations?: {intakeId:string;settlementId:string;amountCents:number;voided?:boolean}[];
   createdAt: string; createdBy: string;
 }
+export const depositRemainingCents = (d: CommissionDeposit) => d.allocations
+  ? d.totalCents - sum(d.allocations.filter(a=>!a.voided).map(a=>a.amountCents))
+  : d.status === 'LINKED' ? 0 : d.totalCents;
 export const depositReference = (reference: string) => reference.trim().toLowerCase();
 export function validateDeposit(input: Record<string, unknown>, today: string) {
   const receivedOn = day(input.receivedOn);
@@ -28,8 +33,8 @@ export function statementReceiptBalance(intake: StatementIntake, settlements: In
 export function depositSuggestions(deposit: CommissionDeposit, intakes: StatementIntake[], settlements: IntakeSettlement[], receiptTotals?: Record<string,number>) {
   return intakes.filter(s => s.status === 'OPEN' && (!deposit.carrierId || s.carrierId === deposit.carrierId))
     .map(intake => ({ intake, balance: statementReceiptBalance(intake, settlements, receiptTotals?.[intake.id]) }))
-    .filter(x => x.balance !== undefined && x.balance >= deposit.totalCents)
-    .map(x => ({ ...x, exact: x.balance === deposit.totalCents, reason: (deposit.carrierId ? 'Same carrier; ' : 'Carrier must be confirmed; ') + (x.balance === deposit.totalCents ? 'amount matches unpaid statement balance' : 'deposit fits part of the statement balance') }))
+    .filter(x => x.balance !== undefined && x.balance > 0)
+    .map(x => ({ ...x, exact: x.balance === depositRemainingCents(deposit), reason: (deposit.carrierId ? 'Same carrier; ' : 'Carrier must be confirmed; ') + (x.balance === depositRemainingCents(deposit) ? 'amount matches unpaid statement balance' : 'review the remittance allocation') }))
     .sort((a,b) => Number(b.exact) - Number(a.exact) || a.intake.documentReceivedOn.localeCompare(b.intake.documentReceivedOn) || a.intake.id.localeCompare(b.intake.id));
 }
 /** Unclassified received money participates in the existing cutoff reconciliation guard. */
@@ -38,6 +43,6 @@ export function depositPayrollStatements(deposits: CommissionDeposit[]): Commiss
     id: 'deposit:' + d.id, version: d.version, carrierId: d.carrierId ?? '',
     reference: 'unmatched deposit ' + d.reference + ' (awaiting remittance)', source: '',
     receivedOn: d.receivedOn, settlementRef: d.reference, settlementType: 'DEPOSIT',
-    totalCents: d.totalCents, lines: [], status: 'DRAFT',
+    totalCents: depositRemainingCents(d), lines: [], status: 'DRAFT',
   }));
 }

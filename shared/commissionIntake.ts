@@ -63,6 +63,7 @@ export interface IntakeAllocation {
 }
 export interface IntakeSettlement {
   depositId?: string;
+  bankReference?: string;
   id: string;
   version: number;
   intakeId: string;

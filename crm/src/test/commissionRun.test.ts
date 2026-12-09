@@ -5,10 +5,11 @@ import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, ty
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
 import type { CommissionRunWorkspace, CommissionRunReceiptPage } from '../../../shared/commissionRun';
 import { receiptEarningId } from '../../../shared/commissionExceptions';
-import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts } from '../../../shared/commissionRun';
+import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts, proposePartialAllocations } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
 import type { Change, Transaction } from '../../amplify/functions/commissions/store';
-const h=vi.hoisted(()=>({get:vi.fn(),getMany:vi.fn(),list:vi.fn(),page:vi.fn(),commit:vi.fn(),approved:vi.fn(),fail:false,beforeCommit:undefined as undefined|(()=>void)}));
+const h=vi.hoisted(()=>({get:vi.fn(),getMany:vi.fn(),list:vi.fn(),page:vi.fn(),commit:vi.fn(),approved:vi.fn(),file:vi.fn(),fail:false,beforeCommit:undefined as undefined|(()=>void)}));
+vi.mock('../../amplify/functions/crm-access/file-signing',()=>({fileClient:()=>({send:h.file})}));
 vi.mock('../../amplify/functions/commissions/store',()=>({get:h.get,getMany:h.getMany,list:h.list,page:h.page,commit:h.commit,approvedPayrollCycles:h.approved,table:()=> 'ledger'}));
 vi.mock('../../amplify/functions/commissions/reports',()=>({commissionReportFiles:async()=>[{filename:'fictional.pdf',contentType:'application/pdf',content:new Uint8Array([1,2,3])}]}));
 import { commissionRunAction } from '../../amplify/functions/commissions/run';
@@ -43,6 +44,76 @@ beforeEach(()=>{
   seed('INDEX_STATE',{id:STATEMENT_INDEX_STATE,version:1});seed('POLICY',commissionPolicy());seed('PAYROLL_CYCLE',cycle());seed('PAYROLL_SETTINGS',{id:'payroll',version:1,enabled:false,hrRecipient:'hr@example.invalid',reviewRecipient:'owner@example.invalid'});source();
 });
 afterEach(()=>vi.useRealTimers());
+it('keeps an uploaded actual confirmation bound to its exact report without recording payment',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
+  const text='Employee,Payment date,Amount,Reference\nAvery,2026-11-27,24.00,Actual payment';
+  h.file.mockResolvedValue({ContentLength:text.length,Body:{transformToString:async()=>text}});
+  const input={id:c.id,version:c.version,reportHash:report.contentHash,source:'statements/11111111-1111-1111-1111-111111111111',filename:'Actual confirmation.csv'};
+  const first=await call('saveCommissionPaymentEvidence',input) as any;
+  expect(first.evidence.items[0]).toMatchObject({occurredOn:'2026-11-27',amountCents:2400});
+  expect(get('BATCH',c.batchIds[0]).payments).toBeUndefined();
+  expect(await call('saveCommissionPaymentEvidence',input)).toMatchObject({evidence:{id:first.evidence.id}});
+  expect(list('PAYROLL_PAYMENT_EVIDENCE#'+c.id)).toHaveLength(1);
+  await expect(call('saveCommissionPaymentEvidence',{...input,reportHash:'other'})).rejects.toThrow('report changed');
+  await expect(call('saveCommissionPaymentEvidence',input,false)).rejects.toThrow('active Owner');
+});
+
+async function savedDecision() {
+  const row=get(intakeRowsKind('source'),'row0');
+  seed('COMMISSION_ROW_DECISION',{id:'reviewed',version:1,key:rowDecisionKey('c',row),policyId:'p',policyFact:policyFactKey(commissionPolicy()),reviewStatus:'ELIGIBLE',note:'Verified original',evidence:'Source agreement'});
+}
+it('reuses an unchanged human decision only as a proposal until final approval',async()=>{
+  source('source',[10000],{reviewStatus:'PENDING',policyId:''});await savedDecision();
+  const w=await workspace();
+  expect(w.sources[0].rows[0]).toMatchObject({reviewStatus:'ELIGIBLE',reusedDecision:'reviewed',policyId:'p'});
+  expect(get(intakeRowsKind('source'),'row0').reviewStatus).toBe('PENDING');expect(list('BATCH')).toHaveLength(0);
+  await call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true});
+  expect(get(intakeRowsKind('source'),'row0')).toMatchObject({reviewStatus:'ELIGIBLE',postedCents:10000});
+});
+it('reopens previously reviewed unposted rows when a saved policy fact changes',async()=>{
+  await savedDecision();seed('POLICY',{...commissionPolicy(),version:2,agreement:'Revised agreement'});
+  const w=await workspace();
+  expect(w.sources[0].rows[0]).toMatchObject({reviewStatus:'PENDING',previousPolicyFact:policyFactKey(commissionPolicy())});
+  expect(w.preview!.issues.length).toBeGreaterThan(0);expect(list('BATCH')).toHaveLength(0);
+});
+it.each([{importIssue:'Review extracted amount'},{summaryLabel:'TOTAL'},{transactionType:'REVERSAL'},{effectiveDate:'2027-01-01'}])('does not reuse a routine review across an exception %j',async patch=>{
+  source('source',[10000],{reviewStatus:'PENDING',...patch} as Partial<IntakeRow>);await savedDecision();
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('PENDING');
+});
+it('rejects a changed saved decision after the final approval preview',async()=>{
+  source('source',[10000],{reviewStatus:'PENDING'});await savedDecision();const w=await workspace();
+  seed('COMMISSION_ROW_DECISION',{...get('COMMISSION_ROW_DECISION','reviewed'),version:2,note:'Changed evidence'});
+  await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow();
+  expect(list('BATCH')).toHaveLength(0);
+});
+it('conserves cents for partial proposals without exceeding small source balances',()=>{
+  const rows=Array.from({length:9},(_,i)=>({rowId:String(i),amountCents:i===0?100:1}));
+  for(let total=1;total<108;total++){
+    const p=proposePartialAllocations(rows,total);
+    expect(p.reduce((n,r)=>n+r.amountCents,0)).toBe(total);
+    expect(p.every(r=>r.amountCents<=rows.find(old=>old.rowId===r.rowId)!.amountCents)).toBe(true);
+  }
+});
+it('records confirmation payments once across the calendar and monthly screens',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1'),batch=get('BATCH',c.batchIds[0]);
+  seed('PAYROLL_PAYMENT_EVIDENCE#'+c.id,{id:'confirmation',version:1,cycleId:c.id,revision:1,reportHash:report.contentHash,items:[{batchId:batch.id,occurredOn:'2026-11-27',reference:'Payroll actual 1',amountCents:batch.totalCents}]});
+  const input={id:c.id,version:c.version,kind:'PAYMENT',reportHash:report.contentHash,evidenceId:'confirmation',evidenceVersion:1,confirmed:true};
+  await call('recordCommissionRunEvent',input);await call('recordCommissionRunEvent',input);
+  const paid=get('PAYROLL_CYCLE',c.id);
+  await payrollAction({},'owner',true,'confirmPayrollEmployee',{id:c.id,version:paid.version,batchId:batch.id,amountCents:batch.totalCents,paidOn:'2026-11-27',paymentReference:'Payroll actual 1',confirmed:true});
+  expect(get('BATCH',batch.id).payments).toHaveLength(1);expect(get('PAYROLL_CYCLE',c.id).status).toBe('PAID');
+});
+it('rejects stale-revision, excessive and held confirmation payments before writing',async()=>{
+  await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1'),batch=get('BATCH',c.batchIds[0]);
+  const evidence={id:'confirmation',version:1,cycleId:c.id,revision:1,reportHash:report.contentHash,items:[{batchId:batch.id,occurredOn:'2026-11-27',reference:'Payroll actual 1',amountCents:batch.totalCents}]};
+  const input={id:c.id,version:c.version,kind:'PAYMENT',reportHash:report.contentHash,evidenceId:evidence.id,evidenceVersion:1,confirmed:true};
+  for(const patch of [{revision:2},{items:[{...evidence.items[0],amountCents:batch.totalCents+1}]}]){
+    seed('PAYROLL_PAYMENT_EVIDENCE#'+c.id,{...evidence,...patch});
+    await expect(call('recordCommissionRunEvent',input)).rejects.toThrow();expect(get('BATCH',batch.id).payments).toBeUndefined();
+  }
+  seed('PAYROLL_PAYMENT_EVIDENCE#'+c.id,evidence);seed('PAYROLL_CYCLE',{...c,reviewRequired:'Unresolved policy review'});
+  await expect(call('recordCommissionRunEvent',input)).rejects.toThrow('Unresolved');expect(get('BATCH',batch.id).payments).toBeUndefined();
+});
 
 async function submittedHold() {
   await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1');
