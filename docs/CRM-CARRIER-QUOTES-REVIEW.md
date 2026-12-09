@@ -69,3 +69,13 @@ Local logs and preservation evidence are outside the candidate in `.worktrees/ca
 Salespeople can import or upload a carrier PDF, review each offer against page-level evidence, and finish the saved draft in a focused quote editor. The change adds expanded coverage details, revision history and safe deletion, plus clear package-readiness guidance. Missing commission remains an internal proposal-preparation flag.
 
 Built on main after #229 and #238, retaining package-fee, authorization and existing binding safeguards. Includes items 15–20 only; proposal redesign, client signing and the later binding/handoff work remain separate. Focused checks, type checks, builds and backend synthesis pass. The local full-suite baseline failures and remaining cloud validation gates are recorded in this review guide.
+
+## Review corrections before staging approval
+
+- Quote deletion is a server-owned conditional transaction after native authorization. It fences the checked quote, package plan, and fee ledger so concurrent binding, package publication, or billing changes cannot silently remove the source.
+- Revised imports use indexed billing history, saved billing pointers, and the correct package-fee ledger transaction fence. Lead-deletion preflight also uses account indexes.
+- Compact forecasts retain expanded coverage details and review flags. Unreviewed revisions cannot be bound.
+- Existing proposal preview/PDF include the public expanded coverage terms, endorsements and requirements; source references remain internal. This does not introduce the later proposal redesign or client-signing batch.
+- PDF uploads enforce the same 20 MB maximum before upload and on the backend.
+
+Hosted checks must pass on the final pushed commit before approval. Actual staging upload/OCR and role-based smoke testing remain a post-approval deployment gate, not a claim from local fixtures.

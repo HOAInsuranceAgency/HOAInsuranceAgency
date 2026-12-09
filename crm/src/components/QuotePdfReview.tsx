@@ -1,3 +1,4 @@
+import { MAX_EVIDENCE_PDF_BYTES } from '../../../shared/documentEvidence';
 import { quoteReference } from '../lib/quoteDisplay';
 import QuoteExtractionHistory from './QuoteExtractionHistory';
 import QuoteExtractionFields from './QuoteExtractionFields';
@@ -59,7 +60,7 @@ function Review({accountId,carriers,quotes,onSaved,onReviewQuote,onBusyChange,on
     if(!file||lock.current)return;
     setError('');setUploadMessage('');
     if(file.type!=='application/pdf'&&!file.name.toLowerCase().endsWith('.pdf')){setError('Choose a PDF file.');return;}
-    if(!file.size||file.size>25*1024*1024){setError('Choose a PDF between 1 byte and 25 MB.');return;}
+    if(!file.size||file.size>MAX_EVIDENCE_PDF_BYTES){setError('Choose a PDF between 1 byte and 20 MB.');return;}
     lock.current=true;setBusy(true);onBusyChange(true);
     try{
       const bytes=new Uint8Array(await file.slice(0,5).arrayBuffer());

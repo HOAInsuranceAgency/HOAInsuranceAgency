@@ -76,8 +76,8 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe('expanded quote terms in proposal source reads', () => {
   it('keeps reviewed expanded coverage terms in the source projection', async () => {
-    const quote=h.records.get(`Quote:${quoteIds[0]}`);quote.coverageDetails=JSON.stringify({quoteReference:'CARRIER-2027',terms:{property:{windHail:'2%'}}});review();
-    const source=await load();expect(source.quoteTerms[quote.id]).toBe(packageTerms(quote));expect(source.quotes.map(q=>q.id)).toContain(quote.id);
+    const quote=h.records.get(`Quote:${quoteIds[0]}`);quote.coverageDetails=JSON.stringify({quoteReference:'CARRIER-2027',terms:{property:{windHail:'2%'}},endorsements:[{title:'Water exclusion',status:'EXCLUDED',explanation:'Recorded exclusion',source:'PRIVATE-SOURCE-MARKER'}]});review();
+    const source=await load();expect(source.quoteTerms[quote.id]).toBe(packageTerms(quote));expect(source.quotes.map(q=>q.id)).toContain(quote.id);expect(source.quotes[0].coverageDetails?.terms.property?.windHail).toBe('2%');expect(JSON.stringify(source.quotes)).not.toContain('PRIVATE-SOURCE-MARKER');
   });
   it('rejects retained terms that have not been reviewed after a revision', async () => {
     h.records.get(`Quote:${quoteIds[0]}`).coverageReviewRequired=true;review();

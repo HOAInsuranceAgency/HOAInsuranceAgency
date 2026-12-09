@@ -140,3 +140,9 @@ it('shows a failed save beside its retry action without losing reviewed values',
  expect(screen.getByLabelText('Premium')).toHaveValue('15000');
  expect(screen.getByRole('checkbox',{name:/I reviewed this offer/})).toBeChecked();
 });
+
+it('rejects an over-limit PDF before uploading or starting extraction',async()=>{
+ await open();const file=new File(['%PDF-test'],'Too-large.pdf',{type:'application/pdf'});Object.defineProperty(file,'size',{value:20*1024*1024+1});
+ const input=document.querySelector('input[type="file"]')!;fireEvent.change(input,{target:{files:[file]}});
+ await screen.findByText('Choose a PDF between 1 byte and 20 MB.');expect(h.upload).not.toHaveBeenCalled();
+});

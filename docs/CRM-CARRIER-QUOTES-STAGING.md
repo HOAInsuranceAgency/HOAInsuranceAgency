@@ -8,7 +8,7 @@ The same quote entry, deletion, expanded terms, package readiness, PDF review an
 
 Staging predates several main-line helpers used by these components. This port brings the required save-state helper, complete-read/index lookup helpers, quote/billing formatters, shared charge calculations, and fictional preview support. It preserves staging's existing account authorization and exported quote authorization field list. The document-index helper is limited to the one new index lookup needed here.
 
-Staging does not yet contain main's #238 package-fee feature. This port retains the defensive package-fee ledger check for PDF revisions without porting that separate feature or its financial processing. Broader main-line access-control and account-list infrastructure changes are not imported.
+Staging does not yet contain main's #238 package-fee feature. This port retains the defensive package-fee ledger check for PDF revisions without porting that separate feature or its financial processing. Staging retains its existing browser-side invoice, document and financing rollover at binding; main uses its existing server-side rollover. The main-only issued-renewal UI is not introduced into staging without its backend. Both targets use the new conditional quote-deletion transaction and indexed billing-history checks. Broader main-line access-control and account-list infrastructure changes are not imported.
 
 ## Preserved staging configuration
 

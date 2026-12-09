@@ -1,3 +1,4 @@
+import { publicCoverageRows } from '../../../shared/coverageDetails';
 import { useEffect, useId, useRef, useState } from "react";
 import type { BusinessDeliveryAttempt, BusinessDeliveryContext, BusinessDeliveryKind, BusinessDeliveryPreview, PrepareBusinessDraftInput, PublicProposalQuote } from "../../../shared/frontBusinessDelivery";
 import { isBusinessDeliveryFile } from "../../../shared/frontBusinessDelivery";
@@ -78,6 +79,7 @@ function ProposalTerms({ quote }: { quote: PublicProposalQuote }) {
     <dl><div><dt>Policy term</dt><dd>{fmtDate(quote.effectiveDate)} – {fmtDate(quote.expirationDate)}</dd></div>
       <div><dt>Offer valid through</dt><dd>{quote.offerExpiresAt ? fmtDate(quote.offerExpiresAt) : "Not recorded"}</dd></div>
       {TERMS.map(([key, label, format]) => quote[key] == null ? null : <div key={key}><dt>{label}</dt><dd>{format === "money" ? fmtMoney(quote[key] as number) : format === "percent" ? `${quote[key]}%` : String(quote[key])}</dd></div>)}
+      {publicCoverageRows(quote.coverageDetails).map(([label,value],index)=><div key={`expanded-${index}`}><dt>{label}</dt><dd>{value}</dd></div>)}
       {quote.glClaimsMade != null && <div><dt>GL form</dt><dd>{quote.glClaimsMade ? "Claims-made" : "Occurrence"}</dd></div>}
     </dl>
   </details>;

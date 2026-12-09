@@ -27,7 +27,7 @@ const compactFields: Partial<Record<SourceModel, string[]>> = {
   Contact: ['id', 'accountId', 'name', 'email', 'isPrimary', 'validFrom', 'validUntil', 'updatedAt'],
   // Optional client terms must survive compact reads without becoming required
   // keys in the legacy authorization fingerprint.
-  Quote: ['id', 'accountId', 'status', 'lines', 'commissionPct', 'brokerFee', 'billType', 'passThroughCharges', 'clientConditions', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'updatedAt', ...AUTHORIZED_QUOTE_TERM_FIELDS],
+  Quote: ['id', 'accountId', 'status', 'lines', 'commissionPct', 'brokerFee', 'billType', 'passThroughCharges', 'clientConditions', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'coverageDetails', 'coverageReviewRequired', 'updatedAt', ...AUTHORIZED_QUOTE_TERM_FIELDS],
   Policy: ['id', 'accountId', 'status', 'expirationDate', 'updatedAt'],
   UserProfile: ['id', 'userId', 'firstName', 'lastName', 'email', 'updatedAt'],
 };

@@ -1,3 +1,4 @@
+import { publicCoverageRows } from '../../../../shared/coverageDetails';
 import { usesIpfs } from '../../../../shared/ipfsCollection';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
@@ -136,6 +137,11 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     if (quote.replacementCostType) line(`Property valuation: ${text(words(quote.replacementCostType), 'Property valuation')}`, 9);
     if (quote.glClaimsMade != null) line(`GL coverage form: ${quote.glClaimsMade ? 'Claims made' : 'Occurrence'}`, 9);
     if (quote.glAggregateAppliesTo) line(`GL aggregate applies to: ${text(words(quote.glAggregateAppliesTo), 'GL aggregate basis')}`, 9);
+    const expanded = publicCoverageRows(quote.coverageDetails);
+    if (expanded.length) {
+      room(40); gap(6); line('Additional coverage terms', 10, true);
+      for (const [label,value] of expanded) line(`${label}: ${text(value,'Coverage term',6000)}`,9);
+    }
     const clientConditions = normalizeClientConditions(quote.clientConditions);
     if (clientConditions) {
       room(26 + Math.min(3, wrap(clientConditions, regular, 9, CONTENT).length) * 14);
