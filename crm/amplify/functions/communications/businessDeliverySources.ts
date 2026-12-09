@@ -1,3 +1,4 @@
+import { publicCoverageDetails } from '../../../../shared/coverageDetails';
 import { ipfsOfferGroups } from '../../../../shared/ipfsAgreementAllocation';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
 import { formatUsdDollars, formatUsdCents } from '../../../../shared/money';
@@ -94,7 +95,7 @@ export async function loadDeliverySource(input: BusinessDeliverySelection): Prom
       versions.push(version('QUOTE', q), version('CARRIER', carrier));
       quoteTerms[q.id] = packageTerms(q);
       if (q.ipfsQuoteRef) ipfsQuoteRefs[q.id] = q.ipfsQuoteRef;
-      const publicQuote: PublicProposalQuote = { id: q.id, carrierName: carrier.name, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
+      const publicQuote: PublicProposalQuote = { coverageDetails: publicCoverageDetails(q.coverageDetails), id: q.id, carrierName: carrier.name, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
         ...(q.ipfsAmountFinanced != null ? { ipfsAmountFinanced: q.ipfsAmountFinanced } : {}),
         ...(q.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: q.ipfsPriorBrokerFees } : {}),
         passThroughCharges: normalizePassThroughCharges(q.passThroughCharges), clientConditions: q.clientConditions,

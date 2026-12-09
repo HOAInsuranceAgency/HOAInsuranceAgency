@@ -63,3 +63,18 @@ export function publicCoverageDetails(value: unknown) {
     endorsements: d.endorsements.map(({ title, form, edition, status, explanation }) => ({ title, form, edition, status, explanation })),
     requirements: d.requirements.map(({ description, dueDate, responsibleParty, status }) => ({ description, dueDate, responsibleParty, status })) };
 }
+
+/** Shared public presentation for the existing proposal preview and PDF. */
+export function publicCoverageRows(value: unknown): [string,string][] {
+  const detail=publicCoverageDetails(value), rows:[string,string][]=[];
+  if(detail.quoteReference)rows.push(['Carrier quote reference',detail.quoteReference]);
+  if(detail.program)rows.push(['Program',detail.program]);
+  if(detail.revisionDate)rows.push(['Revision date',detail.revisionDate]);
+  for(const group of Object.keys(COVERAGE_FIELDS) as CoverageGroup[])for(const [key,label] of Object.entries(COVERAGE_FIELDS[group])){
+    const value=detail.terms[group]?.[key];if(value)rows.push([`${COVERAGE_LABELS[group]} - ${label}`,value]);
+  }
+  const statuses={INCLUDED:'Included',OPTIONAL:'Optional - not included unless selected',EXCLUDED:'Excluded',CONFIRM:'Needs confirmation'};
+  for(const item of detail.endorsements)rows.push([item.title,[statuses[item.status],item.form,item.edition,item.explanation].filter(Boolean).join(' - ')]);
+  for(const item of detail.requirements)rows.push(['Requirement',[item.description,item.status,item.dueDate,item.responsibleParty].filter(Boolean).join(' - ')]);
+  return rows;
+}

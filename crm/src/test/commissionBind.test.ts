@@ -567,3 +567,8 @@ it('keeps live or settled HOA billing out of a new IPFS bind and preserves verif
     ConditionCheck:expect.objectContaining({ TableName:'Invoice', Key:{id:invoice.id} }),
   })]);
 });
+
+it('refuses binding a draft revision until retained terms have been reviewed',async()=>{
+ h.rows.set('Quote:q',{...quote,status:'DRAFT',coverageReviewRequired:true});
+ await expect(bindPolicy(event,input())).rejects.toThrow('retained terms');expect(h.commit).not.toHaveBeenCalled();
+});

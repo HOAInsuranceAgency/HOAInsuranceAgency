@@ -1,3 +1,4 @@
+import { accountModels } from '../broker-fees/store';
 import { quoteDeletionReason } from '../../../../shared/quoteDeletion';
 import { readCompleteModels } from './completeReads';
 import { check, absent, type Write } from './store';
@@ -81,12 +82,12 @@ export async function prepareLeadDeletion(
   if (plan?.data.options?.some(option => option.quoteIds?.length))
     throw new Error('Remove quotes from this lead’s package options before deleting the lead.');
   const client = await dataClient();
-  const quotes = await readCompleteModels(nextToken => client.models.Quote.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s quotes. Refresh and try again.');
+  const quotes = await accountModels<Record<string, any>>('Quote', accountId);
   for (const quote of quotes) { const reason = quoteDeletionReason(quote); if (reason) throw new Error(reason); }
   if (quotes.length) {
     const [documents, loans, proposals] = await Promise.all([
       readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({entityId:accountId},{nextToken}), 'relations', 'Could not verify this lead’s quote documents.'),
-      readCompleteModels(nextToken => client.models.PfLoan.list({filter:{accountId:{eq:accountId}},nextToken}), 'relations', 'Could not verify this lead’s financing history.'),
+      accountModels<Record<string, any>>('PfLoan', accountId),
       accountRows<{quotes?:{id:string}[];optionalQuotes?:{id:string}[];alternatives?:{quoteIds?:string[]}[]}>(accountId,'PROPOSAL_ACCEPTANCE'),
     ]);
     for (const quote of quotes) {

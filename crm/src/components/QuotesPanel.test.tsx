@@ -474,3 +474,11 @@ it('confirms and deletes an unused quote, then refreshes the list',async()=>{
  fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(h.remove).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Delete quote permanently'}));
  await waitFor(()=>expect(h.remove).toHaveBeenCalledWith({id:quote.id}));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+it('shows the retained-terms review blocker before binding a revised draft',async()=>{
+ h.quotes.mockResolvedValue({data:[{...quote,status:'DRAFT',coverageReviewRequired:true}]});
+ render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Bind'}));
+ expect(screen.getByText(/review of the retained terms from the revised quote/)).toBeVisible();
+ expect(screen.queryByRole('button',{name:'Confirm bind'})).toBeNull();expect(h.bind).not.toHaveBeenCalled();
+});

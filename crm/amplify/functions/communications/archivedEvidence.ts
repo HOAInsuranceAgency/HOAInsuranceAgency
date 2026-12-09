@@ -1,3 +1,4 @@
+import { MAX_EVIDENCE_PDF_BYTES } from '../../../../shared/documentEvidence';
 import {createHash} from 'node:crypto';
 import {GetObjectCommand,PutObjectCommand,S3Client} from '@aws-sdk/client-s3';
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
@@ -7,7 +8,7 @@ export type {ArchivedEvidence} from '../../../../shared/documentEvidence';
 export async function readEvidencePdf(key:string){
  if(!process.env.DOCUMENT_BUCKET)throw new Error('Document storage is unavailable.');
  const result=await s3.send(new GetObjectCommand({Bucket:process.env.DOCUMENT_BUCKET,Key:key}));
- if(!result.Body||!result.ContentLength||result.ContentLength>20*1024*1024||!result.ETag)throw new Error('Choose a complete PDF no larger than 20 MB.');
+ if(!result.Body||!result.ContentLength||result.ContentLength>MAX_EVIDENCE_PDF_BYTES||!result.ETag)throw new Error('Choose a complete PDF no larger than 20 MB.');
  const bytes=await result.Body.transformToByteArray();
  if(bytes.length!==result.ContentLength||!Buffer.from(bytes.subarray(0,1024)).includes(Buffer.from('%PDF-')))throw new Error('The source is not a complete PDF.');
  return {bytes,sha256:createHash('sha256').update(bytes).digest('hex'),etag:result.ETag,versionId:result.VersionId};

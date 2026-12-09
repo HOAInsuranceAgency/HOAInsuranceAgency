@@ -1,3 +1,4 @@
+import type { publicCoverageDetails } from './coverageDetails';
 import type { PassThroughCharge } from './passThroughCharges';
 /** Public CRM/Front handoff DTOs. Internal notes and commission never belong here. */
 export type BusinessDeliveryKind = 'PACKAGE' | 'CERTIFICATE' | 'DOCUMENT';
@@ -22,6 +23,7 @@ export interface BusinessDeliverySender {
   frontId: string; channelId: string; senderEmail: string; signatureId: string;
 }
 export interface PublicProposalQuote {
+  coverageDetails?: ReturnType<typeof publicCoverageDetails>;
   id: string; carrierName: string; lines: string[]; premium: number; brokerFee?: number | null; billType?: string | null;
   ipfsAmountFinanced?: number | null;
   ipfsPriorBrokerFees?: number | null;

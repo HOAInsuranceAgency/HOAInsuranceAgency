@@ -1,8 +1,8 @@
-import { getRow } from '../broker-fees/store';
+import { getRow, table as brokerFeeTable } from '../broker-fees/store';
 import {readEvidencePdf,archiveEvidence} from './archivedEvidence';
 import { quoteExtractionPreviousValues, quoteExtractionStorageValues, extractQuoteOffers, reviewedQuoteOffer, validateQuoteExtractionValues } from '../../../../shared/quoteExtraction';
 import { dataClient } from './data';
-import { readCompleteModels } from './completeReads';
+import { quoteSourceBillingHistory } from '../quote-source-billing';
 import { usesIpfs } from '../../../../shared/ipfsCollection';
 import { allowedDocument, deliveryId, deliveryAccount } from './businessDeliverySources';
 import { audit, commit, get, hash, put, row, canonical, absent } from './store';
@@ -32,10 +32,7 @@ export async function quoteExtractionOperation(operation:string,input:Record<str
     // Financial edits use the existing fee/invoice reconciliation path. A PDF
     // import must never bypass it or rewrite already-authorized client terms.
     if (original.bindAuthorizedAt || Number(original.brokerFee ?? 0) > 0 || usesIpfs(original)) throw new Error('This quote has client authorization or financial terms. Save the revision as a new alternative and review the existing authorization and billing first.');
-    const [invoices, loans] = await Promise.all([
-      readCompleteModels(nextToken => client.models.Invoice.list({ filter: { quoteId: { eq: quoteId } }, nextToken }), 'relations', 'Could not verify existing quote invoices.'),
-      readCompleteModels(nextToken => client.models.PfLoan.list({ filter: { quoteId: { eq: quoteId } }, nextToken }), 'relations', 'Could not verify existing quote financing.'),
-    ]);
+    const { invoices, loans } = await quoteSourceBillingHistory(original, undefined);
     if (invoices.length || loans.length) throw new Error('This quote has billing history. Save the revision as a new alternative and review the existing billing first.');
   }
   if(!process.env.QUOTE_TABLE||!process.env.DOCUMENT_TABLE)throw new Error('Quote review storage is not configured.');
@@ -46,7 +43,7 @@ export async function quoteExtractionOperation(operation:string,input:Record<str
   const names=Object.fromEntries(Object.keys(fields).map((field,i)=>[`#f${i}`,field]));const expressionValues=Object.fromEntries(Object.values(fields).map((value,i)=>[`:f${i}`,value]));
   await commit([
     absent(`deleted-account:${accountId}`),
-    ...(original ? [absent(`package-fee-source:${accountId}:${quoteId}`)] : []),
+    ...(original ? [{ConditionCheck:{TableName:brokerFeeTable(),Key:{id:`package-fee-source:${accountId}:${quoteId}`},ConditionExpression:'attribute_not_exists(id)'}}] : []),
     {ConditionCheck:{TableName:process.env.DOCUMENT_TABLE,Key:{id:documentId},ConditionExpression:'updatedAt = :version',ExpressionAttributeValues:{':version':document.updatedAt}}},
     original?{Update:{TableName:process.env.QUOTE_TABLE,Key:{id:quoteId},UpdateExpression:'SET '+Object.keys(fields).map((_,i)=>`#f${i} = :f${i}`).join(', '),ConditionExpression:'updatedAt = :old AND #status <> :bound AND (attribute_not_exists(ipfsRegisteredPolicyId) OR attribute_type(ipfsRegisteredPolicyId, :nullType))',ExpressionAttributeNames:{...names,'#status':'status'},ExpressionAttributeValues:{...expressionValues,':old':original.updatedAt,':bound':'BOUND',':nullType':'NULL'}}}
       :{Put:{TableName:process.env.QUOTE_TABLE,Item:{id:quoteId,__typename:'Quote',accountId,createdAt:at,...fields},ConditionExpression:'attribute_not_exists(id)'}},

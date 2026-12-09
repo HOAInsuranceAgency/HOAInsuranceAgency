@@ -20,6 +20,7 @@ vi.mock("@aws-sdk/lib-dynamodb", async importOriginal => {
         return { Count: Math.min(matches.length, p.Limit) };
       }
       if (p.IndexName === "website-producers" && h.queryError) throw h.queryError;
+      if (p.ExpressionAttributeValues[':account']) return { Items: [...h.records.entries()].filter(([key,row]) => key.startsWith(`${p.TableName}:`) && row.accountId === p.ExpressionAttributeValues[':account']).map(([,row])=>row) };
       const v = p.ExpressionAttributeValues;
       let items = [...h.records.entries()].filter(([k,r]) => k.startsWith(`${p.TableName}:`) && r[p.ExpressionAttributeNames["#k"] ?? p.ExpressionAttributeNames["#group"]] === (v[":k"] ?? v[":group"]) && (!v[":after"] || r.id > v[":after"]) && (!v[":through"] || r.id <= v[":through"]) && (!v[":prefix"] || r.accountSort?.startsWith(v[":prefix"])) && (!v[":now"] || r.dueAt <= v[":now"])).map(([,r]) => r);
       const sort = p.IndexName === "account" ? "accountSort" : p.IndexName === "due" ? "dueAt" : p.IndexName === "work" ? "workAt" : "id";

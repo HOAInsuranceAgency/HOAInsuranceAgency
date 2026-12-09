@@ -1,14 +1,15 @@
 // @vitest-environment node
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-const h=vi.hoisted(()=>({ledger:vi.fn(),pdf:vi.fn(),archive:vi.fn(),account:vi.fn(),document:vi.fn(),carrier:vi.fn(),quote:vi.fn(),invoice:vi.fn(),loan:vi.fn(),get:vi.fn(),commit:vi.fn()}));
+const h=vi.hoisted(()=>({billing:vi.fn(),ledger:vi.fn(),pdf:vi.fn(),archive:vi.fn(),account:vi.fn(),document:vi.fn(),carrier:vi.fn(),quote:vi.fn(),invoice:vi.fn(),loan:vi.fn(),get:vi.fn(),commit:vi.fn()}));
 vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:h.account},Document:{get:h.document},Carrier:{get:h.carrier},Quote:{get:h.quote},Invoice:{list:h.invoice},PfLoan:{list:h.loan}}})}));
 vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:h.get,commit:h.commit}));
 vi.mock('../../amplify/functions/communications/archivedEvidence',()=>({readEvidencePdf:h.pdf,archiveEvidence:h.archive}));
-vi.mock('../../amplify/functions/broker-fees/store',()=>({getRow:h.ledger}));
+vi.mock('../../amplify/functions/broker-fees/store',()=>({getRow:h.ledger,table:()=> 'BrokerFees'}));
+vi.mock('../../amplify/functions/quote-source-billing',()=>({quoteSourceBillingHistory:h.billing}));
 import { quoteExtractionOperation as action } from '../../amplify/functions/communications/quoteExtraction';
 const document={id:'pdf',entityType:'ACCOUNT',entityId:'a',contentType:'application/pdf',name:'Carrier.pdf',s3Key:'documents/ACCOUNT/a/pdf/carrier.pdf',ocrStatus:'COMPLETE',ocrText:'Premium: $1000',updatedAt:'2026-12-01T15:00:00.000Z'};
 const values={carrierId:'c',lines:['Property'],premium:'1000',effectiveDate:'2027-01-01',expirationDate:'2028-01-01'};
-beforeEach(()=>{vi.clearAllMocks();h.ledger.mockReset().mockResolvedValue(undefined);h.pdf.mockResolvedValue({bytes:new Uint8Array([1]),sha256:'pdf-sha',etag:'etag'});h.archive.mockResolvedValue({key:'archive',sha256:'pdf-sha'});vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));process.env.ACTIVITY_TABLE='Activities';process.env.QUOTE_TABLE='Quotes';process.env.DOCUMENT_TABLE='Documents';process.env.COMMUNICATION_TABLE='Communications';h.get.mockResolvedValue(undefined);h.account.mockResolvedValue({data:{id:'a'}});h.document.mockResolvedValue({data:document});h.carrier.mockResolvedValue({data:{id:'c'}});h.commit.mockResolvedValue(undefined);h.invoice.mockResolvedValue({data:[]});h.loan.mockResolvedValue({data:[]});});
+beforeEach(()=>{vi.clearAllMocks();h.billing.mockReset().mockResolvedValue({invoices:[],loans:[]});h.ledger.mockReset().mockResolvedValue(undefined);h.pdf.mockResolvedValue({bytes:new Uint8Array([1]),sha256:'pdf-sha',etag:'etag'});h.archive.mockResolvedValue({key:'archive',sha256:'pdf-sha'});vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));process.env.ACTIVITY_TABLE='Activities';process.env.QUOTE_TABLE='Quotes';process.env.DOCUMENT_TABLE='Documents';process.env.COMMUNICATION_TABLE='Communications';h.get.mockResolvedValue(undefined);h.account.mockResolvedValue({data:{id:'a'}});h.document.mockResolvedValue({data:document});h.carrier.mockResolvedValue({data:{id:'c'}});h.commit.mockResolvedValue(undefined);h.invoice.mockResolvedValue({data:[]});h.loan.mockResolvedValue({data:[]});});
 afterEach(()=>vi.useRealTimers());
 async function input(){const read=await action('quoteExtraction',{accountId:'a',documentId:'pdf'},'rep');return {accountId:'a',documentId:'pdf',sourceVersion:read.extraction!.sourceVersion,offerId:'offer-1',confirmed:true,values};}
 it('extracts candidates without saving any quote',async()=>{const read=await action('quoteExtraction',{accountId:'a',documentId:'pdf'},'rep');expect(read.extraction?.offers[0].evidence[0].page).toBe(1);expect(h.commit).not.toHaveBeenCalled();});
@@ -21,7 +22,7 @@ it('preserves prior values and requires the exact reviewed revision version',asy
 it('retries an identical reviewed offer without a second quote, and rejects changed retry values',async()=>{const request=await input();const first=await action('confirmQuoteExtraction',request,'rep');const saved=h.commit.mock.calls[0][0].find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item;h.get.mockImplementation(async key=>key===saved.id?saved:undefined);h.commit.mockClear();h.quote.mockResolvedValue({data:{id:first.quoteId,accountId:'a'}});expect(await action('confirmQuoteExtraction',request,'rep')).toEqual(first);expect(h.commit).not.toHaveBeenCalled();await expect(action('confirmQuoteExtraction',{...request,values:{...values,premium:'1100'}},'rep')).rejects.toThrow('already saved');});
 
 it.each([{brokerFee:50},{bindAuthorizedAt:'2026-12-01T12:00:00Z'},{ipfsAmountFinanced:1000}])('does not bypass existing financial or client authorization review: %j',async protectedFields=>{const request=await input();h.quote.mockResolvedValue({data:{id:'old',accountId:'a',status:'QUOTED',updatedAt:document.updatedAt,...protectedFields}});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('new alternative');expect(h.commit).not.toHaveBeenCalled();});
-it('checks every invoice page before revising an existing quote',async()=>{const request=await input();h.quote.mockResolvedValue({data:{id:'old',accountId:'a',status:'QUOTED',updatedAt:document.updatedAt}});h.invoice.mockResolvedValueOnce({data:[],nextToken:'more'}).mockResolvedValueOnce({data:[{id:'invoice'}]});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('billing history');expect(h.commit).not.toHaveBeenCalled();});
+it('checks indexed billing history before revising an existing quote',async()=>{const request=await input();h.quote.mockResolvedValue({data:{id:'old',accountId:'a',status:'QUOTED',updatedAt:document.updatedAt}});h.billing.mockResolvedValueOnce({invoices:[{id:'invoice'}],loans:[]});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('billing history');expect(h.commit).not.toHaveBeenCalled();});
 
 it('rejects bytes replaced under the same document key after review',async()=>{const request=await input();h.pdf.mockResolvedValue({bytes:new Uint8Array([2]),sha256:'changed-pdf',etag:'new'});await expect(action('confirmQuoteExtraction',request,'rep')).rejects.toThrow('PDF changed');expect(h.commit).not.toHaveBeenCalled();});
 it('does not save a quote when immutable source retention fails',async()=>{const request=await input();h.archive.mockRejectedValueOnce(new Error('Storage unavailable'));await expect(action('confirmQuoteExtraction',request,'rep')).rejects.toThrow('Storage unavailable');expect(h.commit).not.toHaveBeenCalled();});
@@ -49,4 +50,15 @@ it.each([{data:null},{data:{id:'saved',accountId:'other'}},{data:null,errors:[{m
  const request=await input();await action('confirmQuoteExtraction',request,'rep');const saved=h.commit.mock.calls[0][0].find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item;
  h.get.mockImplementation(async key=>key===saved.id?saved:undefined);h.quote.mockResolvedValue(response);h.commit.mockClear();
  await expect(action('confirmQuoteExtraction',request,'rep')).rejects.toThrow(/previously/);expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('fences a package fee committed after the revision preflight in its own ledger',async()=>{
+ const request=await input();h.quote.mockResolvedValue({data:{id:'old',accountId:'a',status:'QUOTED',updatedAt:document.updatedAt}});
+ h.commit.mockImplementationOnce(async writes=>{
+   const fence=writes.find((w:any)=>w.ConditionCheck?.Key.id==='package-fee-source:a:old')?.ConditionCheck;
+   expect(fence).toEqual({TableName:'BrokerFees',Key:{id:'package-fee-source:a:old'},ConditionExpression:'attribute_not_exists(id)'});
+   throw new Error('Concurrent package fee committed');
+ });
+ await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('Concurrent package fee');
+ expect(h.invoice).not.toHaveBeenCalled();expect(h.loan).not.toHaveBeenCalled();
 });

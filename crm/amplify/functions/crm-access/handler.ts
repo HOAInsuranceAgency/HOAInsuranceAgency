@@ -1,3 +1,4 @@
+import { deleteQuoteAtomically } from './quote-atomic-delete';
 import { assertPreviewRead } from "../migration-readonly";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -15,9 +16,9 @@ import { publishCrmChange } from "../live-changes";
 import { restoreGroupedDraft } from "./grouped-draft";
 import { isGroupedInvoice } from "../../../../shared/groupedInvoiceGuard";
 const s3 = fileClient();
-type Event = { identity?: Identity; request?: RoleRequest; fieldName?: string; info?: { fieldName?: string }; arguments?: RecordData; nativeConditions?: unknown; nativeAuthFilter?: unknown; mode?: "notify" | "quote-financial" | "invoice-line-draft" | "session" | "read" | "write" | "list" | "admin" | "owner" | "custom-pre" | "custom-post"; model?: string; field?: string; operation?: string; previous?: unknown };
+type Event = { identity?: Identity; request?: RoleRequest; fieldName?: string; info?: { fieldName?: string }; arguments?: RecordData; nativeConditions?: unknown; nativeAuthFilter?: unknown; mode?: "quote-delete" | "notify" | "quote-financial" | "invoice-line-draft" | "session" | "read" | "write" | "list" | "admin" | "owner" | "custom-pre" | "custom-post"; model?: string; field?: string; operation?: string; previous?: unknown };
 export async function handler(event: Event) {
-  assertPreviewRead(!["write", "quote-financial", "invoice-line-draft"].includes(event.mode ?? "") && (event.mode !== undefined || (event.fieldName ?? event.info?.fieldName) === "crmAccess"));
+  assertPreviewRead(!["write", "quote-delete", "quote-financial", "invoice-line-draft"].includes(event.mode ?? "") && (event.mode !== undefined || (event.fieldName ?? event.info?.fieldName) === "crmAccess"));
   if (event.mode === "session") { await assertUserSession(event.identity); return event.previous; }
   if (event.mode === 'notify') { if (event.previous != null) await publishCrmChange(); return event.previous; }
   const access = new AccountAccess(event.identity, undefined, event.request), args = object(event.arguments);
@@ -39,6 +40,7 @@ export async function handler(event: Event) {
     if (!await access.canRecord(id(event.model), connection)) throw new AccessDenied();
     return event.previous;
   }
+  if (event.mode === "quote-delete") { await assertUserSession(event.identity); return deleteQuoteAtomically(access, event); }
   if (event.mode === "quote-financial") { await assertUserSession(event.identity); return updateFeeQuoteAtomically(access, event); }
   if (event.mode === "invoice-line-draft") { await assertUserSession(event.identity); return writeInvoiceDraftLine(access, event); }
   if (event.mode === "write") { await access.write(id(event.model), id(event.operation), object(args.input)); return event.previous; }
