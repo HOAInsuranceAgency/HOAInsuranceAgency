@@ -55,10 +55,10 @@ Browser smoke check completed: saved-source extraction, required-field summary b
 - Frontend and backend type checks passed.
 - CRM production build and Front sidebar build passed. The existing large-bundle warning remains.
 - All local preview builds passed.
-- Backend synthesis passed; largest generated template was 906,426 bytes. This was a local build check, not a deployment.
+- Backend synthesis passed, including a repeat after review corrections. This was a local build check, not a deployment.
 - The broad test run still has **31 failures in five files**, reproduced on an untouched worktree at the same main commit: `backendSentry.test.ts`, `migrationDeploymentGuard.test.ts`, `previewFoundations.test.ts`, `uploadQuota.test.ts`, and `webLeadFields.test.ts`. These exercise Windows path/file-URL and newline-sensitive source checks. They are documented baseline failures, not a green full-suite result.
 - All 2,052 captured full-batch files retained their original hashes; its HEAD remained `bd711659d9841c0fe11763fc6c4ffe0f71a17531`.
-- Hosted CI and automated PR review have not run for this candidate because it has not been pushed. Cloud OCR, evidence storage and live role checks remain release validation gates.
+- Published as [main PR #242](https://github.com/HOAInsuranceAgency/HOAInsuranceAgency/pull/242) and [staging companion #243](https://github.com/HOAInsuranceAgency/HOAInsuranceAgency/pull/243). Automated review findings have been addressed. Use each PR's final-commit checks for the current hosted verification result; earlier runs do not certify later commits. Cloud OCR, evidence storage and live role checks remain release validation gates.
 
 Local logs and preservation evidence are outside the candidate in `.worktrees/carrier-quotes-evidence/`.
 
@@ -77,5 +77,6 @@ Built on main after #229 and #238, retaining package-fee, authorization and exis
 - Compact forecasts retain expanded coverage details and review flags. Unreviewed revisions cannot be bound.
 - Existing proposal preview/PDF include the public expanded coverage terms, endorsements and requirements; source references remain internal. This does not introduce the later proposal redesign or client-signing batch.
 - PDF uploads enforce the same 20 MB maximum before upload and on the backend.
+- Generated permissions include DeleteItem only for the Quote table. The Settings draft-retention regression waits for initial identifiers before editing, avoiding an initial-load timing race in hosted tests.
 
 Hosted checks must pass on the final pushed commit before approval. Actual staging upload/OCR and role-based smoke testing remain a post-approval deployment gate, not a claim from local fixtures.
