@@ -79,8 +79,8 @@ it('opens the new-statement form on the first click with remembered navigation',
   }
   render(<RememberedInbox/>);
   fireEvent.click(await screen.findByRole('button',{name:'Log carrier statement'}));
-  expect(await screen.findByLabelText('Statement reference')).toBeVisible();
-  expect(screen.getByRole('button',{name:'Save to inbox'})).toBeVisible();
+  expect(await screen.findByLabelText('Statement files')).toBeVisible();
+  expect(screen.getByRole('button',{name:'Confirm file details & prepare statements'})).toBeVisible();
 });
 beforeEach(() => {
   vi.resetAllMocks();
@@ -98,21 +98,15 @@ it("logs an arrival without requesting policy matches or bank payment details", 
   fireEvent.click(
     await screen.findByRole("button", { name: "Log carrier statement" }),
   );
-  fireEvent.change(screen.getByLabelText("Carrier"), {
-    target: { value: "c" },
-  });
-  fireEvent.change(screen.getByLabelText("Statement reference"), {
-    target: { value: "TEST-ARRIVAL" },
-  });
-  fireEvent.change(screen.getByLabelText("Original file"), {
+  fireEvent.change(screen.getByLabelText("Statement files"), {
     target: {
       files: [new File(["test"], "carrier.pdf", { type: "application/pdf" })],
     },
   });
+  fireEvent.change(screen.getByLabelText("Carrier for carrier.pdf"), {target: { value: "c" }});
+  fireEvent.change(screen.getByLabelText("Statement reference"), {target: { value: "TEST-ARRIVAL" }});
   expect(screen.queryByLabelText("Actual commission receipt date")).toBeNull();
-  fireEvent.submit(
-    screen.getByRole("button", { name: "Save to inbox" }).closest("form")!,
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Confirm file details & prepare statements" }));
   await waitFor(() =>
     expect(h.action).toHaveBeenCalledWith(
       "saveStatementIntake",
@@ -281,17 +275,10 @@ it("suggests all recognizable source columns but imports only after confirmation
   expect(screen.getByLabelText("Policy effective date")).toHaveValue("3");
   expect(screen.getByLabelText("Transaction type")).toHaveValue("4");
   expect(screen.queryByText(/difference to resolve/)).toBeNull();
-  const button=screen.getByRole("button",{name:"Import rows & remember format"});
-  expect(button).toBeDisabled();
-  expect(h.action.mock.calls.some(([op])=>op==="saveIntakeRows")).toBe(false);
-  const confirmation=screen.getByRole("checkbox",{name:/I checked the mapping/});
-  fireEvent.click(confirmation);
+  const button=screen.getByRole("button",{name:"Confirm mapping & prepare review"});
   expect(button).toBeEnabled();
-  fireEvent.change(screen.getByLabelText("Policy effective date"),{target:{value:"-1"}});
-  expect(confirmation).not.toBeChecked();
-  expect(button).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Policy effective date"),{target:{value:"3"}});
-  fireEvent.click(confirmation);
+  expect(h.action.mock.calls.some(([op])=>op==="saveIntakeRows")).toBe(false);
+  expect(screen.queryByRole("checkbox",{name:/I checked the mapping/})).toBeNull();
   fireEvent.click(button);
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith("saveIntakeRows",expect.objectContaining({confirmed:false,extractionReviewed:false,rows:expect.arrayContaining([expect.objectContaining({agencyCents:100000,reviewStatus:"PENDING"}),expect.objectContaining({agencyCents:50000,reviewStatus:"PENDING"})])})));
   await waitFor(()=>expect(screen.getByRole("heading",{name:"Policy matches & eligibility"})).toHaveFocus());

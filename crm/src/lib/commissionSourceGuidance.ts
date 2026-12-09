@@ -1,6 +1,7 @@
 import { formatUsdCents } from "../../../shared/money";
 import { importedMoney, type StatementImportMapping } from "../../../shared/commissionImport";
-import { reuseImportMapping, type CarrierImportTemplate } from "../../../shared/commissionIntake";
+import { reuseImportMapping, prepareIntakeRows, type CarrierImportTemplate } from "../../../shared/commissionIntake";
+import type {CommissionPolicy} from "../../../shared/commissions";
 
 export const importColumnLabels: Record<keyof StatementImportMapping, string> = {
   policy: "Policy number", reference: "Transaction reference", amount: "Agency commission amount",
@@ -42,4 +43,15 @@ export function suggestImportTable(tables: { rows: string[][] }[], template?: Ca
     if (mapping.policy >= 0 && mapping.reference >= 0 && mapping.amount >= 0 && header < table.rows.length - 1) candidates.push({sheet, header});
   }));
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** Preparation only: exact saved headings may carry forward without reconfirming
+ * the format. Unknown/ambiguous tables and all financial decisions remain reviewable. */
+export function prepareSavedStatementFormat(tables:{rows:string[][]}[],template:CarrierImportTemplate|undefined,intakeId:string,carrierId:string,policies:CommissionPolicy[]) {
+  if(!template||template.carrierId!==carrierId)return undefined;
+  const choice=suggestImportTable(tables,template);
+  if(!choice)return undefined;
+  const table=tables[choice.sheet].rows.slice(choice.header),headers=table[0];
+  if(JSON.stringify(headers.map(h=>h.trim().toLowerCase()))!==JSON.stringify(template.headers.map(h=>h.trim().toLowerCase())))return undefined;
+  return prepareIntakeRows(table,suggestImportMapping(headers,template),intakeId,choice.sheet*10000+choice.header,policies,carrierId);
 }

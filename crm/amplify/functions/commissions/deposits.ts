@@ -1,13 +1,14 @@
-import { requireStatementIndexes } from './statement-reads';
+import { requireStatementIndexes, intakeSettlements } from './statement-reads';
+import { type StatementIntake, type IntakeSettlement } from '../../../../shared/commissionIntake';
 import { settlementBankKey } from './statement-index';
 import { createHash } from 'node:crypto';
-import { batchPaidCents, commissionRevenueLabel, required, type CommissionBatch, type CommissionEntry, type CommissionPolicy, type CommissionStatement } from '../../../../shared/commissions';
-import { depositReference, validateDeposit, type CommissionDeposit } from '../../../../shared/commissionDeposits';
+import { batchPaidCents, commissionRevenueLabel, required, integer, sum, MONEY_MAX, type CommissionBatch, type CommissionEntry, type CommissionPolicy, type CommissionStatement } from '../../../../shared/commissions';
+import { depositReference, depositRemainingCents, statementReceiptBalance, validateDeposit, type CommissionDeposit } from '../../../../shared/commissionDeposits';
 import { departureDecision, receiptEarningId, type CommissionDeparture, type CommissionEarning } from '../../../../shared/commissionExceptions';
 import { payrollDay, payrollRowKey } from '../../../../shared/commissionPayroll';
 import * as store from './store';
 
-export const depositOperations = new Set(['recordUnmatchedDeposit', 'resolveUnmatchedDeposit']);
+export const depositOperations = new Set(['recordUnmatchedDeposit', 'resolveUnmatchedDeposit', 'matchCommissionDeposit']);
 export const depositKey = (reference: string) => createHash('sha256').update(depositReference(reference)).digest('hex');
 const change = (kind: string, value: unknown, previous?: unknown): store.Change => ({kind, value: value as store.Change['value'], ...(previous ? {previous: previous as store.Data} : {})});
 export const noSavedDeposit = (reference: string): store.Transaction[number] => ({ ConditionCheck: {
@@ -99,8 +100,47 @@ export async function depositAction(actor: string, operation: string, input: sto
     return {ok:true,depositId:id};
   }
   const old = await store.get<CommissionDeposit>('COMMISSION_DEPOSIT', required(input.id,'a saved deposit',128));
+  if (operation === 'matchCommissionDeposit') {
+    const requestId=required(input.requestId,'the allocation request',128);
+    const receipt=await store.get<{fingerprint:string;result:unknown}>('DEPOSIT_MATCH',requestId);
+    const allocations=input.allocations;
+    if (!Array.isArray(allocations)||!allocations.length||allocations.length>8) throw new Error('Choose 1–8 statement portions for this receipt.');
+    const selected=allocations.map((a:store.Data)=>({intakeId:required(a.intakeId,'a statement'),version:integer(a.version,0,Number.MAX_SAFE_INTEGER,'statement version'),amountCents:integer(a.amountCents,1,MONEY_MAX,'allocated amount')}));
+    if (new Set(selected.map(a=>a.intakeId)).size!==selected.length) throw new Error('Choose each statement once.');
+    const fingerprint=JSON.stringify({id:input.id,version:input.version,allocations:[...selected].sort((a,b)=>a.intakeId.localeCompare(b.intakeId))});
+    if (receipt) {
+      if (receipt.fingerprint!==fingerprint) throw new Error('This request already records a different allocation.');
+      return receipt.result;
+    }
+    if (!old||old.status!=='AWAITING_REMITTANCE'||old.version!==input.version) throw new Error('This receipt changed. Refresh its remaining balance.');
+    if (input.confirmed!==true) throw new Error('Confirm the actual receipt and remittance breakdown.');
+    const allocated=sum(selected.map(a=>a.amountCents));
+    if (allocated>depositRemainingCents(old)) throw new Error('The proposed allocation exceeds the remaining receipt.');
+    const intakes=await store.getMany<StatementIntake>(selected.map(a=>({kind:'STATEMENT_INTAKE',id:a.intakeId})));
+    const writes:store.Change[]=[];
+    const portions=[];
+    for(const a of selected) {
+      const intake=intakes.find(i=>i.id===a.intakeId);
+      if(!intake||intake.status!=='OPEN'||intake.version!==a.version||(old.carrierId&&old.carrierId!==intake.carrierId)) throw new Error('A statement or carrier changed. Review the remittance again.');
+      const balance=statementReceiptBalance(intake,await intakeSettlements(intake.id));
+      if(balance===undefined||a.amountCents>balance) throw new Error('A statement allocation exceeds its remaining balance.');
+      const id=depositKey(old.id+'|'+requestId+'|'+intake.id);
+      const portion:IntakeSettlement={id,version:0,depositId:old.id,bankReference:old.reference,intakeId:intake.id,carrierId:intake.carrierId,
+        reference:old.reference.slice(0,100)+' / '+id.slice(0,12),receivedOn:old.receivedOn,totalCents:a.amountCents,settlementType:'DEPOSIT',
+        evidence:old.evidence,status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:new Date().toISOString(),createdBy:actor};
+      portions.push({intakeId:intake.id,settlementId:id,amountCents:a.amountCents});
+      writes.push(change('INTAKE_SETTLEMENT',portion),change('SETTLEMENT',{id,intakeId:intake.id,intakeSettlementId:id,amount:a.amountCents}),change('STATEMENT_INTAKE',intake,intake));
+    }
+    const remaining=depositRemainingCents(old)-allocated;
+    const result={ok:true,remainingCents:remaining,portions};
+    writes.push(change('COMMISSION_DEPOSIT',{...old,allocations:[...(old.allocations??[]),...portions],status:remaining?'AWAITING_REMITTANCE':'LINKED'},old),
+      change('PAYROLL_STATE',{id:'reconciliation'},reconciliation),change('DEPOSIT_MATCH',{id:requestId,fingerprint,result}),...(await holdReceiptPayroll(old.receivedOn)));
+    await store.commit(writes,actor);
+    return result;
+  }
   if (!old || old.status !== 'AWAITING_REMITTANCE') throw new Error('Only a deposit awaiting remittance can be resolved here. Review linked payments in their statement.');
   if (input.version !== old.version) throw new Error('This deposit changed. Refresh before confirming.');
+  if(input.status==='VOID'&&old.allocations?.some(a=>!a.voided)) throw new Error('Correct the linked statement portions before voiding this receipt.');
   if (input.confirmed !== true || !['NO_EMPLOYEE_COMMISSION','VOID'].includes(String(input.status))) throw new Error('Confirm the deposit resolution.');
   const resolutionReason = required(input.reason,'the resolution reason and supporting evidence',2000);
   await store.commit([change('COMMISSION_DEPOSIT',{...old,status:input.status,resolutionReason},old),change('PAYROLL_STATE',{id:'reconciliation'},reconciliation)],actor);

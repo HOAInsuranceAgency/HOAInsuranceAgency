@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
-import { displayCommissionAmount, suggestImportTable, suggestImportMapping } from "./commissionSourceGuidance";
+import { displayCommissionAmount, suggestImportTable, suggestImportMapping,prepareSavedStatementFormat } from "./commissionSourceGuidance";
 import type { CarrierImportTemplate } from "../../../shared/commissionIntake";
+it('prepares only an unambiguous saved carrier format, retaining pending decisions and invalid rows',()=>{
+  const template={carrierId:'c',headers:['Policy','Reference','Amount'],mapping:{policy:0,reference:1,amount:2,effective:-1,transaction:-1}} as CarrierImportTemplate;
+  const table={rows:[template.headers,['P1','R1','100.00'],['P2','R2','bad']]};
+  const rows=prepareSavedStatementFormat([table],template,'i','c',[])!;
+  expect(rows).toHaveLength(2);expect(rows.every(r=>r.reviewStatus==='PENDING')).toBe(true);
+  expect(rows[1].importIssue).toBeTruthy();
+  expect(prepareSavedStatementFormat([table,table],template,'i','c',[])).toBeUndefined();
+  expect(prepareSavedStatementFormat([table],template,'i','other',[])).toBeUndefined();
+  expect(prepareSavedStatementFormat([table],undefined,'i','c',[])).toBeUndefined();
+});
 it("leaves duplicate, unfamiliar and competing amount headings for explicit review",()=>{
   expect(suggestImportMapping(["Policy","Policy #","Reference","Amount","Commission Amount","Effective","Transaction"])).toEqual({policy:-1,reference:2,amount:-1,effective:5,transaction:6});
   expect(suggestImportMapping(["Policy","Reference","Premium","Date","Status"])).toEqual({policy:0,reference:1,amount:-1,effective:-1,transaction:-1});

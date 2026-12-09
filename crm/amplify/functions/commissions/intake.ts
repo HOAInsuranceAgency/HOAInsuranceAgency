@@ -293,10 +293,11 @@ export async function intakeAction(
         "INTAKE_FILE",
         hash(carrierId + "|" + fileHash),
       );
-      if (duplicate)
-        throw new Error(
-          "This source file is already logged. Open its existing statement inbox record.",
-        );
+      if (duplicate) {
+        const existing=await store.get<StatementIntake>('STATEMENT_INTAKE',duplicate.intakeId);
+        if(!existing||existing.carrierId!==carrierId) throw new Error('The original statement needs review before this file can be added.');
+        return {ok:true,duplicate:true,intakeId:existing.id,status:existing.status};
+      }
     }
     const referenceId = settlementRefKey(carrierId, reference);
     const referenceClaim = await store.get<{ intakeId: string }>(
@@ -507,6 +508,7 @@ export async function intakeAction(
     const deposit = input.depositId ? await store.get<CommissionDeposit>('COMMISSION_DEPOSIT', required(input.depositId, 'a saved deposit', 128)) : undefined;
     if (input.depositId) {
       if (!deposit || deposit.status !== 'AWAITING_REMITTANCE' || input.depositVersion !== deposit.version) throw new Error('This deposit changed. Refresh and review it again.');
+      if(deposit.allocations?.length) throw new Error('Use the receipt breakdown to allocate its remaining balance.');
       if (deposit.carrierId && deposit.carrierId !== intake.carrierId) throw new Error('This statement is for a different carrier. Review the original deposit.');
       const balance = statementReceiptBalance(intake, await intakeSettlements(intake.id));
       if (balance === undefined || balance < deposit.totalCents) throw new Error('The deposit exceeds the unpaid statement balance, or the statement total is missing. Review the remittance before linking.');
@@ -746,7 +748,7 @@ export async function intakeAction(
   version(input, settlement);
   if (operation === "voidIntakeSettlement") {
     const deposit = settlement.depositId ? await store.get<CommissionDeposit>('COMMISSION_DEPOSIT',settlement.depositId) : undefined;
-    if (settlement.depositId && (!deposit || deposit.status !== 'LINKED' || deposit.settlementId !== settlement.id)) throw new Error('Linked deposit records changed. Refresh and review the receipt.');
+    if (settlement.depositId && (!deposit || (deposit.allocations ? !deposit.allocations.some(a=>a.settlementId===settlement.id&&!a.voided) : deposit.status !== 'LINKED' || deposit.settlementId !== settlement.id))) throw new Error('Linked deposit records changed. Refresh and review the receipt.');
     if (settlement.postedRows.length || settlement.status === "POSTED")
       throw new Error(
         "Posted settlements require linked corrections, not voiding.",
@@ -759,7 +761,7 @@ export async function intakeAction(
       );
     await store.commit(
       [
-        ...(deposit ? [change("COMMISSION_DEPOSIT", {...deposit,status:"VOID",resolutionReason:required(input.reason,"the correction reason and evidence",2000)},deposit)] : []),
+        ...(deposit ? [change("COMMISSION_DEPOSIT", {...deposit,status:deposit.allocations?"AWAITING_REMITTANCE":"VOID",...(deposit.allocations?{allocations:deposit.allocations.map(a=>a.settlementId===settlement.id?{...a,voided:true}:a)}:{}),resolutionReason:required(input.reason,"the correction reason and evidence",2000)},deposit)] : []),
         change(
           "INTAKE_SETTLEMENT",
           {

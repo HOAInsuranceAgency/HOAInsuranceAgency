@@ -1,4 +1,5 @@
 import CommissionReferenceField from '../../components/CommissionReferenceField';
+import {CommissionSetupRequirementsContext,CommissionSetupLoading,setupHistoryProblem} from '../../lib/commissionSetupReview';
 import { useContext,useState } from 'react';
 import {
 ACCOUNT_COMMISSION_CLASSES,
@@ -39,13 +40,14 @@ export function AccountClassificationResource({ id, onSaved }: { id: string; onS
   if (resource.error)
     return (
       <div role="alert">
+        <CommissionSetupLoading/>
         <p>{resource.error}</p>
         <Button type="button" variant="secondary" onClick={() => void resource.refetch()}>
           Retry account classification
         </Button>
       </div>
     );
-  if (!resource.data || resource.loading) return <p>Loading account classification…</p>;
+  if (!resource.data || resource.loading) return <><CommissionSetupLoading/><p>Loading account classification…</p></>;
   return (
     <AccountClassificationEditor
       key={`${id}:${resource.data.classification?.version ?? 0}`}
@@ -68,6 +70,7 @@ export function AccountClassificationEditor({
   account?: CommissionAccount;
   refresh: () => Promise<void>;
 }) {
+  const requirements=useContext(CommissionSetupRequirementsContext);
   const [history, setHistory] = useState(
     account?.firstBoundOn ? 'BOUND' : account?.neverBound ? 'NEW' : '',
   );
@@ -83,8 +86,10 @@ export function AccountClassificationEditor({
       },
     ],
   );
+  const problem=setupHistoryProblem(requirements,history,firstBoundOn,periods);
   return (
     <ActionForm
+      disabled={!!problem}
       title={`${name} · commission classification`}
       draft={{ history, firstBoundOn, bindingEvidence, periods }}
       button="Save classification"
@@ -104,6 +109,7 @@ export function AccountClassificationEditor({
         })
       }
     >
+      {problem&&<p role="alert">{problem}</p>}
       <p className="small muted">
         Use the bind date for new business and the term effective date for renewals. Existing
         snapshots keep their original classification and rate. Through dates are inclusive.

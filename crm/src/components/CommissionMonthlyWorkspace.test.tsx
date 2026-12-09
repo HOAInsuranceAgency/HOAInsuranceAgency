@@ -5,7 +5,7 @@ import type {CommissionRunWorkspace} from '../../../shared/commissionRun';
 import type {CommissionOverview} from '../../../shared/commissions';
 import {commissionPolicy} from '../test/commissionFixtures';
 const h=vi.hoisted(()=>({action:vi.fn(),denied:vi.fn()}));
-vi.mock('../lib/commissions',()=>({commissionWorkflowAction:h.action}));
+vi.mock('../lib/commissions',()=>({commissionWorkflowAction:h.action,readCommissions:async()=>data}));
 vi.mock('../lib/client',()=>({friendlyError:(e:Error)=>e.message}));
 vi.mock('../lib/commissionEditProtection',()=>({useCommissionUnsavedChanges:vi.fn(),useEditProtection:()=>({requestLeave:(f:()=>void)=>f()})}));
 vi.mock('./CommissionIntake',()=>({default:({refreshLedger}:{refreshLedger:()=>Promise<void>})=><button onClick={()=>void refreshLedger()}>Refresh source records</button>}));
@@ -88,7 +88,7 @@ it('confirms a missing original sent date inside the hold release without anothe
   expect(h.action.mock.calls.some(c=>c[0]==='recordCommissionRunEvent')).toBe(false);
 });
 it('does not default an actual payment date or amount from the schedule',async()=>{
-  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));fireEvent.click(screen.getByRole('button',{name:'Enter an external confirmation manually'}));
   expect(screen.getByLabelText('Actual payment date')).toHaveValue('');
   expect(screen.getByLabelText('Amount actually paid ($)')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Actual payment date'),{target:{value:'2026-11-30'}});
@@ -107,7 +107,7 @@ it('carries an applicable sent report into submission without reentering its dat
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('recordCommissionRunEvent',expect.objectContaining({deliveryId:'sent',deliveryVersion:2,reportHash:'hash'})));
 });
 it('shows an invalid payment amount as a recoverable error',async()=>{
-  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));fireEvent.click(screen.getByRole('button',{name:'Enter an external confirmation manually'}));
   fireEvent.change(screen.getByLabelText('Actual payment date'),{target:{value:'2026-11-30'}});
   fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'abc'}});
   fireEvent.change(screen.getByLabelText('Employee payment confirmation reference'),{target:{value:'Bank confirmation'}});
@@ -133,7 +133,7 @@ it('refreshes a rejected approval and clears its confirmation',async()=>{
   expect(check).not.toBeChecked();expect(approve).toBeDisabled();
 });
 it('keeps payment validation and server errors inside the dialog',async()=>{
-  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));fireEvent.click(screen.getByRole('button',{name:'Enter an external confirmation manually'}));
   const dialog=screen.getByRole('dialog');
   fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'24.01'}});
   expect(within(dialog).getByRole('alert')).toHaveTextContent('remaining approved');
