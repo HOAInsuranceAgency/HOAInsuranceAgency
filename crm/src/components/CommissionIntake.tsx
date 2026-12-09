@@ -1,3 +1,4 @@
+import CommissionBatchIntake from './CommissionBatchIntake';
 import { formatUsdCents as money } from "../../../shared/money";
 import type { CommissionOperationName } from '../../../shared/apiOperations';
 import { useEffect,useRef,useState,type ChangeEvent,type FormEvent,type InputHTMLAttributes,type ReactNode } from "react";
@@ -21,8 +22,7 @@ import { isCarrierReceipt, sum,type CommissionOverview } from "../../../shared/c
 import { isAuthorizationError } from "../../../shared/authorizationError";
 import { useEditProtection,useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
 import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
-import { displayCommissionAmount,importColumnLabels,suggestImportMapping,suggestImportTable } from '../lib/commissionSourceGuidance';
-import { attachCommissionStatement } from "../lib/commissionStatementAttachment";
+import { displayCommissionAmount,importColumnLabels,suggestImportMapping,suggestImportTable,prepareSavedStatementFormat } from '../lib/commissionSourceGuidance';
 import { readCommissionWorkbook } from "../lib/commissionWorkbook";
 import { CommissionBadge,useCommissionPreference,useCommissionWorkflow } from '../lib/commissionWorkflow';
 import { useAsyncResource } from "../lib/useAsyncResource";
@@ -39,13 +39,6 @@ import { Table } from './ui/Table';
 import { Textarea } from './ui/Textarea';
 
 
-const today = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
 type Detail = {
   intake: StatementIntake;
   rows: IntakeRow[];
@@ -319,6 +312,8 @@ export default function CommissionIntake({
       {adding && (
         <NewIntake
           carriers={data.carriers}
+          policies={data.policies}
+          templates={workspace.templates}
           onError={denied}
           saved={async (id) => {
             await refresh();
@@ -420,118 +415,7 @@ export default function CommissionIntake({
     </section>
   );
 }
-function NewIntake({
-  carriers,
-  saved,
-  cancel,
-  onError,
-}: {
-  carriers: CommissionOverview["carriers"];
-  saved: (id: string) => Promise<void>;
-  cancel: () => void;
-  onError: (e: unknown) => void;
-}) {
-  const [id] = useState(() => crypto.randomUUID()),
-    [carrierId, setCarrier] = useState(""),
-    [reference, setReference] = useState(""),
-    [date, setDate] = useState(today()),
-    [file, setFile] = useState<File | null>(null);
-  const source = useRef("");
-  const task = useTask(onError);
-  const { markClean } = useUnsavedChanges(
-    !!file || !!reference || !!carrierId,
-    { busy: task.busy },
-  );
-  return (
-    <form
-      className="card intake-editor"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void task.run(async () => {
-          if (!file) throw new Error("Choose the original carrier statement.");
-          if (file.size > 10_000_000)
-            throw new Error("Use a source file up to 10 MB.");
-          if (!source.current)
-            source.current = (await attachCommissionStatement(file)).key;
-          await commissionAction("saveStatementIntake", {
-            id,
-            version: 0,
-            carrierId,
-            reference,
-            documentReceivedOn: date,
-            source: source.current,
-            filename: file.name,
-          });
-          markClean();
-          await saved(id);
-        });
-      }}
-    >
-      <h3>Log a received statement</h3>
-      <fieldset disabled={task.busy}>
-        <div className="form-grid">
-          <label className="field">
-            Carrier
-            <Select
-              required
-              value={carrierId}
-              onChange={(e) => setCarrier(e.target.value)}
-            >
-              <option value="">Choose carrier</option>
-              {carriers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <Field
-            label="Statement reference"
-            required
-            value={reference}
-            set={setReference}
-          />
-          <Field
-            label="Statement received on"
-            required
-            type="date"
-            value={date}
-            set={setDate}
-          />
-          <label className="field">
-            Original file
-            <Input
-              required
-              type="file"
-              accept=".pdf,.csv,.xlsx,.png,.jpg,.jpeg"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) {
-                  setFile(f);
-                  source.current = "";
-                  if (!reference) setReference(f.name.replace(/\.[^.]+$/, ""));
-                }
-              }}
-            />
-          </label>
-        </div>
-        <p className="small muted">
-          You can save now without matching policies or entering payment
-          details.
-        </p>
-        <div className="intake-actions">
-          <Button variant="primary">
-            {task.busy ? "Saving…" : "Save to inbox"}
-          </Button>
-          <Button type="button" variant="secondary" onClick={cancel}>
-            Cancel
-          </Button>
-        </div>
-      </fieldset>
-      <Feedback task={task} />
-    </form>
-  );
-}
+const NewIntake = CommissionBatchIntake;
 function IntakeDetail({
   id,
   data,
@@ -925,6 +809,16 @@ function IntakeImport({
     setMapping(suggestImportMapping(next[index]?.rows[head] ?? [], template));
     setReviewed(false);
   };
+  const autoPrepared=useRef(false);
+  const prepare=async(next:SourceTable[])=>{
+    choose(next);
+    if(rows.length||autoPrepared.current)return;
+    const proposed=prepareSavedStatementFormat(next,template,intake.id,intake.carrierId,data.policies);
+    if(!proposed?.length)return;
+    autoPrepared.current=true;
+    await saveRows(proposed,false);
+    task.setMessage('Saved carrier format reused. Source rows are prepared for your review; no money has been posted.');
+  };
   useUnsavedChanges(reviewed, { busy: task.busy });
   const read = async () => {
     if (/\.(csv|xlsx)$/i.test(intake.filename)) {
@@ -934,11 +828,11 @@ function IntakeImport({
       const response = await fetch(source.url);
       if (!response.ok) throw new Error("Could not read the original file.");
       if (/\.xlsx$/i.test(intake.filename))
-        choose(
+        await prepare(
           readCommissionWorkbook(new Uint8Array(await response.arrayBuffer())),
         );
       else
-        choose([
+        await prepare([
           {
             name: intake.filename,
             rows: parseStatementCsv(await response.text()),
@@ -959,7 +853,7 @@ function IntakeImport({
         if (!intake.extractionJobId) await refresh();
       } else {
         setProcessing(false);
-        choose(result.tables ?? []);
+        await prepare(result.tables ?? []);
         setText(result.text ?? "");
         task.setMessage(
           "Review all extracted values against the original before importing.",
@@ -1163,20 +1057,12 @@ function IntakeImport({
               <div className="intake-import-confirm">
               <h4>Confirm the preview to continue</h4>
               {!!preview.some(r => r.summaryLabel) && <p><strong>{preview.filter(r => r.summaryLabel).length} possible summary rows detected.</strong> They will be retained for review. In the next step, compare their labels with the original and choose Exclude these summary rows.</p>}
-              <p className="small">{reviewed ? "Ready to import. The next screen section is policy and eligibility review." : "The import button becomes available after you check the confirmation below."}</p>
-              <label className="commission-check">
-                <Input
-                  type="checkbox"
-                  checked={reviewed}
-                  onChange={(e) => setReviewed(e.target.checked)}
-                />{" "}
-                I checked the mapping against the original. Import these rows,
-                replacing editable rows from this same table.
-              </label>
+              <p className="small">{reviewed ? "Ready to import. The next screen section is policy and eligibility review." : "Check the suggested mapping, then confirm it once to prepare these rows."}</p>
+              <p>The confirmation action accepts the displayed mapping for preparation. Financial approval remains separate.</p>
               <div className="intake-actions">
                 <Button
                   variant="primary"
-                  disabled={!reviewed || task.busy || !preview.length}
+                  disabled={task.busy || !preview.length}
                   onClick={() =>
                     void task.run(async () => {
                       await commissionAction("saveCarrierImportTemplate", { carrierId: intake.carrierId, version: template?.version ?? 0, headers: table![0], mapping });
@@ -1189,7 +1075,7 @@ function IntakeImport({
                     })
                   }
                 >
-                  Import rows & remember format
+                  Confirm mapping & prepare review
                 </Button>
               </div></div>
             </>
