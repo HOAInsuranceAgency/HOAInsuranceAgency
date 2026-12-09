@@ -94,6 +94,11 @@ it('installs bounded managed grants without consuming the communications role in
   expect(mutations[1].Action).toBe('dynamodb:UpdateItem');
   expect(JSON.stringify(mutations[1].Resource)).toContain('Invoice-fixture-api-id-NONE');
   expect([mutations[1].Resource].flat()).toHaveLength(1);
+  const deletions = statements.filter((statement:any) => [statement.Action].flat().includes('dynamodb:DeleteItem'));
+  expect(deletions).toHaveLength(1);
+  expect([deletions[0].Resource].flat()).toHaveLength(1);
+  expect(JSON.stringify(deletions[0].Resource)).toContain('Quote-fixture-api-id-NONE');
+  expect(JSON.stringify(deletions[0].Resource)).not.toContain('/index/');
   const puts = statements.filter((statement:any) => [statement.Action].flat().includes('dynamodb:PutItem'));
   expect(puts).toHaveLength(1);
   expect(JSON.stringify(puts[0].Resource)).toContain('BrokerFeeLedger');
