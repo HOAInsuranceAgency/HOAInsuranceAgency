@@ -57,3 +57,18 @@ The local API preview now mounts the actual CommissionView with a representative
 Focused checks: 75 tests across monthly workspace, unsaved edits, commission navigation and shared control architecture pass. Repository module boundaries pass. The original checkout snapshot still matches all 1,497 tracked files. The frontend type/build result is recorded in the PR update after completion.
 
 Deployment status for this layout correction: not yet deployed. The existing staging release described above predates this correction. The AWS session expired; publishing requires a renewed sign-in. Production, deployment settings, commission data and report email settings have not been changed.
+
+
+## Follow-up local visual and connection review
+
+The next local review tightened statement entry and stage-specific information. Receive statement now opens the multi-file entry form directly with the selected payroll context. Statement and calendar editors use the available width; payroll draft components remain mounted behind them. The entry form's return action now goes back to the same payroll rather than the general inbox.
+
+Source cards identify the whole statement total separately from actual receipt dates/amounts; missing totals are not displayed as zero. Review shows proposed employee commission, while approved payroll also shows paid/remaining balances. The compact phone table fits the reviewed amounts without horizontal overflow. Held-out receipts and reasons stay visible before approval. A payroll review hold disables submission/payment entry while leaving its recovery action available. Missing report metadata and unavailable remembered runs have explicit recovery paths.
+
+The local inbox fixture now matches the two linked statement fixtures, and approved scenarios include saved report metadata. Separate held and missing-report fixture states exercise recovery. The shared resource hook already isolates run changes; a delayed-response regression confirms that prior-run amounts are not displayed while another run loads. No separate calculation or persistence layer was added.
+
+Verification: 209 focused tests pass across the monthly workspace, unsaved changes, intake, commission page, control architecture, API contract and commission run handler files (the last affected workspace file passes all 32 tests). Coverage includes the historical $536.80 calculation, duplicate calendar/monthly payments, report hashes and revisions, immutable submission dates, cutoff scope, stale reviews, and hold recovery. Final frontend type check, CRM build, connected-preview build, module boundaries and diff whitespace checks pass. The existing bundle-size warnings remain. The original checkout snapshot still matches all 1,497 tracked files.
+
+Browser checks covered Prepare, Review, Finish, Completed, source entry/detail, held payroll and missing report states at desktop and phone widths. Linked-source IDs and return navigation were checked; the final reviewed page showed no console errors. These are local fixture and handler checks, not a new live save-to-payment replay. Live staging commit/API verification remains for the next authorized deployment.
+
+These follow-up changes remain local for layout review. No push, merge, staging/production deployment, live record edit or email setting change was performed.

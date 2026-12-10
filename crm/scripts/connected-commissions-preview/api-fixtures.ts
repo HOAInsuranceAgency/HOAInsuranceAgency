@@ -31,18 +31,21 @@ export async function commissionWorkflowAction(operation:string,input:Record<str
       workspace.sources=[];
       workspace.preview=undefined;
     }
-    if(scenario==='finish'||scenario==='completed'){
+    if(['finish','completed','held','missing-report'].includes(scenario)){
       const completed=scenario==='completed', totalCents=rows.reduce((n,r)=>n+r.amountCents,0);
       workspace.payroll.cycles=[{...cycle,status:completed?'PAID':'APPROVED',totalCents,batchIds:['batch'],...(completed?{submittedOn:'2026-11-23'}:{})}];
       workspace.payroll.batches=[{id:'batch',version:1,cycleId:cycle.id,cycleRevision:1,producerId:'producer',producerName:'Avery Brooks',cutoff:cycle.cutoff,payDate:cycle.payDate,status:completed?'PAID':'APPROVED',totalCents,lines:rows}];
       workspace.preview=undefined;
+      if(scenario!=='missing-report')workspace.payroll.reports=[{id:'fictional-report',cycleId:cycle.id,revision:1,totalCents,createdAt:'2026-11-23T12:00:00Z',createdBy:'fictional-owner',contentHash:'fictional'}];
+      if(scenario==='held')workspace.payroll.cycles[0].reviewRequired='Confirm the supporting receipt before continuing with this unchanged payroll.';
       if(completed)workspace.events=[{id:'payment',version:1,cycleId:cycle.id,revision:1,eventType:'PAYMENT',occurredOn:'2026-11-27',amountCents:totalCents,reference:'Fictional bank confirmation',reportHash:'fictional',recordedAt:'2026-11-27T15:00:00Z',recordedBy:'fictional-owner'}];
     }
     return structuredClone(workspace);
   }
   if(operation==='commissionRunReceiptChoices')return {choices:[]};
+  if(operation==='intakeWorkspace')return structuredClone({intakes:sources.map(s=>s.intake),settlements:sources.flatMap(s=>s.settlements),templates:[],deposits:[]});
   if(operation==='getStatementIntake')return structuredClone(sources.find(s=>s.intake.id===input.id)??sources[0]);
-  if(['intakeWorkspace','getStatementIntake','getIntakeWorkingDraft','policyIntakeContext','file'].includes(operation))return originalAction(operation,input);
+  if(['getIntakeWorkingDraft','policyIntakeContext','file'].includes(operation))return originalAction(operation,input);
   throw Error('Read-only local API preview. Saves, approval, downloads and delivery are disabled; no CRM records were changed.');
 }
 export const commissionAction=commissionWorkflowAction;

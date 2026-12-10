@@ -38,3 +38,15 @@
 .crm-employee-review .commission-scroll :is(th,td):not(:first-child){white-space:nowrap;overflow-wrap:normal}
 .crm-approval-footer{margin-top:22px;padding-top:20px;border-top:1px solid var(--border,#dce4ef)}
 .monthly-commissions .crm-employee-review .lead-workspace-eyebrow{margin:0 0 12px}
+
+/* Large source editors get one working surface; the mounted payroll preserves drafts. */
+.crm-workspace-body.has-wide-inspector{display:block}
+.monthly-run-content[hidden]{display:none}
+.monthly-source .crm-source-amount{display:flex;flex-direction:column;gap:6px;flex:0 1 auto}
+.crm-source-amount strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+@media(max-width:600px){
+  .crm-employee-review>.commission-scroll :is(th,td){padding:10px 7px}
+  .crm-employee-review>.commission-scroll th{font-size:11px;letter-spacing:0}
+  .crm-employee-review>.commission-scroll td{font-size:13px}
+}
