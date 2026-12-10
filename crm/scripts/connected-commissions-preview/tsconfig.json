@@ -1,0 +1,1 @@
+{"extends":"../../tsconfig.json","include":["main.tsx","../../src/features/commissions/connected/**/*.ts","../../src/features/commissions/connected/**/*.tsx","../../src/vite-env.d.ts"],"exclude":["../../src/features/commissions/connected/**/*.test.ts","../../src/features/commissions/connected/**/*.test.tsx"]}

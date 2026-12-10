@@ -1,4 +1,4 @@
-import CommissionMonthlyWorkspace from '../../components/CommissionMonthlyWorkspace';
+import CrmCommissionWorkspace from './CrmCommissionWorkspace';
 import { getCommissionStorageKey } from '../../lib/commissionSession';
 import { useEffect,useRef,useState } from 'react';
 import CommissionExceptions from '../../components/CommissionExceptions';
@@ -96,7 +96,7 @@ export function CommissionView({ owner }: { owner: boolean }) {
         !resource.error && <p>Loading commissions…</p>
       ) : (
         <>
-          {owner && tab === 'run' && <CommissionMonthlyWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
+          {owner && tab === 'run' && <CrmCommissionWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
             renderPolicySetup={(policyNumber, carrierId, adopted) => <CommissionPolicyLink policyNumber={policyNumber} carrierId={carrierId} data={snapshot} refresh={resource.refetch} adopted={adopted} denied={resource.invalidate} renderAccountSetup={(id, saved) => <AccountClassificationResource id={id} onSaved={saved} />} />} />}
           {owner && tab === 'queue' && <CommissionWorkQueue data={snapshot} onAccessDenied={resource.invalidate} />}
           {tab === 'ledger' && <Ledger data={snapshot} owner={owner} refresh={resource.refetch} />}
