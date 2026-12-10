@@ -14,13 +14,13 @@ The monthly CRM screen uses the authenticated commission APIs for source records
 - The local preview launcher creates its log directory in a fresh checkout.
 - The main-based draft retains current main's lead styling and bind behavior instead of replacing them with older staging copies.
 
-These final review corrections are in the draft branch only. They have not replaced the already-verified staging deployment.
+These final review corrections were published to the retained staging baseline on December 10, 2026. Every changed source file matches the reviewed PR version. The staging patch uses a separate commit so unrelated main changes are not deployed.
 
 ## Staging observations
 
 - [Direct commission workspace](https://migration-staging.d1nuh9rw1hcuxo.amplifyapp.com/commissions/) loads the authenticated Owner screen.
-- Active Amplify job 94 succeeded. Native hosting commit: 30fa6bc8eaddff3fca0008e66088e77b3625911b.
-- Served frontend source: d0fd3dd915c5dc01f4419db1ba0b3d4cc1e11f5a. Commission API and payroll-worker source: dd4a3689d448c8fa7a594feff24ed7e12914f14e.
+- Active Amplify job 95 succeeded. Native hosting commit: 9cc13a4f26ac1f8f33b9b6dc843a302814a44c1e.
+- Served frontend source: 56739ed2cb517fee4e3db240fd8ef3a894be48dd. Commission API and payroll-worker source: dd4a3689d448c8fa7a594feff24ed7e12914f14e.
 - The direct path returns HTTP 200, including the clean-URL redirect and preserved query strings.
 - Prepare opens the statement inbox inline. Batch intake is available there. Background actions and run selection are disabled while the inspector is open; returning restores focus and the selected run.
 - Existing fictional completed payroll remained $150.00 agency receipts, $15.00 employee commission, $15.00 recorded paid and $0.00 remaining. Its submission/payment history and disabled-email indicator remain visible.
@@ -40,4 +40,8 @@ Production CRM and website remain at 3de3f65d42171ab94ecb75deaa8732bf0b3761be (j
 
 The original working copy is separate from this draft worktree and was preserved. No main push, production deployment or merge is part of this review.
 
-Before considering release: finish normal CI/code-owner review and, when authorized, deploy the main-based draft to staging for a short check of its final review corrections. Do not enable report delivery as part of this PR.
+The staging patch passed 109 focused interface/preview checks and 31 release-guard checks. Direct routes, served source identity, API binding and unchanged production/email safeguards were verified after deployment; the temporary source pin was removed.
+
+GitHub's Node 24 verification passed all 6,966 CRM tests, payroll checks, type/build checks and backend synthesis, then found a pre-existing date-triggered website SEO baseline mismatch. The already-committed umbrella article became publishable at 10:00 AM Eastern on December 10. Only its expected SEO entry and the blog index's article list were refreshed; no website source, publication date or deployment setting changed. The snapshot matches the isolated local website build. GitHub verification must finish successfully on the updated PR head before review is complete.
+
+Before considering release: finish normal CI/code-owner review and the user's quick staging test. Do not enable report delivery as part of this PR.
