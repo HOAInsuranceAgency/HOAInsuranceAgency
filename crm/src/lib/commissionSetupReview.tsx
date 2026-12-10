@@ -24,7 +24,12 @@ export function useCommissionSetupReview() {
       register(id,read){steps.set(id,read);return ()=>{steps.delete(id);};},
       async run(){
         const current=[...steps].map(([id,read])=>({id,...read()}));
-        for(const step of current)if(!done.has(step.id)&&!step.validate())throw new Error('Complete the highlighted '+step.title+' fields before confirming.');
+        let invalid:Step|undefined;
+        for(const step of current) {
+          if (!step.validate()) { done.delete(step.id);step.lock(false);invalid??=step; }
+          else if (done.get(step.id)!==step.fingerprint()) done.delete(step.id);
+        }
+        if(invalid)throw new Error('Complete the highlighted '+invalid.title+' fields before confirming.');
         current.forEach(step=>step.lock(true));
         try {
           for(const step of current) {
@@ -47,5 +52,7 @@ export function useCommissionSetupStep(title:string,save:()=>Promise<unknown>,fo
       const input=el as HTMLInputElement;return [input.type,input.value,input.checked];
     }))};
   useEffect(()=>coordinator?.register(id,()=>latest.current),[coordinator,id]);
+  // Changed policy requirements must let the user correct a previously saved step.
+  useEffect(()=>{if(disabled)setLocked(false);},[disabled]);
   return {deferred:!!coordinator,locked};
 }

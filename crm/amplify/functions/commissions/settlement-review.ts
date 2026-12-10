@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { policyFactKey } from '../../../../shared/commissionRun';
+import type { CommissionPolicy } from '../../../../shared/commissions';
 import type { IntakeSettlement } from '../../../../shared/commissionIntake';
 import type { assertStatementPostingPlan } from './posting';
 import * as store from './store';
@@ -10,6 +12,7 @@ function canonical(value:unknown):unknown {
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)]));
   return value;
 }
+export const reviewedPolicyFactHash = (policy:CommissionPolicy) => createHash('sha256').update(policyFactKey(policy)).digest('hex');
 export const reviewRecordHash = (rows:ReviewRows) => createHash('sha256').update(JSON.stringify(canonical(rows))).digest('hex');
 /** Prepare small immutable snapshots before the versioned approval commits. Unreferenced snapshots authorize nothing. */
 export async function saveReviewRecords(token:string, rows:ReviewRows, actor:string) {
