@@ -108,3 +108,18 @@ for (const [kind, message] of Object.entries(rejected)) test(`${kind} is rejecte
   assert.equal(f.calls.some(c => /synth:check|typecheck:backend|deploy-migration-backend|pipeline-deploy/.test(c.join(" "))), false);
   assert.equal(f.logs.length, 0);
 });
+
+for (const altered of [null, 'tree', 'baseline', 'backend', 'production']) test('PR 248 pinned staging UI release ' + (altered ?? 'accepted'), () => {
+  const f = fixture(altered === 'production');
+  f.pin.sourceCommit = '56739ed2cb517fee4e3db240fd8ef3a894be48dd';
+  f.pin.sourceTree = altered === 'tree' ? id('0') : '4bd356f44eb6217aca0b380bf56bf107c04023ed';
+  f.pin.baselineCommit = altered === 'baseline' ? id('0') : 'd0fd3dd915c5dc01f4419db1ba0b3d4cc1e11f5a';
+  f.env.HOA_CRM_FRONTEND_ONLY_RELEASE = JSON.stringify(f.pin);
+  const original = f.run;
+  f.run = (command, args, capture) => command === 'git' && args[0] === 'diff'
+    ? (altered === 'backend' ? 'crm/amplify/backend.ts' : ["12-IMPROVEMENT-COVERAGE.md","26-IMPROVEMENT-COVERAGE.md","COMMISSION-PREVIEW.md","CRM-API-INTEGRATION.md","Start-Connected-Preview.ps1","crm/scripts/connected-commissions-preview/main.tsx","crm/scripts/connected-commissions-preview/tsconfig.json","crm/scripts/connected-commissions-preview/workflow/Workspace.tsx","crm/scripts/connected-commissions-preview/workflow/drafts.ts","crm/scripts/connected-commissions-preview/workflow/editors.tsx","crm/scripts/connected-commissions-preview/workflow/intake.tsx","crm/scripts/connected-commissions-preview/workflow/ledger.ts","crm/scripts/connected-commissions-preview/workflow/repository.ts","crm/scripts/connected-commissions-preview/workflow/seed.ts","crm/scripts/connected-commissions-preview/workflow/types.ts","crm/scripts/connected-commissions-preview/workflow/ui.tsx","crm/scripts/connected-commissions-preview/workflow/workflow.ts","crm/scripts/connected-commissions-preview/workflow/workspace.css","crm/src/components/CommissionMonthlyWorkspace.css","crm/src/components/CommissionMonthlyWorkspace.drafts.test.tsx","crm/src/components/LeadRecordBrief.css","crm/src/components/LeadWorkspaceHeader.css","crm/src/components/RecordWorkspace.css","crm/src/components/ui/Button.css","crm/src/components/ui/Button.tsx","crm/src/features/commissions/CrmCommissionWorkspace.css","crm/src/features/commissions/CrmCommissionWorkspace.tsx","crm/src/features/commissions/connected/Workspace.test.tsx","crm/src/features/commissions/connected/boundary.test.ts","crm/src/features/commissions/connected/finalPass.test.ts","crm/src/features/commissions/connected/finalPassUI.test.tsx","crm/src/features/commissions/connected/workflow.test.ts","docs/COMMISSION-PREVIEW-INTEGRATION-20261209.md","docs/COMMISSION-UNIFIED-REVIEW-20261210.md"].join('\n'))
+    : original(command, args, capture);
+  if (altered) assert.throws(() => buildCrmHosting(f));
+  else { buildCrmHosting(f); assert.equal(f.logs[0].sourceCommit, f.pin.sourceCommit); }
+  assert.equal(f.calls.some(c => /synth:check|typecheck:backend|deploy-migration-backend|pipeline-deploy/.test(c.join(' '))), false);
+});

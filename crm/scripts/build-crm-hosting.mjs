@@ -65,7 +65,16 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
   need(git("rev-parse", `${pin.sourceCommit}^{tree}`) === pin.sourceTree, "source tree differs");
   need(git("rev-list", "--parents", "-n", "1", pin.sourceCommit) === `${pin.sourceCommit} ${pin.baselineCommit}`, "source must have the approved sole parent");
   const changed = git("diff", "--name-only", pin.baselineCommit, pin.sourceCommit).split("\n").filter(Boolean);
-  need(changed.length > 0 && changed.every(path => allowedFiles.has(path)), "unrelated source would be released");
+  // Staging-only PR #248 UI patch: exact reviewed source, tree, parent and paths.
+  // This exception cannot select arbitrary frontend changes or deploy a backend.
+  if (pin.sourceCommit === "56739ed2cb517fee4e3db240fd8ef3a894be48dd") {
+    need(namespace === "staging" && pin.sourceTree === "4bd356f44eb6217aca0b380bf56bf107c04023ed"
+      && pin.baselineCommit === "d0fd3dd915c5dc01f4419db1ba0b3d4cc1e11f5a", "commission review source differs");
+    const reviewedPaths = new Set(["12-IMPROVEMENT-COVERAGE.md","26-IMPROVEMENT-COVERAGE.md","COMMISSION-PREVIEW.md","CRM-API-INTEGRATION.md","Start-Connected-Preview.ps1","crm/scripts/connected-commissions-preview/main.tsx","crm/scripts/connected-commissions-preview/tsconfig.json","crm/scripts/connected-commissions-preview/workflow/Workspace.tsx","crm/scripts/connected-commissions-preview/workflow/drafts.ts","crm/scripts/connected-commissions-preview/workflow/editors.tsx","crm/scripts/connected-commissions-preview/workflow/intake.tsx","crm/scripts/connected-commissions-preview/workflow/ledger.ts","crm/scripts/connected-commissions-preview/workflow/repository.ts","crm/scripts/connected-commissions-preview/workflow/seed.ts","crm/scripts/connected-commissions-preview/workflow/types.ts","crm/scripts/connected-commissions-preview/workflow/ui.tsx","crm/scripts/connected-commissions-preview/workflow/workflow.ts","crm/scripts/connected-commissions-preview/workflow/workspace.css","crm/src/components/CommissionMonthlyWorkspace.css","crm/src/components/CommissionMonthlyWorkspace.drafts.test.tsx","crm/src/components/LeadRecordBrief.css","crm/src/components/LeadWorkspaceHeader.css","crm/src/components/RecordWorkspace.css","crm/src/components/ui/Button.css","crm/src/components/ui/Button.tsx","crm/src/features/commissions/CrmCommissionWorkspace.css","crm/src/features/commissions/CrmCommissionWorkspace.tsx","crm/src/features/commissions/connected/Workspace.test.tsx","crm/src/features/commissions/connected/boundary.test.ts","crm/src/features/commissions/connected/finalPass.test.ts","crm/src/features/commissions/connected/finalPassUI.test.tsx","crm/src/features/commissions/connected/workflow.test.ts","docs/COMMISSION-PREVIEW-INTEGRATION-20261209.md","docs/COMMISSION-UNIFIED-REVIEW-20261210.md"]);
+    need(changed.length === reviewedPaths.size && changed.every(path => reviewedPaths.has(path)), "commission review diff differs");
+  } else {
+    need(changed.length > 0 && changed.every(path => allowedFiles.has(path)), "unrelated source would be released");
+  }
   for (const [path, expected] of [["crm/src/components/UniversalSearch.tsx", pin.searchBlob], ["crm/src/components/UniversalSearch.test.tsx", pin.testBlob]]) {
     need(git("rev-parse", `${pin.sourceCommit}:${path}`) === expected, "reviewed UI blob differs");
   }
