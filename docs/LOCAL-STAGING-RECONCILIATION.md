@@ -1,5 +1,25 @@
 # Local and staging reconciliation — November 13, 2026
 
+## December 10 unified commission workspace release
+
+Reconciled the three local preview/API commits through `2084f9d` onto staging
+`e5e06e3886292248d5d5ff298cf1f95c2921f5a9`. The newer carrier-quote and public-upload
+fixes remain intact. Commission application files matched the original snapshot
+before the changes; the existing staging lead styles were retained.
+
+The CRM route uses the authoritative workspace adapter, inline linked editors,
+one explicit payroll approval and server-versioned evidence. Partial receipts
+require confirmed policy allocations. Fictional scenarios remain local preview
+fixtures, never the application's financial store. New adapter and preview
+regressions are included in the existing staging deployment gate.
+
+This is a CRM staging-only release. Production branches, deployment settings,
+retained backend bindings, report-email settings and schedules are unchanged.
+The staging payroll setting was enabled=false, version 1, and both staging and
+production payroll schedules were DISABLED before publication. Release verification
+compares the exact hosted job/frontend/backend identity and performs read-only
+authenticated workspace/statement checks, without replaying financial approval.
+
 ## December 1 monthly commission integration
 
 The staging baseline is `6dacd31069208365c1de19b50056268263ed4b91`.
