@@ -22,10 +22,22 @@ const sources:RunSource[]=['harbor','summit'].map(id=>{
   const sourceRows=selected.map(p=>({id:p.id,version:1,intakeId:id,policyNumber:p.policyNumber,effectiveDate:p.effectiveDate,lineRef:p.entries[0].lineRef,policyId:p.id,agencyCents:p.entries[0].agencyCents,transactionType:'RECEIPT' as const,reviewStatus:'ELIGIBLE' as const,note:'Fictional reviewed source',postedCents:p.entries[0].agencyCents}));
   return {intake:{id,version:1,carrierId:'c',carrierName:id==='harbor'?'Harbor Carrier':'Summit Carrier',reference:id==='harbor'?'Harbor statement':'Summit statement',source:'fictional/'+id,filename:id+'.csv',fileHash:id,documentReceivedOn:receivedOn,totalCents,createdAt:receivedOn+'T12:00:00Z',createdBy:'fictional-owner',status:'OPEN',rowCount:sourceRows.length,rowTotalCents:totalCents,needsReview:0,unmatched:0,postedCents:totalCents,completedRows:sourceRows.length},rows:sourceRows,settlements:[{id:'receipt-'+id,version:1,intakeId:id,carrierId:'c',reference:'Receipt '+id,receivedOn,totalCents,settlementType:'DEPOSIT',evidence:'Fictional receipt evidence',status:'POSTED',allocations:sourceRows.map(r=>({rowId:r.id,amountCents:r.agencyCents})),postedRows:sourceRows.map(r=>r.id),statementIds:[id],createdAt:receivedOn+'T12:00:00Z',createdBy:'fictional-owner'}]};
 });
+const scenario=new URLSearchParams(location.search).get('scenario')??'prepare';
 export async function commissionWorkflowAction(operation:string,input:Record<string,unknown>={}){
   if(operation==='commissionRunWorkspace'){
     const workspace:CommissionRunWorkspace={payroll:{owner:true,environment:'local',settings:defaultPayrollSettings('owner@example.invalid'),cycles:[cycle],batches:[],deliveries:[],sourceLinks:policies.map(p=>({policyId:p.id,entryId:p.entries[0].id,statementId:p.entries[0].statementId,intakeId:p.entries[0].statementId}))},sources:[],deposits:[],groups:[],events:[],...(input.id?{preview:{token:'fictional-api-read-only',cycleId:cycle.id,totalCents:rows.reduce((n,r)=>n+r.amountCents,0),agencyCents:amounts.reduce((a,b)=>a+b,0),employees:[{id:'producer',name:'Avery Brooks',amountCents:rows.reduce((n,r)=>n+r.amountCents,0)}],calculations:rows.map(r=>({...r,reference:r.entryId})),issues:[],held:[],pendingCount:0}}:{})};
     workspace.sources=sources;
+    if(scenario==='prepare'){
+      workspace.sources=[];
+      workspace.preview=undefined;
+    }
+    if(scenario==='finish'||scenario==='completed'){
+      const completed=scenario==='completed', totalCents=rows.reduce((n,r)=>n+r.amountCents,0);
+      workspace.payroll.cycles=[{...cycle,status:completed?'PAID':'APPROVED',totalCents,batchIds:['batch'],...(completed?{submittedOn:'2026-11-23'}:{})}];
+      workspace.payroll.batches=[{id:'batch',version:1,cycleId:cycle.id,cycleRevision:1,producerId:'producer',producerName:'Avery Brooks',cutoff:cycle.cutoff,payDate:cycle.payDate,status:completed?'PAID':'APPROVED',totalCents,lines:rows}];
+      workspace.preview=undefined;
+      if(completed)workspace.events=[{id:'payment',version:1,cycleId:cycle.id,revision:1,eventType:'PAYMENT',occurredOn:'2026-11-27',amountCents:totalCents,reference:'Fictional bank confirmation',reportHash:'fictional',recordedAt:'2026-11-27T15:00:00Z',recordedBy:'fictional-owner'}];
+    }
     return structuredClone(workspace);
   }
   if(operation==='commissionRunReceiptChoices')return {choices:[]};

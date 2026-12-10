@@ -45,3 +45,15 @@ The staging patch passed 109 focused interface/preview checks and 31 release-gua
 GitHub's Node 24 verification passed all 6,966 CRM tests, payroll checks, type/build checks and backend synthesis, then found a pre-existing date-triggered website SEO baseline mismatch. The already-committed umbrella article became publishable at 10:00 AM Eastern on December 10. Only its expected SEO entry and the blog index's article list were refreshed; no website source, publication date or deployment setting changed. The snapshot matches the isolated local website build. GitHub verification must finish successfully on the updated PR head before review is complete.
 
 Before considering release: finish normal CI/code-owner review and the user's quick staging test. Do not enable report delivery as part of this PR.
+
+## December 10 layout correction after user review
+
+The deployed page still nested the new workflow inside the legacy commission heading/navigation and retained both 1,280-pixel width caps. The previous API fixture rendered the inner workspace without the full commission page, so it did not expose that mismatch.
+
+The owner landing page now has one full-width lead-style record header, with schedule, totals and numbered Prepare / Review / Finish controls together. History, run selection and administration open in a contextual panel. Each stage shows its own work; review combines amounts, calculation details and approval in one surface. Completed payroll has no intake or approval controls on its landing screen. Linked sources, recent activity and the actual email-enabled state occupy a side column that reflows below the work on smaller screens. Currency values remain unbroken in narrow tables.
+
+The local API preview now mounts the actual CommissionView with a representative CRM navigation shell and read-only fictional Prepare, Review, Finish and Completed states. It blocks live services and financial writes. Visual checks covered 1,920- and 1,440-pixel desktop widths and a 390-pixel phone width, including History access and zero page-level horizontal overflow. These were layout checks, not another live financial walkthrough.
+
+Focused checks: 75 tests across monthly workspace, unsaved edits, commission navigation and shared control architecture pass. Repository module boundaries pass. The original checkout snapshot still matches all 1,497 tracked files. The frontend type/build result is recorded in the PR update after completion.
+
+Deployment status for this layout correction: not yet deployed. The existing staging release described above predates this correction. The AWS session expired; publishing requires a renewed sign-in. Production, deployment settings, commission data and report email settings have not been changed.

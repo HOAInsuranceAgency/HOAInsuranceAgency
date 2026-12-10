@@ -69,8 +69,8 @@ export function CommissionView({ owner }: { owner: boolean }) {
   }, [storageKey, target]);
   const snapshot = resource.data;
   return (
-    <FinancialStale.Provider value={!!resource.refreshError || !!resource.error}><ReportContext.Provider value={{ disabled: resource.loading || !!resource.refreshing || !!resource.refreshError || !!resource.error, asOf: resource.updatedAt ? new Date(resource.updatedAt) : null }}><CommissionAccessContext.Provider value={resource.invalidate}><CommissionWorkflowContext.Provider value={{ target, navigate, storageKey, remember }}><div className="commissions">
-      <header>
+    <FinancialStale.Provider value={!!resource.refreshError || !!resource.error}><ReportContext.Provider value={{ disabled: resource.loading || !!resource.refreshing || !!resource.refreshError || !!resource.error, asOf: resource.updatedAt ? new Date(resource.updatedAt) : null }}><CommissionAccessContext.Provider value={resource.invalidate}><CommissionWorkflowContext.Provider value={{ target, navigate, storageKey, remember }}><div className={"commissions"+(owner&&tab==='run'?" commissions-run-page":"")}>
+      {!(owner&&tab==='run')&&<header>
         <p className="muted small">
           {owner ? 'Owner · private commission management' : 'Your commission statements'}
         </p>
@@ -79,12 +79,8 @@ export function CommissionView({ owner }: { owner: boolean }) {
         <p className="muted">
           Track expected revenue, carrier receipts, producer earnings, and confirmed payments.
         </p>
-      </header>
-      {owner && (
-        <nav aria-label="Commission workspace"><Button id="commissions-tab-run" variant={tab==='run'?'primary':'secondary'} onClick={()=>navigate({tab:'run'})}>Current payroll</Button>
-          <details><summary>History & administration</summary><div className="monthly-actions">{[{value:'statements',label:'Statement history'},{value:'queue',label:'All unfinished statements'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Corrections & exceptions'},{value:'settings',label:'Agreements & setup'}].map(item=><Button id={'commissions-tab-'+item.value} key={item.value} onClick={()=>navigate({tab:item.value})}>{item.label}</Button>)}</div></details>
-        </nav>
-      )}
+      </header>}
+      {owner&&tab!=='run'&&<nav className="commission-record-navigation" aria-label="Commission workspace"><Button onClick={()=>navigate({tab:'run'})}>Back to current payroll</Button>{[{value:'statements',label:'Statement history'},{value:'queue',label:'All unfinished statements'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Corrections & exceptions'},{value:'settings',label:'Agreements & setup'}].map(item=><Button variant="link" key={item.value} onClick={()=>navigate({tab:item.value})}>{item.label}</Button>)}</nav>}
       <LiveStatus resource={resource} />
       {resource.error && (
         <p className="error-text" role="alert">
