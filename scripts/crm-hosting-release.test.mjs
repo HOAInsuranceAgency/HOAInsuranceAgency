@@ -123,3 +123,18 @@ for (const altered of [null, 'tree', 'baseline', 'backend', 'production']) test(
   else { buildCrmHosting(f); assert.equal(f.logs[0].sourceCommit, f.pin.sourceCommit); }
   assert.equal(f.calls.some(c => /synth:check|typecheck:backend|deploy-migration-backend|pipeline-deploy/.test(c.join(' '))), false);
 });
+
+for (const altered of [null, 'tree', 'baseline', 'backend', 'production']) test('PR 248 layout staging release ' + (altered ?? 'accepted'), () => {
+  const f = fixture(altered === 'production');
+  f.pin.sourceCommit = '03eb1f93a58b028bded6bd977f058bbc176a68fe';
+  f.pin.sourceTree = altered === 'tree' ? id('0') : '5780b48f27a90cc2c21c60e870082cff5e7eb577';
+  f.pin.baselineCommit = altered === 'baseline' ? id('0') : '56739ed2cb517fee4e3db240fd8ef3a894be48dd';
+  f.env.HOA_CRM_FRONTEND_ONLY_RELEASE = JSON.stringify(f.pin);
+  const original = f.run;
+  f.run = (command, args, capture) => command === 'git' && args[0] === 'diff'
+    ? (altered === 'backend' ? 'crm/amplify/backend.ts' : ["crm/scripts/connected-commissions-preview/api-fixtures.ts","crm/scripts/connected-commissions-preview/api-preview.css","crm/scripts/connected-commissions-preview/api.tsx","crm/src/components/CommissionIntake.test.tsx","crm/src/components/CommissionIntake.tsx","crm/src/components/CommissionMonthlyWorkspace.drafts.test.tsx","crm/src/components/CommissionMonthlyWorkspace.test.tsx","crm/src/features/commissions/CommissionsPage.tsx","crm/src/features/commissions/CrmCommissionWorkspace.css","crm/src/features/commissions/CrmCommissionWorkspace.tsx","crm/src/pages/Commissions.test.tsx","docs/COMMISSION-UNIFIED-REVIEW-20261210.md"].join('\n'))
+    : original(command, args, capture);
+  if (altered) assert.throws(() => buildCrmHosting(f));
+  else { buildCrmHosting(f); assert.equal(f.logs[0].sourceCommit, f.pin.sourceCommit); }
+  assert.equal(f.calls.some(c => /synth:check|typecheck:backend|deploy-migration-backend|pipeline-deploy/.test(c.join(' '))), false);
+});
