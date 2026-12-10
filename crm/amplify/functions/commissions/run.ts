@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { reviewedPolicyFactHash } from './settlement-review';
 import {savePaymentEvidence,recordEvidencePayments,paymentEvidenceKind} from './payment-evidence';
 import type {CommissionPaymentEvidence} from '../../../../shared/commissionPaymentEvidence';
 import type { Event } from './handler';
@@ -54,6 +55,16 @@ async function suggestions(items: RunSource[], policies: CommissionPolicy[], sav
   return items.map(source => ({...source, rows:source.rows.map(row => {
     if (row.deleted || row.postedCents) return row;
     const decision = decisions.find(d => d.key === rowDecisionKey(source.intake.carrierId,row));
+    const rowPolicy = policies.find(p => p.id === row.policyId);
+    // An explicit row or settlement confirmation supersedes a reusable group suggestion.
+    // Allocated rows can be reconfirmed through their existing financial-review action.
+    const allocationReview = source.settlements.filter(s => s.status !== 'VOID' && s.allocations.some(a => a.rowId === row.id) && s.review?.policyFactHashes?.[row.policyId])
+      .sort((a,b) => b.review!.approvedAt.localeCompare(a.review!.approvedAt))[0]?.review;
+    if (rowPolicy && allocationReview) return allocationReview.policyFactHashes![rowPolicy.id] === reviewedPolicyFactHash(rowPolicy) ? row
+      : {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:rowPolicy.id};
+    const confirmedFact = row.reviewedPolicyFact;
+    if (rowPolicy && confirmedFact) return confirmedFact === policyFactKey(rowPolicy) ? row
+      : {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:rowPolicy.id,previousPolicyFact:confirmedFact};
     const policy = decision && policies.find(p => p.id === decision.policyId);
     if(!policy||(row.policyId&&row.policyId!==policy.id))return row;
     if(decision.policyFact!==policyFactKey(policy))return {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:policy.id,previousPolicyFact:decision.policyFact};
@@ -348,7 +359,7 @@ async function reviewRows(actor: string, input: store.Data, items: RunSource[]) 
     if (problems.length) throw new Error(problems.join(' '));
     const updated=next.get(source.intake.id)??source.rows;
     next.set(source.intake.id,updated.map(r=>r.id===row.id?reviewed:r));
-    writes.push(change(intakeRowsKind(source.intake.id),{...reviewed,reviewedAt:new Date().toISOString(),reviewedBy:actor},row));
+    writes.push(change(intakeRowsKind(source.intake.id),{...reviewed,reviewedPolicyFact:policyFactKey(policy),reviewedAt:new Date().toISOString(),reviewedBy:actor},row));
   }
   for (const [id,rows] of next) {const intake=items.find(i=>i.intake.id===id)!.intake;writes.push(change('STATEMENT_INTAKE',{...intake,...intakeSummary(rows,carrierId,policies)},intake));}
   const decisionId=hash(key), previous=await store.get<RowDecision>('COMMISSION_ROW_DECISION',decisionId);

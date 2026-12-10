@@ -1,8 +1,10 @@
-import { saveReviewRecords, readReviewCalculations } from './settlement-review';
+import { saveReviewRecords, readReviewCalculations, reviewedPolicyFactHash } from './settlement-review';
+import { policyFactKey } from '../../../../shared/commissionRun';
+import { condition } from './payroll';
 import { activeIntakeWork, activeSettlementWork, intakeSettlements, requireStatementIndexes } from './statement-reads';
 import { STATEMENT_INDEX_STATE } from './statement-index';
 import { noSavedDeposit, depositKey, holdReceiptPayroll } from "./deposits";
-import { statementReceiptBalance, type CommissionDeposit } from "../../../../shared/commissionDeposits";
+import { statementReceiptBalance, depositExcludedCents, type CommissionDeposit } from "../../../../shared/commissionDeposits";
 import { createHash, randomUUID } from "node:crypto";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { AccountAccess } from "../crm-access/access";
@@ -405,6 +407,7 @@ export async function intakeAction(
     const changes: store.Change[] = [];
     const next = new Map(rows.map((r) => [r.id, r]));
     const touched = new Set<string>();
+    const reviewedPolicies = new Map<string, CommissionPolicy>();
     for (const raw of input.rows as IntakeRow[]) {
       if (touched.has(raw.id))
         throw new Error("A row appears twice in this save.");
@@ -445,6 +448,11 @@ export async function intakeAction(
         )
       )
         throw new Error("Choose a tracked policy for this carrier.");
+      const policy = policies.find(p => p.id === row.policyId);
+      if (row.reviewStatus !== "PENDING" && !row.deleted && policy) {
+        row.reviewedPolicyFact = policyFactKey(policy);
+        reviewedPolicies.set(policy.id, policy);
+      }
       next.set(row.id, row);
       changes.push(
         change(
@@ -471,7 +479,7 @@ export async function intakeAction(
         intake,
       ),
     );
-    await store.commit(changes, actor);
+    await store.commit(changes, actor, [...reviewedPolicies.values()].map(p => condition("POLICY", p)));
     return { ok: true };
   }
   if (operation === "voidStatementIntake") {
@@ -761,7 +769,7 @@ export async function intakeAction(
       );
     await store.commit(
       [
-        ...(deposit ? [change("COMMISSION_DEPOSIT", {...deposit,status:deposit.allocations?"AWAITING_REMITTANCE":"VOID",...(deposit.allocations?{allocations:deposit.allocations.map(a=>a.settlementId===settlement.id?{...a,voided:true}:a)}:{}),resolutionReason:required(input.reason,"the correction reason and evidence",2000)},deposit)] : []),
+        ...(deposit ? [change("COMMISSION_DEPOSIT", {...deposit,status:deposit.allocations?"AWAITING_REMITTANCE":"VOID",...(deposit.allocations?{excludedCents:depositExcludedCents(deposit),allocations:deposit.allocations.map(a=>a.settlementId===settlement.id?{...a,voided:true}:a)}:{}),resolutionReason:depositExcludedCents(deposit)>0?deposit.resolutionReason:required(input.reason,"the correction reason and evidence",2000)},deposit)] : []),
         change(
           "INTAKE_SETTLEMENT",
           {
@@ -868,6 +876,7 @@ export async function intakeAction(
         "A carrier transaction is already associated with another source row or earlier reconciliation.",
       );
     const policyVersions = Object.fromEntries(reviewedPolicies.map(p => [p.id, p.version]).sort(([a], [b]) => String(a).localeCompare(String(b))));
+    const policyFactHashes = Object.fromEntries(reviewedPolicies.map(p => [p.id, reviewedPolicyFactHash(p)]));
     const token = hash(JSON.stringify([intake.version, settlement.version, allocations, rows.map(r => [r.id, r.version]).sort(), policyVersions, financialPreview]));
     if (operation === "previewIntakeSettlement") return { ok: true, ...financialPreview, token };
     if (input.previewToken !== token) throw new Error('The reviewed employee calculations or commission terms changed. Refresh the financial review and confirm again.');
@@ -876,7 +885,7 @@ export async function intakeAction(
       [
         change(
           "INTAKE_SETTLEMENT",
-          { ...settlement, allocations, status: "POSTING", review: { token, policyVersions, records, approvedAt: new Date().toISOString(), approvedBy: actor } },
+          { ...settlement, allocations, status: "POSTING", review: { token, policyVersions, policyFactHashes, records, approvedAt: new Date().toISOString(), approvedBy: actor } },
           settlement,
         ),
         change("STATEMENT_INTAKE", intake, intake),

@@ -1,6 +1,6 @@
 import CommissionReferenceField from '../../components/CommissionReferenceField';
 import {CommissionSetupRequirementsContext,CommissionSetupLoading,setupHistoryProblem} from '../../lib/commissionSetupReview';
-import { useContext,useState } from 'react';
+import { useContext,useRef,useState } from 'react';
 import {
 ACCOUNT_COMMISSION_CLASSES,
 type AccountCommissionClass,
@@ -71,6 +71,7 @@ export function AccountClassificationEditor({
   refresh: () => Promise<void>;
 }) {
   const requirements=useContext(CommissionSetupRequirementsContext);
+  const savedVersion=useRef(account?.version??0);
   const [history, setHistory] = useState(
     account?.firstBoundOn ? 'BOUND' : account?.neverBound ? 'NEW' : '',
   );
@@ -94,10 +95,10 @@ export function AccountClassificationEditor({
       draft={{ history, firstBoundOn, bindingEvidence, periods }}
       button="Save classification"
       onDone={refresh}
-      submit={() =>
-        commissionAction('saveAccountClassification', {
+      submit={async () => {
+        await commissionAction('saveAccountClassification', {
           id,
-          version: account?.version ?? 0,
+          version: savedVersion.current,
           ...(history === 'BOUND' ? { firstBoundOn } : { neverBound: true }),
           bindingEvidence,
           periods: periods.map((p) => ({
@@ -106,8 +107,9 @@ export function AccountClassificationEditor({
             classification: p.classification,
             evidence: p.evidence,
           })),
-        })
-      }
+        });
+        savedVersion.current++;
+      }}
     >
       {problem&&<p role="alert">{problem}</p>}
       <p className="small muted">

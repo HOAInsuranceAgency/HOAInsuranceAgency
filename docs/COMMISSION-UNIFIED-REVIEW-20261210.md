@@ -72,3 +72,16 @@ Verification: 209 focused tests pass across the monthly workspace, unsaved chang
 Browser checks covered Prepare, Review, Finish, Completed, source entry/detail, held payroll and missing report states at desktop and phone widths. Linked-source IDs and return navigation were checked; the final reviewed page showed no console errors. These are local fixture and handler checks, not a new live save-to-payment replay. Live staging commit/API verification remains for the next authorized deployment.
 
 These follow-up changes remain local for layout review. No push, merge, staging/production deployment, live record edit or email setting change was performed.
+
+## Ready-for-review automated findings
+
+PR #248 was marked ready for review, without merging. The automated review identified four corrections:
+
+- Explicit statement-row confirmations now store the server's reviewed policy facts. They supersede older reusable group suggestions; subsequent policy changes still reopen review. Already allocated rows can confirm changed facts through their existing financial review, with compact policy fingerprints and unchanged allocations. Concurrent policy edits cannot race a row confirmation.
+- Deposit resolutions retain the excluded amount independently from matched statement portions. Voiding a portion restores only that portion, including for legacy resolved deposits. Excluded money cannot be matched again, and the resolution evidence is retained.
+- Setup retries revalidate completed steps against changed policy requirements and unlock invalid fields. Assignment and account editors retain the version from successful saves, so corrections can be saved without repeating unchanged setup or overwriting a newer server version.
+- Removed the unused automatic partial-allocation helper and its dedicated test. Partial receipts still use explicit reviewed allocations.
+
+Focused validation: 42 tests passed across six setup, policy-link, form, intake and monthly-run test files. Cases include current and legacy $1,000 receipts with $400 excluded, repeated void/rematch operations, over-allocation rejection, stale group suggestions, financial reconfirmation, concurrent policy edits, and setup retries after policy dates change. The full commission process was not rerun. Type-check and GitHub CI results are recorded in the PR description.
+
+The original checkout snapshot remains unchanged (1,497 tracked files). These review fixes are PR-only; staging deployment 96 predates them. No staging or production deployment, live financial write, email setting change, report email or merge was performed for this review request.

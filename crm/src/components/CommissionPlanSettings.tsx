@@ -93,6 +93,7 @@ function DefinitionForm({ definition: d, selected, ...actions }: Actions & { def
 }
 export function AssignmentForm({ plan, producerId, name, definitions, ...actions }: Actions & { plan?: CommissionPlan; producerId: string; name: string; definitions: CommissionPlanDefinition[] }) {
   const requirements=useContext(CommissionSetupRequirementsContext);
+  const savedVersion=useRef(plan?.version??0);
   const blank = () => ({ id: crypto.randomUUID() as string, planId: '', planVersion: 0, from: '', to: '', agreement: '', accountBoundFrom: '', receiptsFrom: '', notes: '' });
   const [initial] = useState(() => plan?.terms.map((t, i) => ({ id: t.assignment?.id ?? `legacy:${i}`, planId: t.assignment?.planId ?? '', planVersion: t.assignment?.planVersion ?? 0, from: t.from, to: t.to ?? '', agreement: t.agreement, accountBoundFrom: t.accountBoundFrom ?? plan.accountBoundFrom ?? '', receiptsFrom: t.receiptsFrom ?? plan.receiptsFrom ?? '', notes: t.assignment?.notes ?? '' })) ?? [blank()]);
   const [rows, setRows] = useState(initial), [saved, setSaved] = useState(false);
@@ -101,7 +102,7 @@ export function AssignmentForm({ plan, producerId, name, definitions, ...actions
   useEffect(() => { actions.dirty?.(changed); }, [changed, actions.dirty]);
   const update = (index: number, patch: Partial<typeof rows[number]>) => { setSaved(false); setRows(all => all.map((r, i) => i === index ? { ...r, ...patch } : r)); };
   const missingCoverage=!!requirements&&!rows.some(r=>r.from&&r.from<=requirements.rateDate&&(!r.to||r.to>=requirements.rateDate));
-  return <Form {...actions} disabled={missingCoverage} label="Save producer assignments" save={async () => { await commissionAction('savePlanAssignments', { producerId, name, version: plan?.version ?? 0, assignments: rows }); setSaved(true); }}>
+  return <Form {...actions} disabled={missingCoverage} label="Save producer assignments" save={async () => { await commissionAction('savePlanAssignments', { producerId, name, version: savedVersion.current, assignments: rows }); savedVersion.current++; setSaved(true); }}>
     {missingCoverage&&<p role="alert">Choose the documented agreement dates covering {requirements?.rateDate}. The policy date does not establish when an agreement was signed.</p>}
     {rows.map((row, i) => {
       const prior = plan?.terms.find((t, index) => (t.assignment?.id ?? `legacy:${index}`) === row.id);
