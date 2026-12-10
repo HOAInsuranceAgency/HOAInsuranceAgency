@@ -1,0 +1,173 @@
+.crm-back-link {
+  display: inline-block;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.crm-page-header {
+  padding: 20px 22px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-top: 3px solid #d3ac5a;
+  border-radius: 10px;
+  background: var(--panel, #fff);
+}
+.crm-page-header h1 {
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+.crm-page-header .sub {
+  margin: 0;
+}
+.crm-eyebrow {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.crm-record-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding-top: 16px;
+  margin: 16px 0 0;
+  border-top: 1px solid var(--border);
+}
+.crm-record-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 5px;
+}
+.crm-record-facts dd {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.crm-workspace {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  box-shadow: 0 2px 8px rgb(21 44 74 / 3%);
+}
+.crm-workspace-tabs.ui-tabs {
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px 0;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: #f6f8fb;
+  box-shadow: inset 0 -1px 0 var(--border);
+  scrollbar-width: thin;
+}
+.crm-workspace-tabs.ui-tabs > .ui-tabs__tab {
+  min-height: 46px;
+  padding: 11px 15px 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 7px 7px 0 0;
+  color: #536781;
+}
+.crm-workspace-tabs.ui-tabs > .ui-tabs__tab[aria-selected="true"] {
+  background: var(--panel, #fff);
+  border-color: var(--border);
+  color: var(--navy);
+  box-shadow: inset 0 3px 0 #d3ac5a;
+}
+.crm-workspace-tabs.ui-tabs
+  > .ui-tabs__tab:hover:not([aria-selected="true"]):not(:disabled) {
+  background: #eaf0f7;
+}
+.crm-workspace-panel {
+  min-width: 0;
+  padding: 22px;
+}
+.crm-workspace-panel > .card:first-child,
+.crm-workspace-panel > div > .card:first-child,
+.agency-settings-workspace [role="tabpanel"] > div > .card:first-child {
+  margin-top: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.crm-workspace-panel [hidden] {
+  display: none !important;
+}
+.crm-field-section {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.crm-field-section > summary {
+  padding: 14px 16px;
+  cursor: pointer;
+  color: var(--navy);
+  font-size: 13px;
+}
+.crm-field-section > summary span {
+  margin-left: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.crm-field-section[open] > summary {
+  border-bottom: 1px solid var(--border);
+  background: #f8fafc;
+}
+.crm-field-section > .form-grid {
+  padding: 16px;
+}
+.crm-field-section > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.carrier-appointment-form > .form-actions {
+  margin-bottom: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.agency-settings-workspace {
+  min-width: 0;
+}
+.agency-settings-workspace > .ui-tabs {
+  gap: 8px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+}
+.agency-settings-workspace > .ui-tabs > .ui-tabs__tab {
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.agency-settings-workspace > .ui-tabs > .ui-tabs__tab[aria-selected="true"] {
+  border-color: #bfd1e7;
+  background: #edf3fa;
+}
+@media (max-width: 700px) {
+  .crm-page-header,
+  .crm-workspace-panel {
+    padding: 16px;
+  }
+  .crm-workspace-tabs.ui-tabs {
+    padding: 7px 7px 0;
+    gap: 2px;
+  }
+  .crm-workspace-tabs.ui-tabs > .ui-tabs__tab {
+    min-height: 44px;
+    padding: 10px 13px;
+  }
+  .crm-record-facts {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .crm-field-section > summary span {
+    display: block;
+    margin: 5px 0 0;
+  }
+}
+
+.carrier-contact-section > .form-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media(max-width:700px) { .carrier-contact-section > .form-grid { grid-template-columns:1fr; } }

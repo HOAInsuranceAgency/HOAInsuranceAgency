@@ -3,7 +3,7 @@ import {savePaymentEvidence,recordEvidencePayments,paymentEvidenceKind} from './
 import type {CommissionPaymentEvidence} from '../../../../shared/commissionPaymentEvidence';
 import type { Event } from './handler';
 import { payrollSentDay, recordedPayrollPayment } from '../../../../shared/commissionPayroll';
-import { payrollHistoryEvents,proposePartialAllocations } from '../../../../shared/commissionRun';
+import { payrollHistoryEvents } from '../../../../shared/commissionRun';
 import * as store from './store';
 import { payrollAction, change, condition, assertPaymentReady } from './payroll';
 import { activeIntakeWork, activeSettlementWork, intakeSettlementGroups, mapStatementReads, requireStatementIndexes } from './statement-reads';
@@ -129,12 +129,11 @@ export async function prepareCommissionRun(cycle: PayrollCycle, items: RunSource
       try {
         let allocations = settlement.allocations.length ? settlement.allocations : rows.filter(r => !r.deleted && r.agencyCents !== undefined && !rowIssues(r,source.intake.carrierId,policies,rows).length)
           .map(r => ({rowId:r.id,amountCents:r.agencyCents!-reservedCents(r.id,settlements,settlement.id)})).filter(a=>a.amountCents!==0);
-        // Show a balanced proportional proposal for a positive partial receipt.
-        // Signed reversals and incomplete rows retain the explicit review path.
+        // A final payroll approval is not evidence that a partial carrier receipt
+        // belongs proportionally to every policy. Reuse explicit saved portions.
         const available=sum(allocations.map(a=>a.amountCents));
         if(!settlement.allocations.length&&settlement.totalCents>0&&available>settlement.totalCents&&allocations.every(a=>a.amountCents>0)) {
-          if(rows.some(r=>!r.deleted&&rowIssues(r,source.intake.carrierId,policies,rows).length))throw new Error('Resolve all source reviews before proposing a partial allocation.');
-          allocations=proposePartialAllocations(allocations,settlement.totalCents);
+          throw new Error('Confirm which policy rows this partial receipt pays in the statement allocation before approving payroll.');
         }
         validateSettlementAllocations(source.intake,rows,settlements,settlement,allocations,policies);
         const remaining = allocations.filter(a => !settlement.postedRows.includes(a.rowId));
