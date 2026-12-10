@@ -26,14 +26,21 @@ it('uses the sole saved run and one explicit approval, without automatically dow
   await renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
   const approve=screen.getByRole('button',{name:'Approve $24.00 & prepare payroll report'});
-  expect(approve).toBeDisabled();
-  const confirmation=screen.getByRole('checkbox',{name:/I reviewed the employee/});
-  await waitFor(()=>expect(confirmation).toBeEnabled());
-  fireEvent.click(confirmation);
+  expect(screen.queryByRole('checkbox',{name:/I reviewed the employee/})).not.toBeInTheDocument();
   await waitFor(()=>expect(approve).toBeEnabled());
   fireEvent.click(approve);
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approveCommissionRun',{id:'2026-11',token:'first',closeToday:false,confirmed:true}));
   expect(h.action.mock.calls.map(c=>c[0])).not.toContain('downloadPayrollCycle');
+});
+it('keeps payroll context fixed while its inline record is open',async()=>{
+  await renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
+  fireEvent.click(screen.getByRole('button',{name:'Add statements & payments'}));
+  expect(screen.getByRole('region',{name:'Statements & payments · this payroll workspace'})).toHaveFocus();
+  expect(screen.getByLabelText('Payroll run')).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Review schedule & history'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Approve $24.00 & prepare payroll report'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Back to payroll'}));
+  expect(screen.getByLabelText('Payroll run')).toBeEnabled();
 });
 it('leaves multiple open runs for the Owner to choose',async()=>{
   w.payroll.cycles.push({...cycle(),id:'2026-12'});w.preview=undefined;
@@ -50,7 +57,7 @@ it('shows changed totals and binds the existing final confirmation to the new re
   fireEvent.click(screen.getByRole('button',{name:'Refresh source records'}));
   await screen.findByText('Review changes before continuing');
   expect(screen.getByText(/\$24.00 →/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed the employee/}));
+  fireEvent.click(screen.getByRole('button',{name:'Back to payroll'}));
   fireEvent.click(screen.getByRole('button',{name:'Approve $30.00 & prepare payroll report'}));
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('approveCommissionRun',expect.objectContaining({token:'second'})));
 });
@@ -119,7 +126,7 @@ it('fails closed on a rejected workspace read',async()=>{
   h.action.mockRejectedValue(new Error('Access denied'));await renderWorkspace();await screen.findByRole('alert');
   expect(screen.queryByText('Proposed employee commission')).not.toBeInTheDocument();
 });
-it('refreshes a rejected approval and clears its confirmation',async()=>{
+it('refreshes a rejected approval without automatically retrying the financial write',async()=>{
   h.action.mockImplementation(async(op:string,input:{id?:string})=>{
     if(op==='approveCommissionRun'){w.preview={...w.preview!,token:'changed'};throw new Error('The reviewed information changed. Compare the updated amounts and approve again.');}
     return {...structuredClone(w),preview:input.id?w.preview:undefined};
@@ -127,14 +134,15 @@ it('refreshes a rejected approval and clears its confirmation',async()=>{
   await renderWorkspace();
   const approve=await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
-  const check=screen.getByRole('checkbox',{name:/I reviewed the employee/});
-  await waitFor(()=>expect(check).toBeEnabled());fireEvent.click(check);await waitFor(()=>expect(approve).toBeEnabled());fireEvent.click(approve);
+  await waitFor(()=>expect(approve).toBeEnabled());fireEvent.click(approve);
   await screen.findByText('Review changes before continuing');
-  expect(check).not.toBeChecked();expect(approve).toBeDisabled();
+  await waitFor(()=>expect(approve).toBeEnabled());
+  expect(h.action.mock.calls.filter(([op])=>op==='approveCommissionRun')).toHaveLength(1);
+  expect(screen.getByRole('alert')).toHaveTextContent('reviewed information changed');
 });
 it('keeps payment validation and server errors inside the dialog',async()=>{
   approved();await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.change(screen.getByLabelText('Payroll run'),{target:{value:'2026-11'}});fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));fireEvent.click(screen.getByRole('button',{name:'Enter an external confirmation manually'}));
-  const dialog=screen.getByRole('dialog');
+  const dialog=screen.getByRole('region',{name:'Record actual employee payment'});
   fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'24.01'}});
   expect(within(dialog).getByRole('alert')).toHaveTextContent('remaining approved');
   expect(within(dialog).getByRole('button',{name:'Confirm actual employee payment'})).toBeDisabled();
@@ -227,7 +235,7 @@ it('keeps empty pages navigable and fails closed with a retry when receipt choic
   await renderWorkspace();await screen.findByLabelText('Payroll run');fireEvent.click(screen.getByRole('button',{name:'Create a run from selected receipts'}));
   await screen.findByText(/Continue to the next page/);
   fail=true;fireEvent.click(screen.getByRole('button',{name:'Next receipt page'}));
-  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Receipt records could not be loaded');
+  expect(await within(screen.getByRole('region',{name:'Create payroll from selected receipts'})).findByRole('alert')).toHaveTextContent('Receipt records could not be loaded');
   expect(screen.queryByText(/No unpaid receipts on this page/)).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'Review payroll for selected receipts'})).toBeDisabled();
   fail=false;fireEvent.click(screen.getByRole('button',{name:'Retry receipt choices'}));

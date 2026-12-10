@@ -19,6 +19,10 @@ Use **Preview options** to switch cases and **Reset to selected case** to start 
 
 To simulate a later payment date, **Advance preview to payday** changes only the fictional clock. It does not record a payment. Report downloads are labeled **TEST DATA — DO NOT PAY**. Submission and payment controls record simulated evidence only; they cannot send anything or move money.
 
+## CRM API integration update
+
+Item 12 is now connected to the existing CRM services in the application code. Open **http://127.0.0.1:8925/api.html** to inspect that component with fictional, read-only service responses. The interactive design preview above remains available. See **CRM-API-INTEGRATION.md** for the 203 focused checks, the $536.80 server-handler regression and remaining staging verification.
+
 ## What is implemented
 
 See **12-IMPROVEMENT-COVERAGE.md** for the December 10 follow-up changes, focused results and remaining integration gates. It qualifies the earlier **26-IMPROVEMENT-COVERAGE.md**; represented local behavior is not deployed CRM integration. The preview includes connected account/policy records, source review, evidence selection, receipt allocation, shared production, immutable approval revisions, payroll handoff, payment confirmations, holds and unpaid-submission correction recovery.
@@ -39,7 +43,7 @@ Evidence is retained in the local evidence folder, including final-pass/focused-
 
 ## Local-only boundaries before staging integration
 
-This is a functional React workspace with an in-memory/localStorage adapter. It reuses CRM design components and shared currency/CSV helpers, but is not wired into live CRM services. Cloud PDF extraction, authorized attachment retrieval, transactional server posting, concurrent-user conflict handling and actual payroll delivery must use the existing server APIs during a separately authorized integration. Saved fixtures represent those connected records without contacting those services.
+The interactive design preview uses a local repository. The CRM application now uses CrmCommissionWorkspace and the existing authenticated services, while api.html substitutes read-only fictional service responses for safe inspection. Cloud extraction and attachment access still need an authenticated staging smoke check; neither local preview contacts those services. The fictional ledger is never the production calculation engine.
 
 Negative reversals and already-paid financial corrections remain protected exceptions. The preview does not invent a recovery payment or rewrite a paid report. Submitted **unpaid** payroll supports a reviewed hold release or an evidence-backed withdrawal followed by a new approval. Broader paid-adjustment/supplement workflows should retain the existing CRM's reviewed recovery controls when this UI is integrated.
 

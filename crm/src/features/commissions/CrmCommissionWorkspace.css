@@ -1,0 +1,14 @@
+/* Same record workspace language as the unified preview; all values are CRM-owned. */
+.monthly-commissions{min-width:0;width:100%}.monthly-commissions .monthly-actions .field{min-width:0;max-width:100%}.monthly-commissions select{max-width:100%}
+.monthly-commissions .lead-workspace-header{border-top:3px solid var(--gold,#c2a261);padding:20px;border-radius:12px;background:var(--surface,#fff);border-inline:1px solid #dce4ef}
+.monthly-commissions .monthly-heading{align-items:flex-start}.monthly-commissions .monthly-heading h2{font-size:24px;line-height:1.25}
+.monthly-commissions .monthly-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 16px;border-bottom:1px solid #dce4ef}
+.monthly-commissions .monthly-steps button{border:0;border-radius:0;background:transparent;padding:12px 8px}.monthly-commissions .monthly-steps [aria-current]{border-bottom:3px solid var(--gold,#c2a261);font-weight:700}
+.monthly-commissions .monthly-totals strong{font-size:19px}.monthly-commissions .monthly-totals>div{padding:14px}
+.crm-workspace-body{display:block}.crm-workspace-body.has-inspector{display:grid;grid-template-columns:minmax(270px,.75fr) minmax(420px,1.25fr);gap:18px;align-items:start}
+.monthly-run-content{min-width:0}.crm-record-inspector{min-width:0;outline-offset:4px}.crm-record-inspector.card{margin-top:20px;padding:20px;border:1px solid #dce4ef;border-top:3px solid var(--gold,#c2a261);border-radius:12px;background:var(--surface,#fff)}
+.crm-inspector-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #dce4ef;margin-bottom:16px;padding-bottom:14px}.crm-inspector-heading h3{margin:0}
+.crm-record-inspector .commission-intake,.crm-record-inspector .commission-payroll{max-width:100%}.crm-record-inspector .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.monthly-commissions .card{border-radius:12px}.monthly-commissions .monthly-approval{border-top:3px solid var(--gold,#c2a261)}
+@media(max-width:1000px){.crm-workspace-body.has-inspector{grid-template-columns:1fr}.crm-record-inspector{grid-row:1}.monthly-commissions .monthly-heading h2{font-size:21px}}
+@media(max-width:540px){.monthly-commissions .monthly-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-inspector-heading{align-items:flex-start;flex-wrap:wrap}.monthly-commissions .lead-workspace-header{padding:16px}}

@@ -31,6 +31,24 @@ function source(id='source', amounts=[10000,5000], options:Partial<IntakeRow>={}
 const call=(operation:string,input:Record<string,unknown>={},owner=true)=>commissionRunAction({},'owner',owner,operation,input);
 const workspace=()=>call('commissionRunWorkspace',{id:'2026-11'}) as Promise<CommissionRunWorkspace>;
 const approve=async()=>{const w=await workspace();expect(w.preview!.issues).toEqual([]);await call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true});return w;};
+it('keeps the historical five-line payroll at $536.80 through the authoritative approval handler',async()=>{
+  const amounts=[147389,40140,21313,143907,143907],rates=[1000,2000,1000,1000,1000];
+  const first=source('source',amounts.slice(0,3)),second=source('second',amounts.slice(3));
+  [...first.rows,...second.rows].forEach((row,index)=>{
+    const policy={...commissionPolicy(),id:'historical-'+index,policyNumber:'TEST-'+index,producerBps:rates[index]};
+    seed('POLICY',policy);seed(intakeRowsKind(row.intakeId),{...row,policyId:policy.id,policyNumber:policy.policyNumber});
+  });
+  const preview=(await workspace()).preview!;
+  expect(preview.issues).toEqual([]);
+  expect(preview.totalCents).toBe(53680);
+  expect(preview.calculations.map(r=>r.amountCents).sort((a,b)=>a-b)).toEqual([2131,8028,14391,14391,14739]);
+  expect(list('BATCH')).toHaveLength(0);
+  await call('approveCommissionRun',{id:'2026-11',token:preview.token,confirmed:true});
+  expect(list('BATCH').reduce((sum,b)=>sum+b.totalCents,0)).toBe(53680);
+  expect(get('PAYROLL_CYCLE','2026-11')).toMatchObject({status:'APPROVED',totalCents:53680});
+  expect(get('PAYROLL_SETTINGS','payroll').enabled).toBe(false);
+  expect(list('PAYROLL_DELIVERY')).toEqual([]);
+});
 beforeEach(()=>{
   vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T16:00:00Z'));vi.clearAllMocks();records.clear();h.fail=false;h.beforeCommit=undefined;
   h.get.mockImplementation(async(k,id)=>get(k,id));h.getMany.mockImplementation(async refs=>refs.map((r:any)=>get(r.kind,r.id)).filter(Boolean));h.list.mockImplementation(async k=>list(k));h.page.mockImplementation(async k=>({items:list(k)}));h.approved.mockImplementation(async()=>list('PAYROLL_CYCLE').filter(c=>c.status==='APPROVED'));
@@ -303,6 +321,17 @@ it('rejects duplicate source references across two unposted statements',async()=
 it('never allocates the same source balance to two unallocated receipts',async()=>{
   const s=source('source',[10000]);seed('INTAKE_SETTLEMENT',{...s.settlement,id:'receipt-source-2',reference:'Second receipt'});
   expect((await workspace()).preview!.issues.length).toBeGreaterThan(0);expect(h.commit).not.toHaveBeenCalled();
+});
+it('requires explicit policy portions for a partial receipt before any posting or approval',async()=>{
+  const s=source('source',[10000,5000]);seed('INTAKE_SETTLEMENT',{...s.settlement,totalCents:5000});
+  const w=await workspace();expect(w.preview!.issues.some(i=>i.message.includes('which policy rows'))).toBe(true);
+  await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow(/partial receipt/);
+  expect(h.commit).not.toHaveBeenCalled();expect(list('BATCH')).toHaveLength(0);expect(get('POLICY','p').entries).toEqual([]);
+});
+it('applies an explicitly allocated partial receipt to its actual policy rate',async()=>{
+  const s=source('source',[10000,5000]);seed('POLICY',{...commissionPolicy(),id:'p2',policyNumber:'POL-2',producerBps:2000});seed(intakeRowsKind('source'),{...s.rows[1],policyId:'p2',policyNumber:'POL-2'});
+  seed('INTAKE_SETTLEMENT',{...s.settlement,totalCents:5000,allocations:[{rowId:'row1',amountCents:5000}]});
+  const w=await approve();expect(w.preview!.totalCents).toBe(1000);expect(get(intakeRowsKind('source'),'row0').postedCents).toBe(0);expect(get(intakeRowsKind('source'),'row1').postedCents).toBe(5000);
 });
 it('uses a saved partial allocation and proposes only the remaining balance',async()=>{
   const s=source('source',[10000]);
