@@ -1,9 +1,9 @@
 import {describe,it,expect} from 'vitest';
-import {createSeed} from './seed';
-import {applyCommand,calculations,currentRun,fingerprint,issues,latest,mappedStatement,suggestMapping,runStatus} from './workflow';
-import {availableClaims} from './ledger';
-import {LocalCommissionRepository} from './repository';
-import type {State} from './types';
+import {createSeed} from '../../../../scripts/connected-commissions-preview/workflow/seed';
+import {applyCommand,calculations,currentRun,fingerprint,issues,latest,mappedStatement,suggestMapping,runStatus} from '../../../../scripts/connected-commissions-preview/workflow/workflow';
+import {availableClaims} from '../../../../scripts/connected-commissions-preview/workflow/ledger';
+import {LocalCommissionRepository} from '../../../../scripts/connected-commissions-preview/workflow/repository';
+import type {State} from '../../../../scripts/connected-commissions-preview/workflow/types';
 
 function ready(){let s=applyCommand(createSeed(),{type:'PREPARE',ids:['harbor-statement','summit-statement'],runId:'current'});for(const id of ['p1','p3'])s=applyCommand(s,{type:'POLICY',id,version:1,patch:id==='p1'?{recipient:'avery',agreementId:'agreement-avery'}:{transaction:'NEW'},evidence:{kind:'document',id:'agreement-doc'},note:'Confirmed fictional source'});return s;}
 function approve(s:State,id='current'){return applyCommand(s,{type:'APPROVE',runId:id,expected:fingerprint(s,s.runs.find(r=>r.id===id)!)});}

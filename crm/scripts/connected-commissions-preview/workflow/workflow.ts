@@ -1,5 +1,5 @@
-import { day, ratio, sum } from '../../../../../shared/commissions';
-import { importedMoney, parseStatementCsv } from '../../../../../shared/commissionImport';
+import { day, ratio, sum } from '../../../../shared/commissions';
+import { importedMoney, parseStatementCsv } from '../../../../shared/commissionImport';
 import { availableClaims, claimIdentity, inReceiptScope, pendingStatements, savedClaims, sourceIdentity, statementLedger } from './ledger';
 import type { Account, Calculation, Issue, Policy, Receipt, Ref, Role, Run, SourceRow, State, Statement } from './types';
 

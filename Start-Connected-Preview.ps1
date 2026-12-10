@@ -2,6 +2,8 @@ param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $previewRoot = $PSScriptRoot
 $crmPath = Join-Path $previewRoot 'crm'
+$evidencePath = Join-Path $previewRoot 'evidence'
+New-Item -ItemType Directory -Path $evidencePath -Force | Out-Null
 $vitePath = Join-Path $crmPath 'node_modules/vite/bin/vite.js'
 if (-not (Test-Path -LiteralPath $vitePath)) { throw 'The local CRM dependencies are missing.' }
 $previewUrl = 'http://127.0.0.1:8925/'

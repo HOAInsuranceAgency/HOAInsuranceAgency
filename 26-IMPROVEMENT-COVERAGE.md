@@ -1,5 +1,7 @@
 # Coverage of the 26 commission improvements
 
+Historical local-preview implementation notes. For current staging verification, main integration and remaining release gates, see [the December 10 review](docs/COMMISSION-UNIFIED-REVIEW-20261210.md).
+
 The original 26 recommendations are represented in the unified local preview. **The December 10 follow-up in [12-IMPROVEMENT-COVERAGE.md](12-IMPROVEMENT-COVERAGE.md) supersedes broad edge-case claims in this table.** Local representation does not establish live API integration or production readiness. This table distinguishes functioning local behavior from the live-service work intentionally outside this preview. See COMMISSION-PREVIEW.md for checks, boundaries and how to open it.
 
 | # | Improvement | Implemented local behavior | Code / evidence |

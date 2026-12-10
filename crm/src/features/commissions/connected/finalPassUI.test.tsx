@@ -1,9 +1,9 @@
 import {describe,it,expect} from 'vitest';
 import {render,screen,within,fireEvent,act} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import ConnectedCommissionWorkspace from './Workspace';
-import {createSeed} from './seed';
-import {applyCommand,fingerprint} from './workflow';
+import ConnectedCommissionWorkspace from '../../../../scripts/connected-commissions-preview/workflow/Workspace';
+import {createSeed} from '../../../../scripts/connected-commissions-preview/workflow/seed';
+import {applyCommand,fingerprint} from '../../../../scripts/connected-commissions-preview/workflow/workflow';
 function ready(){let s=applyCommand(createSeed(),{type:'PREPARE',runId:'current',ids:['harbor-statement','summit-statement']});for(const id of ['p1','p3'])s=applyCommand(s,{type:'POLICY',id,version:1,patch:id==='p1'?{recipient:'avery',agreementId:'agreement-avery'}:{transaction:'NEW'},evidence:{kind:'document',id:'agreement-doc'},note:'Fictional confirmed facts'});return s;}
 describe('final pass focused screen behavior',()=>{
   it('compares changed source facts without losing a receipt draft or silently saving it',async()=>{
