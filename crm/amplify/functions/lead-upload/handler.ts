@@ -1,5 +1,6 @@
 import { createDataClientGetter, type LambdaDataClient as DataClient } from "../data-client";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { fileClient } from "../crm-access/file-signing";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { documentObjectKey } from "../../../../shared/storageKeys";
 import { operationOf } from "./dispatch";
@@ -22,7 +23,7 @@ import { reserveUploadSlot } from "../uploadQuota";
 
 const getDataClient = createDataClientGetter();
 
-const s3 = new S3Client();
+const s3 = fileClient();
 
 /** The presign's validity. Long enough for a slow phone on a big PDF. */
 const PRESIGN_TTL_SECONDS = 900;
