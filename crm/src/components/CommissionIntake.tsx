@@ -184,7 +184,7 @@ export default function CommissionIntake({
     { clearDataOnError: () => true, live: { topics: ['OWNER'], protectEdits: true } },
   );
   const { requestLeave } = useEditProtection();
-  const { target, remember } = useCommissionWorkflow();
+  const { target, remember, navigate } = useCommissionWorkflow();
   const [selected, saveSelected] = useCommissionPreference('selected-statement', '');
   const setSelected = (id:string, newIntake = false) => { saveSelected(id); remember?.({intakeId:id,newIntake,depositId:undefined,statementId:undefined,cycleId:undefined,intakeStep:undefined,intakeReference:undefined}); };
   const [adding, setAdding] = useState(false);
@@ -226,6 +226,21 @@ export default function CommissionIntake({
           onError={denied}
           close={() => requestLeave(() => setSelected(""))}
         /></section>;
+  const newStatementForm = (
+        <NewIntake
+          carriers={data.carriers}
+          policies={data.policies}
+          templates={workspace.templates}
+          onError={denied}
+          saved={async (id) => {
+            await refresh();
+            setAdding(false);
+            setSelected(id);
+          }}
+          cancel={() => requestLeave(() => {if(monthly){navigate({tab:"payroll",cycleId:target.cycleId});return;}setAdding(false);setSelected("");})}
+        />
+  );
+  if(monthly && adding)return <section className="commission-intake" aria-label="Receive carrier statements">{newStatementForm}</section>;
   const queue = [...workspace.intakes].sort((a, b) => priority(a, workspace.settlements) - priority(b, workspace.settlements) || a.documentReceivedOn.localeCompare(b.documentReceivedOn) || a.reference.localeCompare(b.reference));
   const items = queue.filter(
     (s) =>
@@ -309,20 +324,7 @@ export default function CommissionIntake({
           <span>Settlements to post</span>
         </div>
       </div>
-      {adding && (
-        <NewIntake
-          carriers={data.carriers}
-          policies={data.policies}
-          templates={workspace.templates}
-          onError={denied}
-          saved={async (id) => {
-            await refresh();
-            setAdding(false);
-            setSelected(id);
-          }}
-          cancel={() => requestLeave(() => {setAdding(false);setSelected("");})}
-        />
-      )}
+      {adding && newStatementForm}
       <div className="intake-filters">
         <Field label="Find a statement" value={query} set={setQuery} />
         <label className="field">
@@ -641,7 +643,7 @@ function IntakeDetail({
             )}
           </section>}
           <section id="intake-complete" className="card" hidden={activeStep !== 4}>
-            <h3 tabIndex={-1}>Earnings ready for payroll review</h3><p>The statement and carrier payment steps are complete. Continue to payroll above to carry these earnings into the next step.</p>
+            <h3 tabIndex={-1}>Statement and carrier payment complete</h3><p>Return to payroll to review the included earnings and this run’s approval or payment status.</p>
             {settlements.map(s => <p key={s.id}>{s.reference} · {money(s.totalCents)} · {s.status}</p>)}
           </section>
           </div>

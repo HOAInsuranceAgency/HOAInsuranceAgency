@@ -34,12 +34,12 @@ it.each([
  const input=await screen.findByLabelText(label);
  await waitFor(()=>expect(input).toBeEnabled());
  fireEvent.change(input,{target:{value}});
- fireEvent.click(screen.getByRole('button',{name:'Employee calculations'}));
+ fireEvent.click(screen.getByRole('button',{name:'2 Review'}));
  expect(await screen.findByRole('dialog',{name:'Leave with unsaved changes?'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Keep editing'}));
  expect(screen.getByLabelText(label)).toHaveValue(value);
  expect(h.action.mock.calls.every(([op])=>op==='commissionRunWorkspace')).toBe(true);
- fireEvent.click(screen.getByRole('button',{name:'Employee calculations'}));
+ fireEvent.click(screen.getByRole('button',{name:'2 Review'}));
  fireEvent.click(await screen.findByRole('button',{name:'Discard changes and continue'}));
  await waitFor(()=>expect(screen.queryByLabelText(label)).not.toBeInTheDocument());
 });
