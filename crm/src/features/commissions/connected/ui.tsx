@@ -7,7 +7,10 @@ import { dateLabel, money } from './workflow';
 import type { Ref, Run, State } from './types';
 export { Button, Input, Select };
 export const DraftContext=createContext<MutableRefObject<Record<string,unknown>>|null>(null);
-export function useDraftValue<T>(key:string,initial:T):[T,(value:T)=>void]{const cache=useContext(DraftContext);const [value,setValue]=useState<T>(()=>cache&&key in cache.current?cache.current[key] as T:initial);return [value,(next:T)=>{if(cache)cache.current[key]=next;setValue(next);}];}
+export const DraftScopeContext=createContext('workspace');
+export const DraftFactsContext=createContext<{facts:Record<string,string>;changed:()=>void}>({facts:{},changed:()=>{}});
+export function useFormDraft<T>(key:string,initial:T):[T,(value:T)=>void]{const scope=useContext(DraftScopeContext);return useDraftValue(`${scope}:${key}`,initial);}
+export function useDraftValue<T>(key:string,initial:T):[T,(value:T)=>void]{const cache=useContext(DraftContext),scope=useContext(DraftScopeContext),source=useContext(DraftFactsContext);const [value,setValue]=useState<T>(()=>cache&&key in cache.current?cache.current[key] as T:initial);return [value,(next:T)=>{if(cache){if(JSON.stringify(next)===JSON.stringify(initial)){delete cache.current[key];if(!Object.keys(cache.current).some(k=>k.startsWith(scope+':')))delete cache.current[`$base:${scope}`];}else{cache.current[`$base:${scope}`]??=structuredClone(source.facts);cache.current[key]=next;}}setValue(next);source.changed();}];}
 export type Focus = {kind:Ref['kind']|'add'|'schedule'|'approve'|'finish'|'settings'|'records'|'activity'|'calculations'|'history';id:string;version?:number};
 export interface ViewProps { state:State; run:Run; writable:boolean; commit:(command:Command)=>boolean; open:(focus:Focus|null)=>void; }
 export function Field({label,children,hint}:{label:string;children:ReactNode;hint?:string}) {return <div className="cw-field"><label><span>{label}</span>{children}</label>{hint&&<small>{hint}</small>}</div>;}
@@ -31,5 +34,6 @@ export function recordLabel(s:State,r:Ref|Focus):string {
   if(r.kind==='receipt'){const x=s.receipts.find(x=>x.id===r.id);return x?`${x.reference} · ${money(x.amount)} · ${dateLabel(x.receivedOn)}`:r.id;}
   if(r.kind==='document'){const x=s.documents.find(x=>x.id===r.id);return x?`${x.name} · ${dateLabel(x.date)}`:r.id;}
   if(r.kind==='invoice')return s.invoices.find(x=>x.id===r.id)?.name||r.id;
+  if(r.kind==='row')return 'Correct source row';
   return {add:'Add statements',schedule:'Payroll dates',approve:'Review payroll',finish:'Payroll handoff',settings:'Workflow settings',records:'Connected CRM records',activity:'Activity',calculations:'Calculation details',history:'Payroll history',report:'Approved report'}[r.kind]||r.id;
 }

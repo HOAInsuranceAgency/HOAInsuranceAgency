@@ -21,13 +21,13 @@ To simulate a later payment date, **Advance preview to payday** changes only the
 
 ## What is implemented
 
-See **26-IMPROVEMENT-COVERAGE.md** for each change and its implementation location. The preview includes connected account/policy records, source review, evidence selection, receipt allocation, shared production, immutable approval revisions, payroll handoff, payment confirmations, holds and unpaid-submission correction recovery.
+See **12-IMPROVEMENT-COVERAGE.md** for the December 10 follow-up changes, focused results and remaining integration gates. It qualifies the earlier **26-IMPROVEMENT-COVERAGE.md**; represented local behavior is not deployed CRM integration. The preview includes connected account/policy records, source review, evidence selection, receipt allocation, shared production, immutable approval revisions, payroll handoff, payment confirmations, holds and unpaid-submission correction recovery.
 
-The workspace preserves your place when you open linked records. Routine fields stay collapsed; a policy correction shows its proposed effect on earnings before confirmation. Source files never download just because you navigate.
+The workspace preserves your place and unfinished entries when you open linked records. Stale drafts require a saved-facts comparison, and Discard reloads saved values. A shared receipt/source claim ledger carries only unpaid balances between runs; partial receipts require explicit policy allocations. Routine fields stay collapsed; a policy correction shows its proposed effect on earnings before confirmation. Source files never download just because you navigate.
 
 ## Focused verification
 
-- **54 focused tests passed**, covering calculations, decisions, state transitions, recovery, permissions, imports and the offline boundary.
+- **83 focused tests passed**, covering calculations, decisions, state transitions, recovery, permissions, imports and the offline boundary.
 - Strict TypeScript check and static preview build passed.
 - The historical calculation fixture equals **$536.80** exactly.
 - Browser checks covered preparation, source carryover, proposed earnings, retained draft choices, keyboard focus, desktop layout, 390px phone layout and 640px reflow. Neither narrow layout overflowed horizontally.
@@ -35,7 +35,7 @@ The workspace preserves your place when you open linked records. Routine fields 
 - Original repository HEAD, status and **1,497 tracked-file hashes** matched the pre-work snapshot. The original working copy and other local previews were not edited.
 - No staging or production deployment, push, merge, production record change or report email occurred.
 
-Evidence is retained in the local evidence folder, including focused-checks.log, original-verified.json and numbered screenshots.
+Evidence is retained in the local evidence folder, including final-pass/focused-checks.log, original-verified.json and numbered screenshots. See final-pass/verification.md for current browser coverage and limitations.
 
 ## Local-only boundaries before staging integration
 

@@ -1,6 +1,6 @@
 # Coverage of the 26 commission improvements
 
-All 26 recommendations are represented in the unified local preview. This table distinguishes functioning local behavior from the live-service work intentionally outside this preview. See COMMISSION-PREVIEW.md for checks, boundaries and how to open it.
+The original 26 recommendations are represented in the unified local preview. **The December 10 follow-up in [12-IMPROVEMENT-COVERAGE.md](12-IMPROVEMENT-COVERAGE.md) supersedes broad edge-case claims in this table.** Local representation does not establish live API integration or production readiness. This table distinguishes functioning local behavior from the live-service work intentionally outside this preview. See COMMISSION-PREVIEW.md for checks, boundaries and how to open it.
 
 | # | Improvement | Implemented local behavior | Code / evidence |
 | --- | --- | --- | --- |
@@ -30,3 +30,7 @@ All 26 recommendations are represented in the unified local preview. This table 
 | 24 | Support keyboard and smaller screens | Controls have accessible labels, live save/error announcements and visible focus. Inspector focus moves on opening; the mobile inspector comes before the work area in one page scroll. Browser checks covered desktop, 390px phone and 640px reflow without horizontal overflow. Native 200% browser zoom and a screen reader were not certified. | Workspace.tsx; ui.tsx; workspace.css; Workspace.test.tsx |
 | 25 | Unify local work without replacing either source | The isolated repository starts from the staged integration snapshot, reuses the newer lead styles and shared commission money/CSV helpers, and combines pending setup, ownership and workflow behavior in one entry point. Existing staged service code and the unrelated sales working tree were not replaced. | isolated baseline 4ae76fb; source 9e61a1f; connected feature folder |
 | 26 | Keep settings and ownership contextual | Settings expose existing schedule and setup-owner/backup preferences. Exceptions name their owner. A read-only role can inspect records but domain commands require Owner authority. Assigning work never expands approval permissions. Report emails are permanently disabled here. | Settings; issues; applyCommand role gate; boundary.test.ts |
+
+## December 10 follow-up
+
+The follow-up replaces proportional partial allocation with explicit policy portions, adds cross-run source claims and unpaid carry-forward, preserves independent holds, retains and compares private drafts, separates receipt intake from payroll, adds calendar/expected-carrier defaults, uses actual sent evidence dates, and strengthens focused repository checks. The current total is **83 passing tests**. Cloud attachment/PDF handling, server transactions and paid-recovery integration remain outside the offline preview.

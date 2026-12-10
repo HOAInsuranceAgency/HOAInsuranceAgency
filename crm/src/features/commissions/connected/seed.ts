@@ -52,7 +52,7 @@ export function createSeed(scenario: 'monthly' | 'historical' | 'large' | 'agenc
     runs:[{id:'current',name:historical?'November payroll pattern · fictional':'December payroll · fictional',from:historical?'2026-10-01':'2026-12-01',cutoff:today,payday:historical?'2026-11-27':'2026-12-11',statementIds:[],status:'OPEN',snapshots:[],payments:[]},
       {id:'previous',name:'Earlier completed payroll · fictional',from:'2026-10-01',cutoff:'2026-10-23',payday:'2026-10-30',statementIds:[],status:'PAID',snapshots:[{version:1,fingerprint:'archived',approvedOn:'2026-10-24',approvedBy:'Morgan Lee',lines:[],total:1500,heldRows:[],cutoff:'2026-10-23',payday:'2026-10-30'}],submitted:{sentOn:'2026-10-26',evidence:{kind:'document',id:'archive-sent'},reportVersion:1},payments:[{id:'archive-payment',identity:'archive',employeeId:'avery',amount:1500,paidOn:'2026-10-30',reference:'Archived payroll confirmation',evidence:{kind:'document',id:'archive-paid'}}]},
     ],events:[{id:'seed',on:today,title:'Saved CRM records are ready',detail:'Fictional policies, dated agreements, relationships and two actual-receipt examples are available.'}],formats:{},
-    settings:{reviewDays:2,handoffDays:1,processingDays:1,setupOwner:'owner',backupOwner:'owner',reportEmailsEnabled:false},
+    settings:{reviewDays:2,handoffDays:1,processingDays:1,setupOwner:'owner',backupOwner:'owner',reportEmailsEnabled:false,paydayDay:11,cutoffDay:9,expectedCarrierIds:['harbor','summit']},
   };
   state.agreements.find(a=>a.id==='agreement-jamie')!.evidenceId='agreement-jamie-doc';
   state.documents.push({id:'agreement-jamie-doc',name:'Jamie approved fictional agreement',date:'2026-01-01',kind:'AGREEMENT',text:'Fictional Jamie agreement: Standard new 16%, renewal 12%; GIM new 10%, renewal 8%. Earlier accounts included. No first-bind cutoff.'});
@@ -77,5 +77,6 @@ export function createSeed(scenario: 'monthly' | 'historical' | 'large' | 'agenc
     state.receipts=state.receipts.filter(r=>r.id!=='receipt-h');
     state.invoices=[{id:'invoice-h',name:'Harbor agency-bill reconciliation',carrierId:'harbor',statementId:'harbor-statement',collected:1500000,supplierDue:1291158,credits:0,receivedOn:receipt1,verifiedRetention:false}];
   }
+  for(const r of state.receipts){const d=state.documents.find(d=>d.id===r.evidence.id);if(d){d.carrierId=r.carrierId;d.reference=r.reference;}}
   return state;
 }
