@@ -2,6 +2,17 @@
 
 ## December 10 unified commission workspace release
 
+The hosted runtime is source-pinned independently of the native staging branch.
+Release 92 was cancelled without changing the running commission handler when
+this distinction was verified. The approved runtime source is now
+`dd4a3689d448c8fa7a594feff24ed7e12914f14e`, tree
+`18844e240b83ffff2c77b38c14d1ccedc30243c6`, with sole parent
+`9e61a1fa702f036daf5ec615c46187d66fef4c98` (the prior running source).
+Only the commission run handler changes under amplify/ in that source. The
+newer unrelated staging branch changes remain retained but are not released
+by this commission-only deployment. The existing expiring source-pin guards,
+retained identity checks and disabled payroll schedule checks are unchanged.
+
 Reconciled the three local preview/API commits through `2084f9d` onto staging
 `e5e06e3886292248d5d5ff298cf1f95c2921f5a9`. The newer carrier-quote and public-upload
 fixes remain intact. Commission application files matched the original snapshot
