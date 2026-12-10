@@ -3,7 +3,6 @@
 .monthly-commissions .lead-workspace-header{border-top:3px solid var(--gold,#c2a261);padding:20px;border-radius:12px;background:var(--surface,#fff);border-inline:1px solid #dce4ef}
 .monthly-commissions .monthly-heading{align-items:flex-start}.monthly-commissions .monthly-heading h2{font-size:24px;line-height:1.25}
 .monthly-commissions .monthly-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 16px;border-bottom:1px solid #dce4ef}
-.monthly-commissions .monthly-steps button{border:0;border-radius:0;background:transparent;padding:12px 8px}.monthly-commissions .monthly-steps [aria-current]{border-bottom:3px solid var(--gold,#c2a261);font-weight:700}
 .monthly-commissions .monthly-totals strong{font-size:19px}.monthly-commissions .monthly-totals>div{padding:14px}
 .crm-workspace-body{display:block}.crm-workspace-body.has-inspector{display:grid;grid-template-columns:minmax(270px,.75fr) minmax(420px,1.25fr);gap:18px;align-items:start}
 .monthly-run-content{min-width:0}.crm-record-inspector{min-width:0;outline-offset:4px}.crm-record-inspector.card{margin-top:20px;padding:20px;border:1px solid #dce4ef;border-top:3px solid var(--gold,#c2a261);border-radius:12px;background:var(--surface,#fff)}

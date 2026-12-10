@@ -1,5 +1,7 @@
 # December 10 follow-up implementation
 
+Historical local-preview implementation notes. For current staging verification, main integration and remaining release gates, see [the December 10 review](docs/COMMISSION-UNIFIED-REVIEW-20261210.md).
+
 The unified local preview now includes the workflow and safeguard changes below. It runs at **http://127.0.0.1:8925/** with fictional records. These are local implementation results, not a staging or production release.
 
 ## Coverage of the 12 findings

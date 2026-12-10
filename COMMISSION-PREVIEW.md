@@ -1,5 +1,7 @@
 # Connected commission preview
 
+Historical local-preview implementation notes. For current staging verification, main integration and remaining release gates, see [the December 10 review](docs/COMMISSION-UNIFIED-REVIEW-20261210.md).
+
 Completed locally on December 10, 2026. The fictional scenarios use a fixed clock so their results remain repeatable.
 
 Open **http://127.0.0.1:8925/**. This is one connected local workspace using the newer lead-record design. It covers the 26 review recommendations with fictional CRM records and local state; it is not a staging deployment.
@@ -51,6 +53,6 @@ Negative reversals and already-paid financial corrections remain protected excep
 
 Run **Start-Connected-Preview.ps1** in this folder to rebuild and open the preview. It binds only to 127.0.0.1:8925 and will not stop an unrelated process using that port. Dependencies are reused through a local junction to the earlier integration copy, so keep that copy available.
 
-Run **Check-Connected-Preview.ps1** for the focused type check, tests and build. The browser blocks outbound connections and form submissions, and the build rejects live-service imports. Source is in crm/src/features/commissions/connected; the entry point is in crm/scripts/connected-commissions-preview.
+Run **Check-Connected-Preview.ps1** for the focused type check, tests and build. The browser blocks outbound connections and form submissions, and the build rejects live-service imports. Fictional workflow source is in crm/scripts/connected-commissions-preview/workflow; the entry point is in crm/scripts/connected-commissions-preview.
 
 This isolated repository has no remote configured. Its changes are saved locally for review; nothing is published.

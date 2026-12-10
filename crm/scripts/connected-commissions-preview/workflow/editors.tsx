@@ -1,6 +1,6 @@
 import {AddStatements,NewReceipt,ReceiptEditor,SourceRowEditor} from './intake';
 import { useState, type FormEvent } from 'react';
-import { sum } from '../../../../../shared/commissions';
+import { sum } from '../../../../shared/commissions';
 import { CalculationList } from './Workspace';
 import { Button, CurrencyInput, EvidencePicker, Field, Input, Notice, RecordLink, Select, recordLabel, useDraftValue, useFormDraft, type Focus, type ViewProps } from './ui';
 import { applyCommand, calculations, classification, dateLabel, eligibleReceipts, employeeName, fingerprint, issues, latest, money, policyProblems, readPayrollConfirmations, receiptRemaining, receivedFor, reportCsv, payrollPackage, statementRows } from './workflow';

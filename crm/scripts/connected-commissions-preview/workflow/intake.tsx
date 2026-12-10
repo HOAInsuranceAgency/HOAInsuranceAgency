@@ -1,5 +1,5 @@
 import {useState,type FormEvent} from 'react';
-import {sum} from '../../../../../shared/commissions';
+import {sum} from '../../../../shared/commissions';
 import {availableClaims,savedClaims,sourceIdentity,statementLedger} from './ledger';
 import {Button,CurrencyInput,EvidencePicker,Field,Input,Notice,RecordLink,Select,useFormDraft,type ViewProps} from './ui';
 import {dateLabel,employeeName,mappedStatement,money,normalNumber,policyProblems,receivedFor,statementRows,suggestMapping,suggestions} from './workflow';

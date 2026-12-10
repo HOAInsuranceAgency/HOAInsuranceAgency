@@ -1,5 +1,7 @@
 # Commission workspace CRM integration
 
+Historical local-preview implementation notes. For current staging verification, main integration and remaining release gates, see [the December 10 review](docs/COMMISSION-UNIFIED-REVIEW-20261210.md).
+
 Implemented locally on December 10, 2026. No deployment, remote push, live financial edit or email was performed.
 
 ## Application connection
