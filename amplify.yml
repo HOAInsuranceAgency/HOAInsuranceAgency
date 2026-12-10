@@ -59,6 +59,19 @@ applications:
           commands:
             - node scripts/check-staging-commission-ui.mjs build
             - node ../crm/scripts/prepare-migration-preview.mjs
+            # Serve the commission entry directly in retained CRM staging.
+            # Keep the app-wide rewrite rules and all production artifacts unchanged.
+            - |
+              node --input-type=module <<'NODE'
+              import {mkdirSync,copyFileSync} from 'node:fs';
+              if (process.env.AWS_APP_ID === 'd1nuh9rw1hcuxo' && process.env.AWS_BRANCH === 'codex-hoa-staging-migration') {
+                if (process.env.HOA_DEPLOY_ACCOUNT_ID !== '917680434255' || process.env.HOA_DEPLOYMENT_MODE !== 'steady-state' || process.env.HOA_MIGRATION_PREVIEW !== 'false') {
+                  throw Error('Commission entry requires the retained CRM staging binding.');
+                }
+                mkdirSync('dist/commissions', {recursive:true});
+                copyFileSync('dist/index.html', 'dist/commissions/index.html');
+              }
+              NODE
       artifacts:
         baseDirectory: dist
         files:
