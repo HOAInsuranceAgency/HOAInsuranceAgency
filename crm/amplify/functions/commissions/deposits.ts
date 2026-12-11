@@ -3,7 +3,7 @@ import { type StatementIntake, type IntakeSettlement } from '../../../../shared/
 import { settlementBankKey } from './statement-index';
 import { createHash } from 'node:crypto';
 import { batchPaidCents, commissionRevenueLabel, required, integer, sum, MONEY_MAX, type CommissionBatch, type CommissionEntry, type CommissionPolicy, type CommissionStatement } from '../../../../shared/commissions';
-import { depositReference, depositRemainingCents, statementReceiptBalance, validateDeposit, type CommissionDeposit } from '../../../../shared/commissionDeposits';
+import { depositReference, depositRemainingCents, depositExcludedCents, statementReceiptBalance, validateDeposit, type CommissionDeposit } from '../../../../shared/commissionDeposits';
 import { departureDecision, receiptEarningId, type CommissionDeparture, type CommissionEarning } from '../../../../shared/commissionExceptions';
 import { payrollDay, payrollRowKey } from '../../../../shared/commissionPayroll';
 import * as store from './store';
@@ -143,6 +143,9 @@ export async function depositAction(actor: string, operation: string, input: sto
   if(input.status==='VOID'&&old.allocations?.some(a=>!a.voided)) throw new Error('Correct the linked statement portions before voiding this receipt.');
   if (input.confirmed !== true || !['NO_EMPLOYEE_COMMISSION','VOID'].includes(String(input.status))) throw new Error('Confirm the deposit resolution.');
   const resolutionReason = required(input.reason,'the resolution reason and supporting evidence',2000);
-  await store.commit([change('COMMISSION_DEPOSIT',{...old,status:input.status,resolutionReason},old),change('PAYROLL_STATE',{id:'reconciliation'},reconciliation)],actor);
+  await store.commit([change('COMMISSION_DEPOSIT',{...old,status:input.status,resolutionReason,...(input.status==='NO_EMPLOYEE_COMMISSION'?{
+    excludedCents:depositExcludedCents(old)+depositRemainingCents(old),
+    exclusions:[...(old.exclusions??[]),{amountCents:depositRemainingCents(old),reason:resolutionReason,resolvedAt:new Date().toISOString(),resolvedBy:actor}]
+  }:{})},old),change('PAYROLL_STATE',{id:'reconciliation'},reconciliation)],actor);
   return {ok:true};
 }

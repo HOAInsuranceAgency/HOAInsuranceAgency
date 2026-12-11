@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { reviewedPolicyFactHash } from './settlement-review';
 import {savePaymentEvidence,recordEvidencePayments,paymentEvidenceKind} from './payment-evidence';
 import type {CommissionPaymentEvidence} from '../../../../shared/commissionPaymentEvidence';
 import type { Event } from './handler';
@@ -54,6 +55,16 @@ async function suggestions(items: RunSource[], policies: CommissionPolicy[], sav
   return items.map(source => ({...source, rows:source.rows.map(row => {
     if (row.deleted || row.postedCents) return row;
     const decision = decisions.find(d => d.key === rowDecisionKey(source.intake.carrierId,row));
+    const rowPolicy = policies.find(p => p.id === row.policyId);
+    // An explicit row or settlement confirmation supersedes a reusable group suggestion.
+    // Allocated rows can be reconfirmed through their existing financial-review action.
+    const allocationReview = source.settlements.filter(s => s.status !== 'VOID' && s.allocations.some(a => a.rowId === row.id) && s.review?.policyFactHashes?.[row.policyId])
+      .sort((a,b) => b.review!.approvedAt.localeCompare(a.review!.approvedAt))[0]?.review;
+    if (rowPolicy && allocationReview) return allocationReview.policyFactHashes![rowPolicy.id] === reviewedPolicyFactHash(rowPolicy) ? row
+      : {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:rowPolicy.id};
+    const confirmedFact = row.reviewedPolicyFact;
+    if (rowPolicy && confirmedFact) return confirmedFact === policyFactKey(rowPolicy) ? row
+      : {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:rowPolicy.id,previousPolicyFact:confirmedFact};
     const policy = decision && policies.find(p => p.id === decision.policyId);
     if(!policy||(row.policyId&&row.policyId!==policy.id))return row;
     if(decision.policyFact!==policyFactKey(policy))return {...row,reviewStatus:'PENDING' as const,suggestedPolicyId:policy.id,previousPolicyFact:decision.policyFact};
@@ -300,7 +311,7 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
 
 /** Browse receipt choices independently of approval scope. One authoritative
  * settlement page bounds reads even when unpaid history spans many statements. */
-async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage> {
+async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage & {ok:true}> {
   const page=await store.page<RunSource['settlements'][number]>('INTAKE_SETTLEMENT',cursor,25);
   const receipts=page.items.filter(r=>r.status!=='VOID');
   const intakeIds=[...new Set(receipts.map(r=>r.intakeId))];
@@ -322,7 +333,7 @@ async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage
   const [earnings,departures]=posted.length?await Promise.all([policyReceiptEarnings(scopedPolicies),store.list<CommissionDeparture>('DEPARTURE')]):[[],[]];
   const available=payrollPreview(scopedPolicies,payrollDay(),undefined,earnings,departures);
   const unpaidStatements=new Set(available.flatMap(r=>scopedPolicies.find(p=>p.id===r.policyId)?.entries.filter(e=>e.id===r.entryId).map(e=>e.statementId)??[]));
-  return {choices:receipts.filter(r=>r.status!=='POSTED'||r.statementIds.some(id=>unpaidStatements.has(id))).map(r=>({
+  return {ok:true,choices:receipts.filter(r=>r.status!=='POSTED'||r.statementIds.some(id=>unpaidStatements.has(id))).map(r=>({
     id:r.id,intakeId:r.intakeId,statementReference:intakes.find(i=>i.id===r.intakeId)!.reference,reference:r.reference,receivedOn:r.receivedOn,totalCents:r.totalCents,status:r.status,
   })),...(page.cursor?{cursor:page.cursor}:{})};
 }
@@ -348,7 +359,7 @@ async function reviewRows(actor: string, input: store.Data, items: RunSource[]) 
     if (problems.length) throw new Error(problems.join(' '));
     const updated=next.get(source.intake.id)??source.rows;
     next.set(source.intake.id,updated.map(r=>r.id===row.id?reviewed:r));
-    writes.push(change(intakeRowsKind(source.intake.id),{...reviewed,reviewedAt:new Date().toISOString(),reviewedBy:actor},row));
+    writes.push(change(intakeRowsKind(source.intake.id),{...reviewed,reviewedPolicyFact:policyFactKey(policy),reviewedAt:new Date().toISOString(),reviewedBy:actor},row));
   }
   for (const [id,rows] of next) {const intake=items.find(i=>i.intake.id===id)!.intake;writes.push(change('STATEMENT_INTAKE',{...intake,...intakeSummary(rows,carrierId,policies)},intake));}
   const decisionId=hash(key), previous=await store.get<RowDecision>('COMMISSION_ROW_DECISION',decisionId);

@@ -7,7 +7,7 @@ import { createSeed } from './seed';
 
 import { calculations, currentRun, dateLabel, employeeName, issues, latest, money, nextAction, paid, phase, runStatus, receivedFor, statementRows, type Command } from './workflow';
 
-import { sum } from '../../../../../shared/commissions';
+import { sum } from '../../../../shared/commissions';
 
 import type { Role, State } from './types';
 
@@ -15,11 +15,11 @@ import { Button, DraftContext, DraftScopeContext, DraftFactsContext, Field, Reco
 
 import { Inspector } from './editors';
 
-import '../../../components/LeadWorkspaceHeader.css';
+import '../../../src/components/LeadWorkspaceHeader.css';
 
-import '../../../components/LeadRecordBrief.css';
+import '../../../src/components/LeadRecordBrief.css';
 
-import '../../../components/RecordWorkspace.css';
+import '../../../src/components/RecordWorkspace.css';
 
 import './workspace.css';
 

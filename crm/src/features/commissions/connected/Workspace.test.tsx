@@ -1,9 +1,9 @@
 import {describe,it,expect,vi} from 'vitest';
 import {render,screen,within,waitFor,fireEvent} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import ConnectedCommissionWorkspace from './Workspace';
-import {createSeed} from './seed';
-import {applyCommand,fingerprint} from './workflow';
+import ConnectedCommissionWorkspace from '../../../../scripts/connected-commissions-preview/workflow/Workspace';
+import {createSeed} from '../../../../scripts/connected-commissions-preview/workflow/seed';
+import {applyCommand,fingerprint} from '../../../../scripts/connected-commissions-preview/workflow/workflow';
 
 function readyFixture(){let s=createSeed();s=applyCommand(s,{type:'PREPARE',runId:'current',ids:['harbor-statement','summit-statement']});for(const id of ['p1','p3'])s=applyCommand(s,{type:'POLICY',id,version:1,patch:id==='p1'?{recipient:'avery',agreementId:'agreement-avery'}:{transaction:'NEW'},evidence:{kind:'document',id:'agreement-doc'},note:'Confirmed fictional saved facts'});return s;}
 function approvedFixture(){const s=readyFixture();return applyCommand(s,{type:'APPROVE',runId:'current',expected:fingerprint(s,s.runs[0])});}
