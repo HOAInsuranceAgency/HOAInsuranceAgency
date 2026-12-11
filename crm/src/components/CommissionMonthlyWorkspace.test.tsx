@@ -350,3 +350,25 @@ it('shows payment balances only after payroll is approved',async()=>{
   expect(screen.getByRole('columnheader',{name:'Paid'})).toBeVisible();
   expect(screen.getByRole('columnheader',{name:'Remaining'})).toBeVisible();
 });
+
+it('shows calendar setup failures inside History and allows an explicit retry',async()=>{
+  w.payroll.cycles=[];w.preview=undefined;
+  let attempts=0;
+  h.action.mockImplementation(async(op:string)=>{
+    if(op==='initializePayrollCalendar'){
+      attempts++;
+      if(attempts===1)throw new Error('Calendar setup failed. Try again.');
+      w.payroll.cycles=[cycle()];
+      return {ok:true};
+    }
+    return structuredClone(w);
+  });
+  await renderWorkspace();await openHistory();
+  const history=screen.getByRole('region',{name:'Payroll history & linked records'});
+  fireEvent.click(within(history).getByRole('button',{name:'Prepare monthly calendar'}));
+  expect(await within(history).findByRole('alert')).toHaveTextContent('Calendar setup failed. Try again.');
+  expect(attempts).toBe(1);
+  fireEvent.click(within(history).getByRole('button',{name:'Prepare monthly calendar'}));
+  await waitFor(()=>expect(attempts).toBe(2));
+  await waitFor(()=>expect(within(history).queryByRole('alert')).not.toBeInTheDocument());
+});
