@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { decodeApiRecord } from '../../../shared/apiResponse';
 import { commissionPolicy } from './commissionFixtures';
 import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, type IntakeSettlement } from '../../../shared/commissionIntake';
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
@@ -598,7 +599,7 @@ it('keeps paging past fully reserved or void receipts without treating an empty 
   historicalSource('reserved');historicalSource('later-unpaid');
   const p=get('POLICY','p');seed('POLICY',{...p,entries:p.entries.map((e:any)=>e.id==='entry-reserved'?{...e,batchId:'reserved-batch'}:e)});
   h.page.mockImplementation(async(_kind,cursor)=>cursor?{items:[get('INTAKE_SETTLEMENT','receipt-later-unpaid')]}:{items:[get('INTAKE_SETTLEMENT','receipt-reserved'),{...get('INTAKE_SETTLEMENT','receipt-source'),status:'VOID'}],cursor:'next'});
-  expect(await call('commissionRunReceiptChoices')).toEqual({choices:[],cursor:'next'});
+  expect(await call('commissionRunReceiptChoices')).toEqual({ok:true,choices:[],cursor:'next'});
   expect(await call('commissionRunReceiptChoices',{cursor:'next'})).toMatchObject({choices:[{id:'receipt-later-unpaid',statementReference:'later-unpaid'}]});
 });
 it('offers a shared receipt while any employee portion is unpaid and removes it when all portions are reserved',async()=>{
@@ -663,4 +664,12 @@ it('rejects a policy edit racing an explicit row confirmation without partial wr
   h.beforeCommit=()=>seed('POLICY',{...commissionPolicy(),version:2,producerBps:1500});
   await expect(intakeAction({},'owner','saveIntakeRows',{id:'source',version:1,confirmed:true,rows:[before]})).rejects.toThrow('Transaction conflict');
   expect(get(intakeRowsKind('source'),'row0')).toEqual(before);
+});
+
+it('returns receipt pages accepted by the CRM response decoder',async()=>{
+  const populated=await call('commissionRunReceiptChoices');
+  expect(decodeApiRecord({data:JSON.stringify(populated)},{fallback:'Commission request failed.'})).toMatchObject({ok:true,choices:[expect.objectContaining({id:'receipt-source'})]});
+  h.page.mockResolvedValue({items:[],cursor:'next'});
+  const empty=await call('commissionRunReceiptChoices');
+  expect(decodeApiRecord({data:JSON.stringify(empty)},{fallback:'Commission request failed.'})).toEqual({ok:true,choices:[],cursor:'next'});
 });

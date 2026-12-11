@@ -311,7 +311,7 @@ export async function commissionRunAction(event: Event, actor: string, owner: bo
 
 /** Browse receipt choices independently of approval scope. One authoritative
  * settlement page bounds reads even when unpaid history spans many statements. */
-async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage> {
+async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage & {ok:true}> {
   const page=await store.page<RunSource['settlements'][number]>('INTAKE_SETTLEMENT',cursor,25);
   const receipts=page.items.filter(r=>r.status!=='VOID');
   const intakeIds=[...new Set(receipts.map(r=>r.intakeId))];
@@ -333,7 +333,7 @@ async function receiptChoices(cursor: unknown): Promise<CommissionRunReceiptPage
   const [earnings,departures]=posted.length?await Promise.all([policyReceiptEarnings(scopedPolicies),store.list<CommissionDeparture>('DEPARTURE')]):[[],[]];
   const available=payrollPreview(scopedPolicies,payrollDay(),undefined,earnings,departures);
   const unpaidStatements=new Set(available.flatMap(r=>scopedPolicies.find(p=>p.id===r.policyId)?.entries.filter(e=>e.id===r.entryId).map(e=>e.statementId)??[]));
-  return {choices:receipts.filter(r=>r.status!=='POSTED'||r.statementIds.some(id=>unpaidStatements.has(id))).map(r=>({
+  return {ok:true,choices:receipts.filter(r=>r.status!=='POSTED'||r.statementIds.some(id=>unpaidStatements.has(id))).map(r=>({
     id:r.id,intakeId:r.intakeId,statementReference:intakes.find(i=>i.id===r.intakeId)!.reference,reference:r.reference,receivedOn:r.receivedOn,totalCents:r.totalCents,status:r.status,
   })),...(page.cursor?{cursor:page.cursor}:{})};
 }
