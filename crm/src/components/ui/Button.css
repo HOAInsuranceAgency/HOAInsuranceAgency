@@ -59,3 +59,7 @@
 .ui-button[data-variant='danger']:not(:disabled):not([aria-disabled='true']):hover { background: var(--red-bg, #fde8e6); }
 .ui-button[data-variant='google'] { font-weight: 500; }
 .ui-button[data-variant='google']:not(:disabled):not([aria-disabled='true']):hover { background: #f8fafc; }
+
+/* Progress actions share keyboard, sizing and focus behavior with other controls. */
+.ui-button[data-variant='step'] { border: 0; border-radius: 0; background: transparent; padding: 12px 8px; }
+.ui-button[data-variant='step'][aria-current='step'] { border-bottom: 3px solid var(--gold, #c2a261); font-weight: 700; }

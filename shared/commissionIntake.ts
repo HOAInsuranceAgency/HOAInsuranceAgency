@@ -51,6 +51,8 @@ export interface IntakeRow {
   reviewStatus: "PENDING" | "ELIGIBLE" | "INELIGIBLE";
   note: string;
   postedCents: number;
+  /** Policy facts captured by the server when this row was explicitly reviewed. */
+  reviewedPolicyFact?: string;
   deleted?: boolean;
   raw?: string[];
   importIssue?: string;
@@ -63,6 +65,7 @@ export interface IntakeAllocation {
 }
 export interface IntakeSettlement {
   depositId?: string;
+  bankReference?: string;
   id: string;
   version: number;
   intakeId: string;
@@ -78,6 +81,8 @@ export interface IntakeSettlement {
   review?: {
     token: string;
     policyVersions: Record<string, number>;
+    /** Compact fingerprints of the policy facts confirmed during financial review. */
+    policyFactHashes?: Record<string, string>;
     records: { id: string; hash: string; rowIds: string[] }[];
     approvedAt: string;
     approvedBy: string;

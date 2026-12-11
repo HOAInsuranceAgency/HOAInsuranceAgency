@@ -12,7 +12,7 @@ export interface CommissionRunState {
   id: string; version: number; holds: RunHold[];
 }
 export interface RunSource {
-  intake: StatementIntake; rows: (IntakeRow & {suggestedPolicyId?: string; suggestedNote?: string})[]; settlements: IntakeSettlement[];
+  intake: StatementIntake; rows: (IntakeRow & {suggestedPolicyId?: string; suggestedNote?: string; reusedDecision?:string; previousPolicyFact?:string})[]; settlements: IntakeSettlement[];
 }
 export interface RunCalculation {
   entryId?: string; earningId?: string;
@@ -65,6 +65,7 @@ export function payrollHistoryEvents(events: PayrollEvent[], batches: Commission
   return result.sort((a,b)=>(a.recordedAt||a.occurredOn).localeCompare(b.recordedAt||b.occurredOn)||a.id.localeCompare(b.id));
 }
 export interface CommissionRunWorkspace {
+  paymentEvidence?: import('./commissionPaymentEvidence').CommissionPaymentEvidence[];
   payroll: PayrollWorkspace; sources: RunSource[]; deposits: CommissionDeposit[];
   runState?: CommissionRunState; preview?: CommissionRunPreview; events: PayrollEvent[];
   groups: {key:string;carrierId:string;token:string;rows:{intakeId:string;rowId:string}[]}[];
@@ -82,7 +83,15 @@ export interface CommissionRunReceiptPage {
 export const rowDecisionKey = (carrierId: string, row: Pick<IntakeRow, 'policyNumber' | 'effectiveDate'>) =>
   JSON.stringify([carrierId, row.policyNumber.trim().toUpperCase(), row.effectiveDate]);
 export const policyFactKey = (policy: CommissionPolicy) =>
-  JSON.stringify([policy.id, policy.carrierId, policy.effectiveDate, policy.expirationDate, policy.producerId, policy.producerBps,policy.agreement,policy.planVersion,policy.assignment,policy.eligibility,policy.accountClassification,policy.transaction]);
+  JSON.stringify([policy.id, policy.carrierId, policy.effectiveDate, policy.expirationDate, policy.producerId, policy.producerBps,policy.agreement,policy.planVersion,policy.assignment,policy.eligibility,policy.accountClassification,policy.transaction,policy.accountId,policy.boundAt,policy.allocations]);
+
+export function changedPolicyFacts(previous:string,policy:CommissionPolicy) {
+  const before:unknown[]=JSON.parse(previous),after:unknown[]=JSON.parse(policyFactKey(policy));
+  const labels=['Policy','Carrier','Effective date','Expiration date','Employee','Employee rate','Agreement','Plan version','Assignment','Eligibility','Account classification','Transaction','Account','Original policy bind date','Shared production'];
+  const readable=(value:unknown):string=>value==null?'Not saved':Array.isArray(value)?value.map(readable).join('; '):typeof value==='object'?Object.entries(value).filter(([key])=>!['id','version'].includes(key)).map(([key,v])=>key.replace(/([A-Z])/g,' $1')+': '+(/Bps$/.test(key)?Number(v)/100+'%':readable(v))).join('; '):String(value);
+  const display=(value:unknown,index:number)=>value==null?'Not saved':index===5?String(Number(value)/100)+'%':readable(value);
+  return labels.flatMap((label,index)=>JSON.stringify(before[index])===JSON.stringify(after[index])?[]:[{label,before:display(before[index],index),after:display(after[index],index)}]);
+}
 
 export function changedRunAmounts(previous: CommissionRunPreview, next: CommissionRunPreview) {
   const ids = new Set([...previous.employees, ...next.employees].map(e => e.id));

@@ -65,7 +65,7 @@ async function mountTracking(classification = savedAccount()) {
     if (operation === 'adoptPolicy') return {ok:true};
     throw new Error('Unexpected operation: ' + operation);
   });
-  const trackingData = {...data,policies:[],plans:[{id:'producer',producerId:'producer',name:'Avery',version:1,terms:[]}]};
+  const trackingData = {...data,policies:[],plans:[{id:'producer',producerId:'producer',name:'Avery',version:1,terms:[{from:'2020-01-01',newBps:1000,renewalBps:500,agreement:'Signed agreement'}]}]};
   render(<CommissionPolicyLink policyNumber="A123456 BIP" carrierId="c" data={trackingData}
     refresh={vi.fn().mockResolvedValue(undefined)} adopted={adopted} denied={vi.fn()}
     renderAccountSetup={(id,saved)=><AccountClassificationResource id={id} onSaved={saved}/>}/>);
@@ -73,8 +73,7 @@ async function mountTracking(classification = savedAccount()) {
   await screen.findByText('Cedar HOA · commission classification');
   return {adopted};
 }
-const trackingConfirmation = () => screen.getByRole('checkbox',{name:/I verified the original producer/});
-const trackingSave = () => screen.getByRole('button',{name:'Save tracking & use policy'});
+const trackingSave = () => screen.getByRole('button',{name:'Confirm facts & use policy'});
 
 it.each([
   {firstBoundOn:undefined,neverBound:true as const},
@@ -84,41 +83,31 @@ it.each([
   await mountTracking({...savedAccount(),...patch});
   expect(screen.getByText('Account eligibility & first bind history').closest('details')).toHaveAttribute('open');
   expect(screen.getByRole('combobox',{name:'Account classification 1'})).toHaveValue('GIM');
-  fireEvent.click(trackingConfirmation());
-  expect(trackingSave()).toBeDisabled();
+  expect(screen.queryByRole('checkbox',{name:/I verified the original producer/})).toBeNull();
   expect(h.action.mock.calls.some(([op])=>op==='adoptPolicy')).toBe(false);
 });
-it('saves original account history inline, preserves policy edits and requires a fresh confirmation', async () => {
+it('saves missing account history and policy tracking with one explicit confirmation', async () => {
   await mountTracking({...savedAccount(),firstBoundOn:undefined,neverBound:true});
   fireEvent.click(screen.getByRole('checkbox',{name:'Correct existing policy details'}));
   fireEvent.change(screen.getByLabelText('Policy premium ($)'),{target:{value:'11000'}});
-  fireEvent.click(trackingConfirmation());
   fireEvent.change(screen.getByLabelText('Original account binding history'),{target:{value:'BOUND'}});
   expect(screen.getByLabelText('Account’s original first bind date')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Account’s original first bind date'),{target:{value:'2025-06-01'}});
   fireEvent.change(screen.getByLabelText('First-bind history reference'),{target:{value:'Original agency binder from 2025'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save classification'}));
-  await screen.findByText('Saved first bind: 2025-06-01');
+  expect(screen.queryByRole('button',{name:'Save classification'})).toBeNull();
+  fireEvent.click(trackingSave());
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('adoptPolicy',expect.objectContaining({premium:'11000',confirmed:true})));
   expect(screen.getByLabelText('Policy premium ($)')).toHaveValue('11000');
-  expect(trackingConfirmation()).not.toBeChecked();
-  expect(trackingSave()).toBeDisabled();
   expect(h.action).toHaveBeenCalledWith('saveAccountClassification',expect.objectContaining({
     firstBoundOn:'2025-06-01',bindingEvidence:'Original agency binder from 2025',
     periods:savedAccount().periods,
   }));
-  fireEvent.click(trackingConfirmation());
-  fireEvent.click(trackingSave());
-  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('adoptPolicy',expect.objectContaining({premium:'11000',confirmed:true})));
 });
 it('keeps valid account history available and confirms receipt-only tracking for just the selected policy', async () => {
   const {adopted} = await mountTracking();
   expect(screen.getByText('Account eligibility & first bind history').closest('details')).not.toHaveAttribute('open');
-  fireEvent.click(trackingConfirmation());
   expect(trackingSave()).toBeEnabled();
   fireEvent.click(screen.getByRole('checkbox',{name:'Track this policy using actual receipts only'}));
-  expect(trackingConfirmation()).not.toBeChecked();
-  expect(trackingSave()).toBeDisabled();
-  fireEvent.click(trackingConfirmation());
   fireEvent.click(trackingSave());
   await waitFor(()=>expect(adopted).toHaveBeenCalledWith('old'));
   expect(h.action).toHaveBeenCalledWith('adoptPolicy',expect.objectContaining({

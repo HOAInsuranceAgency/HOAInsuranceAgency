@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": [
+    "main.tsx",
+    "workflow/**/*.ts",
+    "workflow/**/*.tsx",
+    "../../src/vite-env.d.ts"
+  ]
+}

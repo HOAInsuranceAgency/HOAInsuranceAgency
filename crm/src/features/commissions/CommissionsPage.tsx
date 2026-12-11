@@ -1,5 +1,4 @@
-import { Tabs } from '../../components/ui/Tabs';
-import CommissionMonthlyWorkspace from '../../components/CommissionMonthlyWorkspace';
+import CrmCommissionWorkspace from './CrmCommissionWorkspace';
 import { getCommissionStorageKey } from '../../lib/commissionSession';
 import { useEffect,useRef,useState } from 'react';
 import CommissionExceptions from '../../components/CommissionExceptions';
@@ -60,7 +59,7 @@ export function CommissionView({ owner }: { owner: boolean }) {
       setStorageKey(key);
       try {
         const saved = JSON.parse(localStorage.getItem(key + ':location') ?? 'null') as CommissionDestination | null;
-        if (!interacted.current && saved && ['run','queue','statements','payroll','ledger','ipfs','exceptions','settings'].includes(saved.tab) && !window.location.search.includes('tab=settings')) setTarget(saved.tab==='queue'?{tab:'run'}:saved);
+        if (!interacted.current && saved && !window.location.search.includes('tab=settings')) setTarget({tab:'run'});
       } catch { /* Optional browser preferences. */ }
     }).catch(() => {});
     return () => { active = false; };
@@ -70,8 +69,8 @@ export function CommissionView({ owner }: { owner: boolean }) {
   }, [storageKey, target]);
   const snapshot = resource.data;
   return (
-    <FinancialStale.Provider value={!!resource.refreshError || !!resource.error}><ReportContext.Provider value={{ disabled: resource.loading || !!resource.refreshing || !!resource.refreshError || !!resource.error, asOf: resource.updatedAt ? new Date(resource.updatedAt) : null }}><CommissionAccessContext.Provider value={resource.invalidate}><CommissionWorkflowContext.Provider value={{ target, navigate, storageKey, remember }}><div className="commissions">
-      <header>
+    <FinancialStale.Provider value={!!resource.refreshError || !!resource.error}><ReportContext.Provider value={{ disabled: resource.loading || !!resource.refreshing || !!resource.refreshError || !!resource.error, asOf: resource.updatedAt ? new Date(resource.updatedAt) : null }}><CommissionAccessContext.Provider value={resource.invalidate}><CommissionWorkflowContext.Provider value={{ target, navigate, storageKey, remember }}><div className={"commissions"+(owner&&tab==='run'?" commissions-run-page":"")}>
+      {!(owner&&tab==='run')&&<header>
         <p className="muted small">
           {owner ? 'Owner · private commission management' : 'Your commission statements'}
         </p>
@@ -80,24 +79,20 @@ export function CommissionView({ owner }: { owner: boolean }) {
         <p className="muted">
           Track expected revenue, carrier receipts, producer earnings, and confirmed payments.
         </p>
-      </header>
-      {owner && (
-        <Tabs id="commissions" label="Commission views" value={tab === 'payroll' ? 'statements' : tab}
-          onChange={id => navigate(id === 'statements' && ['statements', 'payroll'].includes(tab) ? target : {tab:id})}
-          items={[{value:'run',label:'Monthly payroll'},{value:'queue',label:'Work queue'},{value:'statements',label:'Statements & history'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Reviews & exceptions'},{value:'settings',label:'Setup'}]} />
-      )}
+      </header>}
+      {owner&&tab!=='run'&&<nav className="commission-record-navigation" aria-label="Commission workspace"><Button onClick={()=>navigate({tab:'run'})}>Back to current payroll</Button>{[{value:'statements',label:'Statement history'},{value:'queue',label:'All unfinished statements'},{value:'ledger',label:'Ledger'},{value:'ipfs',label:'IPFS fees'},{value:'exceptions',label:'Corrections & exceptions'},{value:'settings',label:'Agreements & setup'}].map(item=><Button variant="link" key={item.value} onClick={()=>navigate({tab:item.value})}>{item.label}</Button>)}</nav>}
       <LiveStatus resource={resource} />
       {resource.error && (
         <p className="error-text" role="alert">
           {resource.error}
         </p>
       )}
-      <fieldset id={owner ? "commissions-panel" : undefined} role={owner ? "tabpanel" : undefined} aria-labelledby={owner ? `commissions-tab-${tab === 'payroll' ? 'statements' : tab}` : undefined} className="commission-workspace" disabled={!!resource.refreshError || !!resource.error}>
+      <fieldset id={owner ? "commissions-panel" : undefined} aria-label="Commission workspace content" className="commission-workspace" disabled={!!resource.refreshError || !!resource.error}>
       {!snapshot ? (
         !resource.error && <p>Loading commissions…</p>
       ) : (
         <>
-          {owner && tab === 'run' && <CommissionMonthlyWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
+          {owner && tab === 'run' && <CrmCommissionWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
             renderPolicySetup={(policyNumber, carrierId, adopted) => <CommissionPolicyLink policyNumber={policyNumber} carrierId={carrierId} data={snapshot} refresh={resource.refetch} adopted={adopted} denied={resource.invalidate} renderAccountSetup={(id, saved) => <AccountClassificationResource id={id} onSaved={saved} />} />} />}
           {owner && tab === 'queue' && <CommissionWorkQueue data={snapshot} onAccessDenied={resource.invalidate} />}
           {tab === 'ledger' && <Ledger data={snapshot} owner={owner} refresh={resource.refetch} />}

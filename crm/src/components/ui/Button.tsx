@@ -2,7 +2,7 @@ import { forwardRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type 
 import { useControlSize, type ControlSize } from './ControlDensity';
 import './Button.css';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'link' | 'ghost' | 'plain' | 'surface' | 'inverse' | 'google' | 'chip';
+export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'link' | 'ghost' | 'plain' | 'surface' | 'inverse' | 'google' | 'chip' | 'step';
 export type { ControlSize } from './ControlDensity';
 type Appearance = { variant?: ButtonVariant; controlSize?: ControlSize; iconOnly?: boolean };
 

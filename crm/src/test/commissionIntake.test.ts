@@ -1,6 +1,6 @@
 import { reviewRecordHash } from '../../amplify/functions/commissions/settlement-review';
 import { statementIndexWrites, STATEMENT_INDEX_STATE } from '../../amplify/functions/commissions/statement-index';
-import { depositSuggestions, depositPayrollStatements, type CommissionDeposit } from '../../../shared/commissionDeposits';
+import { depositSuggestions, depositPayrollStatements, depositRemainingCents, type CommissionDeposit } from '../../../shared/commissionDeposits';
 import {
   payrollBlockers,
   suggestPayrollDates,
@@ -327,7 +327,9 @@ it("logs incomplete statements without earnings and detects duplicate files and 
       id: "duplicate",
       reference: "SOURCE-2",
     }),
-  ).toMatchObject({ ok: false });
+  ).toMatchObject({ ok: true,duplicate:true,intakeId:input.id });
+  expect(all("STATEMENT_INTAKE")).toHaveLength(1);
+  expect(all("EARNING")).toHaveLength(0);
   h.s3.mockResolvedValue({
     ContentLength: 9,
     Body: { transformToByteArray: async () => Buffer.from("OTHERFILE") },
@@ -674,6 +676,40 @@ it("rejects an unbalanced financial preview without changing the recorded settle
 
 
 const bankDeposit = (patch: Record<string,unknown> = {}) => ({payor:'TEST Unknown Payor',reference:'TEST-BANK-OCT-01',receivedOn:'2026-10-21',totalCents:10000,evidence:'TEST bank evidence',confirmed:true,...patch});
+it('splits one verified receipt across statements atomically and recognizes retries',async()=>{
+  seed('STATEMENT_INTAKE',intake({id:'a',totalCents:4000}));seed('STATEMENT_INTAKE',intake({id:'b',totalCents:6000}));
+  const d=await recordDeposit();
+  const input={id:d.id,version:d.version,requestId:'split-request',confirmed:true,allocations:[{intakeId:'a',version:1,amountCents:4000},{intakeId:'b',version:1,amountCents:6000}]};
+  expect(await call('matchCommissionDeposit',input)).toMatchObject({ok:true,remainingCents:0});
+  const portions=all<IntakeSettlement>('INTAKE_SETTLEMENT');
+  expect(portions).toHaveLength(2);
+  expect(portions.reduce((n,p)=>n+p.totalCents,0)).toBe(10000);
+  for(const p of portions)expect(p).toMatchObject({bankReference:d.reference,depositId:d.id,receivedOn:d.receivedOn,evidence:d.evidence,status:'RECORDED'});
+  expect(all('COMMISSION_DEPOSIT')).toHaveLength(1);
+  expect(await call('matchCommissionDeposit',input)).toMatchObject({ok:true,remainingCents:0});
+  expect(all('INTAKE_SETTLEMENT')).toHaveLength(2);
+  expect(await call('matchCommissionDeposit',{...input,allocations:[{intakeId:'a',version:1,amountCents:3000}]})).toMatchObject({ok:false});
+  expect(all('EARNING')).toHaveLength(0);
+});
+it('keeps only the unmatched balance in reconciliation and restores only a voided portion',async()=>{
+  seed('STATEMENT_INTAKE',intake({id:'a',totalCents:4000}));seed('STATEMENT_INTAKE',intake({id:'b',totalCents:4000}));
+  const d=await recordDeposit();
+  expect(await call('matchCommissionDeposit',{id:d.id,version:d.version,requestId:'partial-pair',confirmed:true,allocations:[{intakeId:'a',version:1,amountCents:4000},{intakeId:'b',version:1,amountCents:4000}]})).toMatchObject({ok:true,remainingCents:2000});
+  const partial=get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id);
+  expect(depositPayrollStatements([partial])[0].totalCents).toBe(2000);
+  expect(await call('resolveUnmatchedDeposit',{id:d.id,version:partial.version,status:'VOID',reason:'wrong',confirmed:true})).toMatchObject({ok:false});
+  const a=all<IntakeSettlement>('INTAKE_SETTLEMENT').find(p=>p.intakeId==='a')!;
+  expect(await call('voidIntakeSettlement',{id:'a',settlementId:a.id,version:a.version,reason:'Wrong statement portion',confirmed:true})).toMatchObject({ok:true});
+  expect(depositRemainingCents(get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id))).toBe(6000);
+  expect(all<IntakeSettlement>('INTAKE_SETTLEMENT').find(p=>p.intakeId==='b')!.status).toBe('RECORDED');
+});
+it.each(['stale','excess','carrier','unconfirmed'])('rejects an invalid combined match (%s) without partial writes',async kind=>{
+  seed('STATEMENT_INTAKE',intake({id:'a',totalCents:6000}));seed('STATEMENT_INTAKE',intake({id:'b',totalCents:6000,carrierId:kind==='carrier'?'other':'c'}));
+  const d=await recordDeposit({carrierId:'c'});
+  const before=all('INTAKE_SETTLEMENT');
+  expect(await call('matchCommissionDeposit',{id:d.id,version:d.version,requestId:'invalid',confirmed:kind!=='unconfirmed',allocations:[{intakeId:'a',version:1,amountCents:5000},{intakeId:'b',version:kind==='stale'?0:1,amountCents:kind==='excess'?6000:5000}]})).toMatchObject({ok:false});
+  expect(all('INTAKE_SETTLEMENT')).toEqual(before);expect(get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id).version).toBe(d.version);
+});
 async function recordDeposit(patch:Record<string,unknown>={}) {
   const r=await call('recordUnmatchedDeposit',bankDeposit(patch));
   expect(r).toMatchObject({ok:true});
@@ -705,7 +741,7 @@ it('rejects altered reuse of a bank reference and duplicate existing receipts',a
 it('suggests exact balances first without choosing or approving a match',async()=>{
   const d=await recordDeposit({carrierId:undefined});
   const result=depositSuggestions(d,[intake({id:'partial',totalCents:20000}),intake({id:'exact'}),intake({id:'void',status:'VOID'}),intake({id:'small',totalCents:5000})],[]);
-  expect(result.map(s=>s.intake.id)).toEqual(['exact','partial']);
+  expect(result.map(s=>s.intake.id)).toEqual(['exact','partial','small']);
   expect(result[0].reason).toMatch(/Carrier must be confirmed/);
   expect(depositSuggestions({...d,carrierId:'other'},[intake()],[])).toEqual([]);
   expect(depositSuggestions(d,[intake()],[{intakeId:'inbox',totalCents:10000,status:'RECORDED'} as IntakeSettlement])).toEqual([]);
@@ -1007,4 +1043,29 @@ it('requires explicit confirmation to exclude or restore a pending source row', 
   expect(await call('saveIntakeRows',{id:'inbox',version:version(),rows:[restored]})).toMatchObject({ok:false});
   expect(await save([restored])).toMatchObject({ok:true});
   expect(get<StatementIntake>('STATEMENT_INTAKE','inbox')).toMatchObject({rowTotalCents:10000,rowCount:1});
+});
+
+it.each([false,true])('preserves a resolved noncommissionable remainder when a portion is voided (legacy=%s)',async legacy=>{
+  seed('STATEMENT_INTAKE',intake({id:'a',totalCents:60000}));seed('STATEMENT_INTAKE',intake({id:'b',totalCents:100000}));
+  const d=await recordDeposit({totalCents:100000});
+  expect(await call('matchCommissionDeposit',{id:d.id,version:d.version,requestId:'excluded-partial',confirmed:true,allocations:[{intakeId:'a',version:1,amountCents:60000}]})).toMatchObject({ok:true,remainingCents:40000});
+  const partial=get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id);
+  expect(await call('resolveUnmatchedDeposit',{id:d.id,version:partial.version,status:'NO_EMPLOYEE_COMMISSION',reason:'Verified $400 reimbursement',confirmed:true})).toMatchObject({ok:true});
+  const resolved=get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id);
+  expect(depositRemainingCents(resolved)).toBe(0);
+  expect(resolved.excludedCents).toBe(40000);
+  if(legacy){delete resolved.excludedCents;delete resolved.exclusions;seed('COMMISSION_DEPOSIT',resolved);}
+  const a=all<IntakeSettlement>('INTAKE_SETTLEMENT').find(p=>p.intakeId==='a')!;
+  expect(await call('voidIntakeSettlement',{id:'a',settlementId:a.id,version:a.version,reason:'Wrong statement portion',confirmed:true})).toMatchObject({ok:true});
+  const corrected=get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id);
+  expect(corrected).toMatchObject({status:'AWAITING_REMITTANCE',excludedCents:40000,resolutionReason:'Verified $400 reimbursement'});
+  expect(depositRemainingCents(corrected)).toBe(60000);
+  expect(depositPayrollStatements([corrected])[0].totalCents).toBe(60000);
+  const input={id:d.id,version:corrected.version,requestId:'corrected-portion',confirmed:true};
+  expect(await call('matchCommissionDeposit',{...input,allocations:[{intakeId:'b',version:1,amountCents:60001}]})).toMatchObject({ok:false});
+  expect(await call('matchCommissionDeposit',{...input,allocations:[{intakeId:'b',version:1,amountCents:60000}]})).toMatchObject({ok:true,remainingCents:0});
+  const b=all<IntakeSettlement>('INTAKE_SETTLEMENT').find(p=>p.intakeId==='b')!;
+  expect(await call('voidIntakeSettlement',{id:'b',settlementId:b.id,version:b.version,reason:'Remittance corrected again',confirmed:true})).toMatchObject({ok:true});
+  expect(depositRemainingCents(get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id))).toBe(60000);
+  expect(all('EARNING')).toEqual([]);
 });
