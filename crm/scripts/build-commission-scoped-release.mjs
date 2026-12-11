@@ -3,10 +3,10 @@ import {readFileSync} from 'node:fs';
 // One reviewed commission release only. This does not release the unrelated
 // commits retained on the staging Git branch, or permit production deployment.
 export const approvedCommissionSource = {
-  commit: 'dd4a3689d448c8fa7a594feff24ed7e12914f14e',
-  tree: '18844e240b83ffff2c77b38c14d1ccedc30243c6',
-  parent: '9e61a1fa702f036daf5ec615c46187d66fef4c98',
-  backend: '9e61a1fa702f036daf5ec615c46187d66fef4c98',
+  commit: '1e04a4e2c746f136f612dc3be707c1b5b2417279',
+  tree: '92e7947d0e6c8ed0c3ee279a8cc2ebd17c59d4d7',
+  parent: '03eb1f93a58b028bded6bd977f058bbc176a68fe',
+  backend: 'dd4a3689d448c8fa7a594feff24ed7e12914f14e',
 };
 const schedule='commission-payroll-ifyd1nuh9rw1hcuxostagingbranch3787a09124';
 const need=(ok,message)=>{if(!ok)throw Error('Scoped commission release: '+message);};
