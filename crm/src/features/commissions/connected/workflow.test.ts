@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
-import {createSeed} from './seed';
-import {applyCommand,calculations,currentRun,fingerprint,issues,latest,mappedStatement,nextAction,paid,phase,policyProblems,receiptRemaining,reportCsv,splitCents,suggestMapping,suggestions} from './workflow';
-import type {State} from './types';
+import {createSeed} from '../../../../scripts/connected-commissions-preview/workflow/seed';
+import {applyCommand,calculations,currentRun,fingerprint,issues,latest,mappedStatement,nextAction,paid,phase,policyProblems,receiptRemaining,reportCsv,splitCents,suggestMapping,suggestions} from '../../../../scripts/connected-commissions-preview/workflow/workflow';
+import type {State} from '../../../../scripts/connected-commissions-preview/workflow/types';
 
 export function prepared(s=createSeed()) {return applyCommand(s,{type:'PREPARE',ids:['harbor-statement','summit-statement'],runId:'current'});}
 export function ready(s=prepared()){

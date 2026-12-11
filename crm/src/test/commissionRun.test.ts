@@ -1,11 +1,12 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { decodeApiRecord } from '../../../shared/apiResponse';
 import { commissionPolicy } from './commissionFixtures';
 import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, type IntakeSettlement } from '../../../shared/commissionIntake';
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
 import type { CommissionRunWorkspace, CommissionRunReceiptPage } from '../../../shared/commissionRun';
 import { receiptEarningId } from '../../../shared/commissionExceptions';
-import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts, proposePartialAllocations } from '../../../shared/commissionRun';
+import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
 import type { Change, Transaction } from '../../amplify/functions/commissions/store';
 const h=vi.hoisted(()=>({get:vi.fn(),getMany:vi.fn(),list:vi.fn(),page:vi.fn(),commit:vi.fn(),approved:vi.fn(),file:vi.fn(),fail:false,beforeCommit:undefined as undefined|(()=>void)}));
@@ -14,6 +15,7 @@ vi.mock('../../amplify/functions/commissions/store',()=>({get:h.get,getMany:h.ge
 vi.mock('../../amplify/functions/commissions/reports',()=>({commissionReportFiles:async()=>[{filename:'fictional.pdf',contentType:'application/pdf',content:new Uint8Array([1,2,3])}]}));
 import { commissionRunAction } from '../../amplify/functions/commissions/run';
 import { payrollAction } from '../../amplify/functions/commissions/payroll';
+import { intakeAction } from '../../amplify/functions/commissions/intake';
 const records=new Map<string,any>();
 const key=(kind:string,id:string)=>JSON.stringify([kind,id]);
 const get=(kind:string,id:string)=>structuredClone(records.get(key(kind,id)));
@@ -103,14 +105,6 @@ it('rejects a changed saved decision after the final approval preview',async()=>
   seed('COMMISSION_ROW_DECISION',{...get('COMMISSION_ROW_DECISION','reviewed'),version:2,note:'Changed evidence'});
   await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow();
   expect(list('BATCH')).toHaveLength(0);
-});
-it('conserves cents for partial proposals without exceeding small source balances',()=>{
-  const rows=Array.from({length:9},(_,i)=>({rowId:String(i),amountCents:i===0?100:1}));
-  for(let total=1;total<108;total++){
-    const p=proposePartialAllocations(rows,total);
-    expect(p.reduce((n,r)=>n+r.amountCents,0)).toBe(total);
-    expect(p.every(r=>r.amountCents<=rows.find(old=>old.rowId===r.rowId)!.amountCents)).toBe(true);
-  }
 });
 it('records confirmation payments once across the calendar and monthly screens',async()=>{
   await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1'),batch=get('BATCH',c.batchIds[0]);
@@ -605,7 +599,7 @@ it('keeps paging past fully reserved or void receipts without treating an empty 
   historicalSource('reserved');historicalSource('later-unpaid');
   const p=get('POLICY','p');seed('POLICY',{...p,entries:p.entries.map((e:any)=>e.id==='entry-reserved'?{...e,batchId:'reserved-batch'}:e)});
   h.page.mockImplementation(async(_kind,cursor)=>cursor?{items:[get('INTAKE_SETTLEMENT','receipt-later-unpaid')]}:{items:[get('INTAKE_SETTLEMENT','receipt-reserved'),{...get('INTAKE_SETTLEMENT','receipt-source'),status:'VOID'}],cursor:'next'});
-  expect(await call('commissionRunReceiptChoices')).toEqual({choices:[],cursor:'next'});
+  expect(await call('commissionRunReceiptChoices')).toEqual({ok:true,choices:[],cursor:'next'});
   expect(await call('commissionRunReceiptChoices',{cursor:'next'})).toMatchObject({choices:[{id:'receipt-later-unpaid',statementReference:'later-unpaid'}]});
 });
 it('offers a shared receipt while any employee portion is unpaid and removes it when all portions are reserved',async()=>{
@@ -626,4 +620,56 @@ it('rejects unauthorized receipt browsing and incomplete authoritative page reco
   records.delete(key('STATEMENT_INTAKE','posted'));
   await expect(call('commissionRunReceiptChoices')).rejects.toThrow('missing its statement');
   expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('keeps a fresh statement row confirmation after an older group decision and allocation',async()=>{
+  source('source',[10000]);await savedDecision();
+  const policy={...commissionPolicy(),version:2,agreement:'Revised documented agreement'};seed('POLICY',policy);
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('PENDING');
+  const old=get(intakeRowsKind('source'),'row0');
+  await intakeAction({},'owner','saveIntakeRows',{id:'source',version:1,confirmed:true,rows:[{...old,reviewedPolicyFact:'forged'}]});
+  expect(get(intakeRowsKind('source'),'row0').reviewedPolicyFact).toBe(policyFactKey(policy));
+  const receipt=get('INTAKE_SETTLEMENT','receipt-source');seed('INTAKE_SETTLEMENT',{...receipt,allocations:[{rowId:old.id,amountCents:10000}]});
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('ELIGIBLE');
+  expect((await workspace()).preview!.issues).toEqual([]);
+  seed('POLICY',{...policy,version:3,agreement:'Another changed agreement'});
+  expect((await workspace()).sources[0].rows[0]).toMatchObject({reviewStatus:'PENDING',previousPolicyFact:policyFactKey(policy)});
+});
+it('reconfirms already allocated rows through financial review without changing their allocation',async()=>{
+  source('source',[10000]);await savedDecision();
+  const oldPolicy=commissionPolicy();
+  seed(intakeRowsKind('source'),{...get(intakeRowsKind('source'),'row0'),reviewedPolicyFact:policyFactKey(oldPolicy)});
+  const policy={...oldPolicy,version:2,agreement:'Reviewed replacement agreement'};seed('POLICY',policy);
+  const s=get('INTAKE_SETTLEMENT','receipt-source'),allocations=[{rowId:'row0',amountCents:10000}];
+  seed('INTAKE_SETTLEMENT',{...s,allocations});
+  const input={id:'source',settlementId:s.id,version:s.version,allocations};
+  const preview=await intakeAction({},'owner','previewIntakeSettlement',input) as any;
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('PENDING');
+  await intakeAction({},'owner','allocateIntakeSettlement',{...input,previewToken:preview.token,confirmed:true});
+  expect(get('INTAKE_SETTLEMENT',s.id).allocations).toEqual(allocations);
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('ELIGIBLE');
+  expect(list('EARNING')).toEqual([]);expect(list('BATCH')).toEqual([]);
+  seed('POLICY',{...policy,version:3,producerBps:1500});
+  expect((await workspace()).sources[0].rows[0].reviewStatus).toBe('PENDING');
+});
+it('stores current policy facts for every explicitly reviewed group row',async()=>{
+  const s=source('source',[10000],{reviewStatus:'PENDING'}),w=await workspace(),g=w.groups[0];
+  await call('reviewCommissionRowGroup',{carrierId:'c',key:g.key,rowsToken:g.token,policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',evidence:'Verified original',confirmed:true});
+  expect(get(intakeRowsKind(s.intake.id),'row0').reviewedPolicyFact).toBe(policyFactKey(commissionPolicy()));
+});
+
+it('rejects a policy edit racing an explicit row confirmation without partial writes',async()=>{
+  source('source',[10000]);
+  const before=get(intakeRowsKind('source'),'row0');
+  h.beforeCommit=()=>seed('POLICY',{...commissionPolicy(),version:2,producerBps:1500});
+  await expect(intakeAction({},'owner','saveIntakeRows',{id:'source',version:1,confirmed:true,rows:[before]})).rejects.toThrow('Transaction conflict');
+  expect(get(intakeRowsKind('source'),'row0')).toEqual(before);
+});
+
+it('returns receipt pages accepted by the CRM response decoder',async()=>{
+  const populated=await call('commissionRunReceiptChoices');
+  expect(decodeApiRecord({data:JSON.stringify(populated)},{fallback:'Commission request failed.'})).toMatchObject({ok:true,choices:[expect.objectContaining({id:'receipt-source'})]});
+  h.page.mockResolvedValue({items:[],cursor:'next'});
+  const empty=await call('commissionRunReceiptChoices');
+  expect(decodeApiRecord({data:JSON.stringify(empty)},{fallback:'Commission request failed.'})).toEqual({ok:true,choices:[],cursor:'next'});
 });

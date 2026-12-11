@@ -510,3 +510,19 @@ it('returns to the monthly review without a separate posting step', async () => 
   expect(screen.getByRole('button',{name:'Source rows'})).toBeInTheDocument();
   expect(h.action.mock.calls.some(([op])=>['allocateIntakeSettlement','postIntakeSettlement','approveCommissionRun'].includes(op))).toBe(false);
 });
+
+it('opens monthly statement intake without unrelated inbox controls and returns without a write',async()=>{
+  const navigate=vi.fn();
+  function MonthlyIntake(){
+    const [target,setTarget]=useState<CommissionDestination>({tab:'statements',intakeId:'',newIntake:true,cycleId:'2026-11'});
+    return <CommissionWorkflowContext.Provider value={{target,navigate,remember:patch=>setTarget(old=>({...old,...patch,cycleId:'2026-11'}))}}><CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/></CommissionWorkflowContext.Provider>;
+  }
+  render(<MonthlyIntake/>);
+  expect(await screen.findByLabelText('Statement files')).toBeVisible();
+  expect(screen.queryByRole('heading',{name:'Statement inbox'})).toBeNull();
+  expect(screen.queryByLabelText('Find a statement')).toBeNull();
+  expect(screen.queryByRole('heading',{name:'Next work'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Back to payroll workspace'}));
+  expect(navigate).toHaveBeenCalledWith({tab:'payroll',cycleId:'2026-11'});
+  expect(h.action.mock.calls.every(([op])=>op==='intakeWorkspace')).toBe(true);
+});

@@ -93,16 +93,6 @@ export function changedPolicyFacts(previous:string,policy:CommissionPolicy) {
   return labels.flatMap((label,index)=>JSON.stringify(before[index])===JSON.stringify(after[index])?[]:[{label,before:display(before[index],index),after:display(after[index],index)}]);
 }
 
-/** Largest-remainder proposal conserves cents and cannot exceed a source row. */
-export function proposePartialAllocations(rows:{rowId:string;amountCents:number}[],total:number) {
-  const available=sum(rows.map(r=>r.amountCents));
-  if(!Number.isSafeInteger(total)||total<=0||total>=available||rows.some(r=>!Number.isSafeInteger(r.amountCents)||r.amountCents<=0))throw new Error('A partial proposal needs positive source balances and a smaller actual receipt.');
-  const proposed=rows.map(row=>{const scaled=BigInt(row.amountCents)*BigInt(total);return {...row,amountCents:Number(scaled/BigInt(available)),remainder:scaled%BigInt(available)};});
-  let remaining=total-sum(proposed.map(r=>r.amountCents));
-  for(const row of [...proposed].sort((a,b)=>a.remainder===b.remainder?a.rowId.localeCompare(b.rowId):a.remainder>b.remainder?-1:1))if(remaining-->0)row.amountCents++;
-  return proposed.filter(r=>r.amountCents>0).map(({rowId,amountCents})=>({rowId,amountCents}));
-}
-
 export function changedRunAmounts(previous: CommissionRunPreview, next: CommissionRunPreview) {
   const ids = new Set([...previous.employees, ...next.employees].map(e => e.id));
   return [...ids].map(id => ({ id, name: next.employees.find(e => e.id === id)?.name ?? previous.employees.find(e => e.id === id)!.name,

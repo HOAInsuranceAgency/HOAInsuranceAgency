@@ -6,13 +6,18 @@ export interface CommissionDeposit {
   receivedOn: string; totalCents: number; evidence: string;
   status: 'AWAITING_REMITTANCE' | 'LINKED' | 'NO_EMPLOYEE_COMMISSION' | 'VOID';
   intakeId?: string; settlementId?: string; resolutionReason?: string;
+  /** Confirmed noncommissionable remainder stays resolved when a linked portion is voided. */
+  excludedCents?: number;
+  exclusions?: {amountCents:number;reason:string;resolvedAt:string;resolvedBy:string}[];
   /** One bank receipt, with independently posted statement portions. Never duplicate its total. */
   allocations?: {intakeId:string;settlementId:string;amountCents:number;voided?:boolean}[];
   createdAt: string; createdBy: string;
 }
-export const depositRemainingCents = (d: CommissionDeposit) => d.allocations
-  ? d.totalCents - sum(d.allocations.filter(a=>!a.voided).map(a=>a.amountCents))
-  : d.status === 'LINKED' ? 0 : d.totalCents;
+const allocatedCents = (d: CommissionDeposit) => d.allocations
+  ? sum(d.allocations.filter(a=>!a.voided).map(a=>a.amountCents)) : d.status === 'LINKED' ? d.totalCents : 0;
+/** Legacy resolved deposits predate the explicit excluded amount. Freeze it before changing allocations. */
+export const depositExcludedCents = (d: CommissionDeposit) => d.excludedCents ?? (d.status === 'NO_EMPLOYEE_COMMISSION' ? d.totalCents - allocatedCents(d) : 0);
+export const depositRemainingCents = (d: CommissionDeposit) => d.totalCents - allocatedCents(d) - depositExcludedCents(d);
 export const depositReference = (reference: string) => reference.trim().toLowerCase();
 export function validateDeposit(input: Record<string, unknown>, today: string) {
   const receivedOn = day(input.receivedOn);
