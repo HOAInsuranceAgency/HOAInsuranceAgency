@@ -56,7 +56,7 @@ function configuration(env: Environment, context: Context) {
 }
 type Parsed = {
   eventId: string; digest: string; eventType: string; eventAt: string; providerId: string;
-  environment: BusinessEnvironment; operationHash: string; mailKind: string; recipientHashes: string[]; recipientDigest: string;
+  environment: BusinessEnvironment; operationHash: string; mailKind: string; proposalSender?: string; recipientHashes: string[]; recipientDigest: string;
   suppressedHashes: string[]; reason?: "BOUNCE" | "COMPLAINT";
 };
 /** SNS invokes the function through its topic-bound resource policy; no HTTP URL exists. */
@@ -79,14 +79,14 @@ export function parseSesRecord(recordValue: unknown, topic: string, now: number)
   const providerId = identifier(mail.messageId);
   if (!Array.isArray(mail.destination) || !mail.destination.length || mail.destination.length > 50) throw new InvalidSesFeedback();
   const recipients = [...new Set(mail.destination.map(address))];
+  const proposalSender = environment === "staging" && Object.hasOwn(tags, "HOAProposalSender") ? tag(tags, "HOAProposalSender") : undefined;
   if (environment === "staging") {
-    const proposalSender = Object.hasOwn(tags, "HOAProposalSender") ? tag(tags, "HOAProposalSender") : undefined;
     const allowed = stagingRecipients(mailKind, proposalSender);
     if (recipients.some(recipient => !allowed.includes(recipient)) ||
       (mailKind === "login" && recipients.length !== 1) || (proposalSender !== undefined && mail.destination.length !== 1)) throw new InvalidSesFeedback();
   }
   const recipientHashes = recipients.map(sesHash).sort();
-  const parsed: Parsed = { eventId, digest: sesHash(sns.Message), eventType, eventAt: publishedAt, providerId, environment, operationHash, mailKind, recipientHashes, recipientDigest: sesHash(recipientHashes.join("\n")), suppressedHashes: [] };
+  const parsed: Parsed = { eventId, digest: sesHash(sns.Message), eventType, eventAt: publishedAt, providerId, environment, operationHash, mailKind, ...(proposalSender ? { proposalSender } : {}), recipientHashes, recipientDigest: sesHash(recipientHashes.join("\n")), suppressedHashes: [] };
   let details: Item | undefined;
   if (eventType === "Bounce") {
     details = object(event.bounce);
@@ -113,12 +113,22 @@ function affected(value: unknown, allRecipients: string[]): string[] {
 export function sesFeedbackTransaction(parsed: Parsed, table: string, now: number, operationKey?: string): TransactWriteCommandInput {
   const observedAt = new Date(now).toISOString();
   const event: Item = { pk: `EVENT#ses#${parsed.eventId}`, kind: "EVENT", provider: "ses", eventId: parsed.eventId, eventType: parsed.eventType, eventCreatedAt: parsed.eventAt, observedAt, payloadDigest: parsed.digest, providerId: parsed.providerId, operationHash: parsed.operationHash, environment: parsed.environment, recipientHashes: parsed.recipientHashes, needsReview: ADVERSE.has(parsed.eventType) };
+  // A proposal code and a staff login share a mail kind. Retain the validated
+  // signing source on staging events and receipts, including early feedback.
+  if (parsed.proposalSender) {
+    event.proposalSender = parsed.proposalSender;
+    event.mailKind = parsed.mailKind;
+  }
+  const senderGuard = parsed.proposalSender
+    ? " AND (attribute_not_exists(proposalSender) OR proposalSender = :proposalSender)"
+    : parsed.environment === "staging" ? " AND attribute_not_exists(proposalSender)" : "";
   const operations: NonNullable<TransactWriteCommandInput["TransactItems"]> = [{ Put: { TableName: table, Item: event, ConditionExpression: "attribute_not_exists(pk)" } }];
   operations.push({ Update: { TableName: table, Key: { pk: `RECEIPT#ses#${parsed.providerId}` },
-    UpdateExpression: "SET #kind = if_not_exists(#kind, :kind), #provider = if_not_exists(#provider, :provider), providerId = if_not_exists(providerId, :id), operationHash = if_not_exists(operationHash, :hash), environment = if_not_exists(environment, :environment), mailKind = if_not_exists(mailKind, :mailKind), recipientDigest = if_not_exists(recipientDigest, :recipients), recipientHashes = if_not_exists(recipientHashes, :recipientHashes), #time = :eventTime, lastFeedbackEventId = :eventId, lastFeedbackObservedAt = :observedAt ADD feedbackEventTypes :types",
-    ConditionExpression: "(attribute_not_exists(pk) OR (#kind = :kind AND #provider = :provider)) AND (attribute_not_exists(providerId) OR providerId = :id) AND (attribute_not_exists(operationHash) OR operationHash = :hash) AND (attribute_not_exists(environment) OR environment = :environment) AND (attribute_not_exists(mailKind) OR mailKind = :mailKind) AND (attribute_not_exists(recipientDigest) OR recipientDigest = :recipients)" + (operationKey ? " AND operationKey = :operation" : ""),
+    UpdateExpression: "SET " + (parsed.proposalSender ? "proposalSender = if_not_exists(proposalSender, :proposalSender), " : "") +
+      "#kind = if_not_exists(#kind, :kind), #provider = if_not_exists(#provider, :provider), providerId = if_not_exists(providerId, :id), operationHash = if_not_exists(operationHash, :hash), environment = if_not_exists(environment, :environment), mailKind = if_not_exists(mailKind, :mailKind), recipientDigest = if_not_exists(recipientDigest, :recipients), recipientHashes = if_not_exists(recipientHashes, :recipientHashes), #time = :eventTime, lastFeedbackEventId = :eventId, lastFeedbackObservedAt = :observedAt ADD feedbackEventTypes :types",
+    ConditionExpression: "(attribute_not_exists(pk) OR (#kind = :kind AND #provider = :provider)) AND (attribute_not_exists(providerId) OR providerId = :id) AND (attribute_not_exists(operationHash) OR operationHash = :hash) AND (attribute_not_exists(environment) OR environment = :environment) AND (attribute_not_exists(mailKind) OR mailKind = :mailKind) AND (attribute_not_exists(recipientDigest) OR recipientDigest = :recipients)" + senderGuard + (operationKey ? " AND operationKey = :operation" : ""),
     ExpressionAttributeNames: { "#kind": "kind", "#provider": "provider", "#time": FIELDS[parsed.eventType] },
-    ExpressionAttributeValues: { ":kind": "RECEIPT", ":provider": "ses", ":id": parsed.providerId, ":hash": parsed.operationHash, ":environment": parsed.environment, ":mailKind": parsed.mailKind, ":recipients": parsed.recipientDigest, ":recipientHashes": parsed.recipientHashes, ":eventTime": parsed.eventAt, ":eventId": parsed.eventId, ":observedAt": observedAt, ":types": new Set([parsed.eventType]), ...(operationKey ? { ":operation": operationKey } : {}) },
+    ExpressionAttributeValues: { ...(parsed.proposalSender ? { ":proposalSender": parsed.proposalSender } : {}), ":kind": "RECEIPT", ":provider": "ses", ":id": parsed.providerId, ":hash": parsed.operationHash, ":environment": parsed.environment, ":mailKind": parsed.mailKind, ":recipients": parsed.recipientDigest, ":recipientHashes": parsed.recipientHashes, ":eventTime": parsed.eventAt, ":eventId": parsed.eventId, ":observedAt": observedAt, ":types": new Set([parsed.eventType]), ...(operationKey ? { ":operation": operationKey } : {}) },
   } });
   if (operationKey) operations.push({ Update: { TableName: table, Key: { pk: operationKey },
     UpdateExpression: "SET #time = :eventTime, lastFeedbackEventId = :eventId, lastFeedbackObservedAt = :observedAt ADD feedbackEventTypes :types",
@@ -149,6 +159,7 @@ export function createSesFeedbackHandler(deps: SesFeedbackDependencies, env: Env
       if (receipt && (receipt.kind !== "RECEIPT" || receipt.provider !== "ses" || receipt.environment !== config.environment || receipt.providerId !== parsed.providerId
         || (receipt.operationHash !== undefined && receipt.operationHash !== parsed.operationHash)
         || (receipt.mailKind !== undefined && receipt.mailKind !== parsed.mailKind)
+        || (config.environment === "staging" && receipt.proposalSender !== undefined && receipt.proposalSender !== parsed.proposalSender)
         || (receipt.recipientDigest !== undefined && receipt.recipientDigest !== parsed.recipientDigest))) throw new InvalidSesFeedback();
       if (receipt?.operationKey !== undefined) {
         if (typeof receipt.operationKey !== "string" || !OPERATION_KEY.test(receipt.operationKey) || OPERATION_KEY.exec(receipt.operationKey)?.[1] !== config.environment || OPERATION_KEY.exec(receipt.operationKey)?.[2] !== parsed.mailKind || sesHash(receipt.operationKey) !== parsed.operationHash
