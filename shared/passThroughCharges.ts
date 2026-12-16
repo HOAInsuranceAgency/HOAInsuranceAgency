@@ -1,3 +1,4 @@
+import { decodeAwsJson } from './apiResponse';
 export const PASS_THROUGH_CHARGE_KINDS = ['CARRIER_FEE', 'WHOLESALER_FEE', 'TAX', 'SURPLUS_LINES', 'STAMPING_FEE'] as const;
 export type PassThroughChargeKind = typeof PASS_THROUGH_CHARGE_KINDS[number];
 export interface PassThroughCharge { id: string; kind: PassThroughChargeKind; description: string; amountCents: number; }
@@ -9,7 +10,7 @@ export function normalizePassThroughCharges(value: unknown): PassThroughCharge[]
   if (value == null) return [];
   let parsed: unknown = value;
   if (typeof parsed === 'string') {
-    try { parsed = JSON.parse(parsed); } catch { throw new Error('Review the recorded carrier, wholesaler and tax charges.'); }
+    try { parsed = decodeAwsJson(parsed); } catch { throw new Error('Review the recorded carrier, wholesaler and tax charges.'); }
   }
   if (!Array.isArray(parsed) || parsed.length > MAX_PASS_THROUGH_CHARGES) throw new Error('Record no more than 30 carrier, wholesaler and tax charges.');
   const ids = new Set<string>(); let total = 0;

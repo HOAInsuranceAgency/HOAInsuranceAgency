@@ -6,7 +6,7 @@ vi.mock("../lib/communications", () => ({ communicationRequest: h.request }));
 vi.mock("../lib/client", () => ({ LINES_OF_BUSINESS: ["Property"], fmtMoney: (v: number) => `$${v}` }));
 vi.mock("./OpportunityEstimate", () => ({ OpportunityEstimate: () => null }));
 import QuotePackages from "./QuotePackages";
-import { emptyCommercialPlan, packageTerms } from "../../../shared/quotePackages";
+import { emptyCommercialPlan, packageTerms, pendingCommission } from "../../../shared/quotePackages";
 import type { Quote } from "../lib/client";
 beforeEach(() => { vi.clearAllMocks(); h.resource.loading = false; h.resource.loaded = true; h.resource.error = ""; h.resource.data.entries = {}; });
 it("offers package delivery only after the complete current terms have been reviewed", () => {
@@ -131,3 +131,39 @@ it('tracks the selected option plus approved additions without counting competin
  expect(published).toHaveBeenLastCalledWith(['prop','gl2','crime']);
  expect(screen.getByText(/Continue binding for General Liability, Crime/)).toBeVisible();
 });
+
+it('keeps comparisons visible with legacy imported terms and blocks an unreadable alternative', () => {
+  const quote = { id: "q1", accountId: "a1", carrierId: "c1", lines: ["Commercial Property"], status: "QUOTED",
+    premium: 1000, effectiveDate: "2099-01-01", expirationDate: "2100-01-01",
+    coverageDetails: JSON.stringify(JSON.stringify({terms:{property:{windHail:"Special deductible"}}})),
+    passThroughCharges: JSON.stringify(JSON.stringify([{id:'fee',kind:'TAX',description:'Tax',amountCents:500}])) } as Quote;
+  const options = [{id:"one",name:"Original",quoteIds:["q1"]},{id:"two",name:"Alternative",quoteIds:["q2"]}];
+  h.resource.data.entries = { a1: {plan: {...emptyCommercialPlan("a1"), requiredLines: quote.lines, options}} };
+  render(<QuotePackages accountId="a1" quotes={[quote,{...quote,id:'q2',coverageDetails:"broken"}]} carriers={[]} />);
+  const comparison=within(screen.getByRole('region',{name:'Quote alternatives comparison'}));
+  expect(comparison.getByText("Special deductible")).toBeVisible();
+  expect(comparison.getByText("$1,005.00")).toBeVisible();
+  expect(comparison.getByText("Review saved coverage and fees")).toBeVisible();
+  expect(screen.getByRole('button',{name:'Client review & signing'})).toBeDisabled();
+});
+
+it.each(['coverageDetails', 'passThroughCharges'] as const)(
+  'keeps a selected package visible and withholds commission if %s becomes unreadable',
+  (field) => {
+    const quote = { id: 'q1', accountId: 'a1', carrierId: 'c1', lines: ['Property'],
+      status: 'QUOTED', premium: 1000, commissionPct: 10,
+      effectiveDate: '2099-01-01', expirationDate: '2100-01-01' } as Quote;
+    const selectedTerms = { q1: packageTerms(quote) };
+    const option = { id: 'chosen', name: 'Selected offer', quoteIds: [quote.id],
+      reviewed: { at: '2026-11-01', by: 'rep', terms: selectedTerms } };
+    const plan = { ...emptyCommercialPlan('a1'), requiredLines: ['Property'], options: [option],
+      selectedOptionId: option.id, selectedTerms };
+    h.resource.data.entries = { a1: { plan } };
+    const changed = [{ ...quote, [field]: 'broken' }];
+    render(<QuotePackages accountId="a1" quotes={changed} carriers={[]} />);
+    expect(screen.getByText('Client selected')).toBeVisible();
+    expect(screen.getByText('Selected package needs review')).toBeInTheDocument();
+    expect(pendingCommission(plan, changed, '2026-12-16').cents).toBeNull();
+    expect(h.request).not.toHaveBeenCalled();
+  },
+);

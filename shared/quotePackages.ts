@@ -234,8 +234,10 @@ export function pendingCommission(
   }));
   const selected = options.find((o) => o.option.id === plan.selectedOptionId);
   if (plan.selectedOptionId) {
+    // An incomplete assessment can include unreadable terms. Keep the review
+    // flag and withhold the forecast without trying to serialize them again.
     const currentSelection =
-      selected &&
+      selected?.complete &&
       Object.keys(plan.selectedTerms ?? {}).length ===
         selected.option.quoteIds.length &&
       selected.option.quoteIds.every((id) => {

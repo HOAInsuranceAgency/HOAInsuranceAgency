@@ -1,5 +1,5 @@
 import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
-import { quoteReference } from '../lib/quoteDisplay';
+import { quoteReference, readStoredTerms } from '../lib/quoteDisplay';
 import {quoteDeletionReason} from '../../../shared/quoteDeletion';
 import RecordTabStatus from "./RecordTabStatus";
 import BindingProgress from './BindingProgress';
@@ -375,9 +375,11 @@ function QuotesPanelContent({
                 </tr>
               </thead>
               <tbody>
-                {displayQuotes.map((qt) => (
+                {displayQuotes.map((qt) => {
+                  const terms = readStoredTerms(qt);
+                  return (
                   <tr key={qt.id}>
-                    <td>{carrierName(qt.carrierId)}{selectedPolicies.includes(qt.id)&&<span className="quote-selected-policy">Client selected</span>}{quoteReference(qt)&&<span className="quote-reference-label">Ref {quoteReference(qt)}</span>}</td>
+                    <td>{carrierName(qt.carrierId)}{selectedPolicies.includes(qt.id)&&<span className="quote-selected-policy">Client selected</span>}{terms.ok ? terms.coverageDetails.quoteReference && <span className="quote-reference-label">Ref {terms.coverageDetails.quoteReference}</span> : <span className="quote-reference-label error-text">Review saved terms</span>}</td>
                     <td className="small">
                       {(qt.lines ?? []).filter(Boolean).join(", ") || "—"}
                     </td>
@@ -391,7 +393,7 @@ function QuotesPanelContent({
                         <Select
                           className="quote-status-select"
                           aria-label="Quote status"
-                          disabled={!permissions.edit || statusSave.busy || !!binding}
+                          disabled={!terms.ok || !permissions.edit || statusSave.busy || !!binding}
                           value={qt.status}
                           onChange={(e) =>
                             setStatus(qt, e.target.value as Quote["status"])
@@ -418,7 +420,7 @@ function QuotesPanelContent({
                           Edit
                         </Button>
                         <Button variant="link" className="quote-action" aria-label="Delete quote" onClick={()=>{setDeleting(qt);setDeleteError('');}}>Delete</Button>
-                        {isOpenQuoteStatus(qt.status) && (
+                        {terms.ok && isOpenQuoteStatus(qt.status) && (
                           <>
                             {selectedPolicies.includes(qt.id)&&['QUOTED','PRESENTED'].includes(qt.status)&&<Button variant="primary" className="quote-action" disabled={!permissions.bind||!!binding} onClick={()=>setAuthorization(qt)}>Binding progress</Button>}
                             <details className="quote-later-actions"><summary>Binding & policy</summary><p className="small muted">Requires client authorization and carrier confirmation.</p><Button variant="link"
@@ -434,7 +436,8 @@ function QuotesPanelContent({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </Table>
           </div>

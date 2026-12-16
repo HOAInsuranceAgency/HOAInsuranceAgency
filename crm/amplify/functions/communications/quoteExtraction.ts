@@ -1,3 +1,5 @@
+import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
+import { normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
 import {linkQuoteDocument} from '../../../../shared/quoteDocumentLinks';
 import {applyQuoteExtraCandidates} from '../../../../shared/quoteExtractionExtras';
 import {readEvidencePdf,archiveEvidence} from './archivedEvidence';
@@ -40,7 +42,16 @@ export async function quoteExtractionOperation(operation:string,input:Record<str
   }
   if(!process.env.QUOTE_TABLE||!process.env.DOCUMENT_TABLE)throw new Error('Quote review storage is not configured.');
   const at=new Date(Math.max(Date.now(),original?Date.parse(String(original.updatedAt))+1:0)).toISOString();
-  const fields={...applyQuoteExtraCandidates(quoteExtractionStorageValues(values,original),offer.extraCandidates??[],input.extraIds,original),carrierId:values.carrierId,lines:values.lines,...status,updatedAt:at,lastWriteBy:actor,...(original ? {coverageReviewRequired:true,bindAuthorizedAt:null,bindAuthorizedBy:null,bindAuthorizedTerms:null} : {})};
+  const reviewed = applyQuoteExtraCandidates(quoteExtractionStorageValues(values, original), offer.extraCandidates ?? [], input.extraIds, original);
+  // This transaction writes straight to DynamoDB. AWSJSON fields must be a map
+  // and a list here. The GraphQL client supplies its own JSON envelope on read.
+  const fields = {
+    ...reviewed,
+    coverageDetails: normalizeCoverageDetails(reviewed.coverageDetails),
+    ...(reviewed.passThroughCharges !== undefined ? { passThroughCharges: normalizePassThroughCharges(reviewed.passThroughCharges) } : {}),
+    carrierId: values.carrierId, lines: values.lines, ...status, updatedAt: at, lastWriteBy: actor,
+    ...(original ? {coverageReviewRequired:true,bindAuthorizedAt:null,bindAuthorizedBy:null,bindAuthorizedTerms:null} : {}),
+  };
   const archivedSource=await archiveEvidence(accountId,'quote',document.s3Key,source);
   const review=row('QUOTE_EXTRACTION_REVIEW',key,{quoteId,documentId,documentName:document.name,sourceVersion,archivedSource,offer,values,valuesHash,...(status.billType?{paymentRoute:status.billType}:{}),extraIds:input.extraIds??[],actor,confirmedAt:at,...(original?{previousQuote:original,previousValues:quoteExtractionPreviousValues(original)}:{})},{accountId});
   const names=Object.fromEntries(Object.keys(fields).map((field,i)=>[`#f${i}`,field]));const expressionValues=Object.fromEntries(Object.values(fields).map((value,i)=>[`:f${i}`,value]));

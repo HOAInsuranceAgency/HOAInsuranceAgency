@@ -1,3 +1,4 @@
+import { readStoredTerms } from '../lib/quoteDisplay';
 import {proposalComparisonRows,comparisonLabels} from '../../../shared/proposalComparison';
 
 import type {PublicProposalQuote} from '../../../shared/frontBusinessDelivery';
@@ -266,7 +267,18 @@ function QuotePackagesContent({
 
   ) : null;
 
-  const comparisons=plan.options.map(option=>({option,rows:proposalComparisonRows(quotes.filter(q=>option.quoteIds.includes(q.id)).map(q=>({...q,lines:(q.lines??[]).filter(Boolean),carrierName:carriers.find(c=>c.id===q.carrierId)?.name??'Carrier not recorded'}) as PublicProposalQuote))}));
+  const comparisons = plan.options.map(option => {
+    const members = quotes.filter(q => option.quoteIds.includes(q.id));
+    if (members.some(q => !readStoredTerms(q).ok)) {
+      const rows: Record<string, string> = { 'Total quoted policy cost': 'Review saved coverage and fees' };
+      return { option, rows };
+    }
+    const rows = proposalComparisonRows(members.map(q => ({
+      ...q, lines: (q.lines ?? []).filter(Boolean),
+      carrierName: carriers.find(c => c.id === q.carrierId)?.name ?? 'Carrier not recorded',
+    }) as PublicProposalQuote));
+    return { option, rows };
+  });
 
   const chosenOption = plan.options.find(o => o.id === plan.selectedOptionId);
   const tracked = chosenOption && packageForTracking(plan, chosenOption);

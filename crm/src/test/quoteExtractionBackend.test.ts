@@ -33,7 +33,7 @@ it('stores reviewed expanded fields in their native quote or coverage locations 
  const writes=h.commit.mock.calls[0][0],quote=writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item;
  expect(quote).toMatchObject({status:'DRAFT',glMedicalExpense:5000,coinsurancePct:80});
  expect(quote).not.toHaveProperty('directorsLimit');
- expect(JSON.parse(quote.coverageDetails)).toMatchObject({quoteReference:'TEST-2027',terms:{directors:{limit:'$1,000,000 each claim'},property:{windHail:'2% of TIV'}}});
+ expect(quote.coverageDetails).toMatchObject({quoteReference:'TEST-2027',terms:{directors:{limit:'$1,000,000 each claim'},property:{windHail:'2% of TIV'}}});
  expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.values).toMatchObject({directorsLimit:'$1,000,000 each claim',glMedicalExpense:5000});
 });
 
@@ -61,4 +61,27 @@ it('fences a package fee committed after the revision preflight in its own ledge
  });
  await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('Concurrent package fee');
  expect(h.invoice).not.toHaveBeenCalled();expect(h.loan).not.toHaveBeenCalled();
+});
+
+it('writes native AWSJSON maps and fee lists for imports and preserves untouched fields on revision', async () => {
+  h.document.mockResolvedValue({data:{...document,ocrText:'Premium: $1000\nCarrier fee: $250'}});
+  const read = await action('quoteExtraction',{accountId:'a',documentId:'pdf'},'rep');
+  const offer = read.extraction!.offers[0];
+  const extraIds = offer.extraCandidates!.filter(c => c.kind === 'CHARGE').map(c => c.id);
+  expect(extraIds).toHaveLength(1);
+  const request = {...await input(), extraIds};
+  await action('confirmQuoteExtraction',request,'rep');
+  const saved = h.commit.mock.calls[0][0].find((w:any)=>w.Put?.TableName==='Quotes').Put.Item;
+  expect(saved.coverageDetails).toMatchObject({terms:{}});
+  expect(saved.passThroughCharges).toMatchObject([{kind:'CARRIER_FEE',amountCents:25000}]);
+
+  const prior = {...saved, coverageDetails:JSON.stringify(JSON.stringify({...saved.coverageDetails,program:'Retained program'})),
+    passThroughCharges:JSON.stringify(JSON.stringify(saved.passThroughCharges))};
+  h.quote.mockResolvedValue({data:prior});
+  await action('confirmQuoteExtraction',{...request,revisionQuoteId:prior.id,quoteVersion:prior.updatedAt},'rep');
+  const revision = h.commit.mock.calls[1][0].find((w:any)=>w.Update?.TableName==='Quotes').Update;
+  const value = (key:string) => revision.ExpressionAttributeValues[Object.keys(revision.ExpressionAttributeNames)
+    .find(k=>revision.ExpressionAttributeNames[k]===key)!.replace('#',':')];
+  expect(value('coverageDetails')).toMatchObject({program:'Retained program'});
+  expect(value('passThroughCharges')).toEqual(saved.passThroughCharges);
 });

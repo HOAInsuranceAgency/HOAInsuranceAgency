@@ -1,3 +1,4 @@
+import { readStoredTerms } from '../lib/quoteDisplay';
 import {quotePropertyScheduleIssues} from '../../../shared/quotePropertySchedule';
 import CoverageDetailsEditor from "./CoverageDetailsEditor";
 import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
@@ -52,17 +53,7 @@ const CHARGE_KINDS = [["CARRIER_FEE", "Carrier fee"], ["WHOLESALER_FEE", "Wholes
  */
 
 
-export default function CoverageForm({
-  kind,
-  accountId,
-  carriers,
-  existing,
-  onSaved,
-  onCancel,
-  initialCarrierId = "",
-  managedPolicyNumber = false,
-  onBusyChange, onDirtyChange, compactHeader=false,
-}: {
+type CoverageFormProps = {
   kind: "quote" | "policy";
   onBusyChange?:(busy:boolean)=>void;onDirtyChange?:(dirty:boolean)=>void;compactHeader?:boolean;
   accountId: string;
@@ -72,7 +63,29 @@ export default function CoverageForm({
   initialCarrierId?: string;
   managedPolicyNumber?: boolean;
   onCancel: () => void;
-}) {
+};
+
+export default function CoverageForm(props: CoverageFormProps) {
+  const stored = readStoredTerms(props.existing);
+  if (!stored.ok) return <div className="coverage-modal-form">
+    <p className="quote-workspace-error" role="alert">{stored.message} No changes were made.</p>
+    <Button variant="secondary" onClick={props.onCancel}>Cancel</Button>
+  </div>;
+  return <CoverageEditor {...props} stored={stored} />;
+}
+
+function CoverageEditor({
+  stored,
+  kind,
+  accountId,
+  carriers,
+  existing,
+  onSaved,
+  onCancel,
+  initialCarrierId = "",
+  managedPolicyNumber = false,
+  onBusyChange, onDirtyChange, compactHeader=false,
+}: CoverageFormProps & {stored: Extract<ReturnType<typeof readStoredTerms>, {ok:true}>}) {
   const saveStatus = useSaveStatus({ singleFlight: true });
   const { busy: saving } = saveStatus;
   const error = saveStatus.status.state === "error" ? saveStatus.status.message : "";
@@ -107,9 +120,9 @@ export default function CoverageForm({
     premium: inputValue(existing?.premium),
     commissionPct: inputValue(existing?.commissionPct),
     brokerFee: inputValue(existing?.brokerFee ?? 0),
-    passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
+    passThroughCharges: stored.charges.map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
-    coverageDetails: normalizeCoverageDetails(existing?.coverageDetails),
+    coverageDetails: stored.coverageDetails,
     coverageReviewRequired: (existing as Quote | null)?.coverageReviewRequired === true,
     perOccDed: inputValue(existing?.perOccurrenceDeductible),
     perUnitDed: inputValue(existing?.perUnitDeductible),
