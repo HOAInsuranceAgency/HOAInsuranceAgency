@@ -109,3 +109,15 @@ it('fails closed when the next page of a linked invoice cannot be read',async()=
   await expect(handoffResources({accountId:'a'})).rejects.toThrow('shared invoices');
   expect(h.models.InvoiceLine.list).toHaveBeenLastCalledWith('one',{nextToken:'next-line'});
 });
+
+it('reads long invoice histories and a legacy shared charge on the final invoice',async()=>{
+  const bills=Array.from({length:125},(_,n)=>({id:'i'+n,accountId:'a',status:'PAID'}));
+  h.models.Invoice.list.mockResolvedValueOnce({data:bills.slice(0,100),nextToken:'more'})
+    .mockResolvedValueOnce({data:bills.slice(100)});
+  h.models.Policy.list.mockResolvedValue({data:[{id:'p',accountId:'a'}]});
+  h.models.InvoiceLine.list.mockImplementation(async (id:string)=>({data:id==='i124'?
+    [{invoiceId:id,policyId:'p'}]:[{accountId:'other',invoiceId:id,policyId:'p'}]}));
+  const result=await handoffResources({accountId:'a'});
+  expect(h.models.InvoiceLine.list).toHaveBeenCalledTimes(125);
+  expect(result.policies[0].invoices).toMatchObject([{id:'i124'}]);
+});

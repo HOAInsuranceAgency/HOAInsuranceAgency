@@ -10,6 +10,7 @@ export interface BindingRecord {
 }
 export interface BindingContext {
   version: number; binding: BindingRecord | null;
+  history?: { version:number; replacedAt:string; proposalVersion:number; requestPdf:boolean; confirmationPdf:boolean }[];
   timing?: {withinHours:boolean;beforeCutoff:boolean;cutoff:string;provisional:boolean;nextStaffedAt:string;urgentReview:boolean;staffedAfterHours:false;timezone:string};
   proposals: { applicationRequired?:boolean; applicationRecordId?:string; applicationSignedAt?:string; applicationSigner?:string; id: string; reference: string; version: number; ready: boolean; problems: string[]; effectiveAt: string; requestedTimezone?: string }[];
 }

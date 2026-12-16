@@ -17,6 +17,7 @@ import { dataClient } from './data';
 import { accountRows } from './workflow';
 import { deliveryId,allowedDocument } from './businessDeliverySources';
 
+type ArchivedBinding = { previous:BindingRecord; replacedAt:string };
 function selectedQuote(p: PublishedProposal, quoteId: string) {
   const decision=p.signatures.find(s=>s.intent==='BINDING_AUTHORIZATION')?.decision;
   return !!decision && selectedProposalQuotes(p,decision).some(q=>q.id===quoteId);
@@ -70,6 +71,16 @@ export async function bindingWorkflowOperation(operation:string,input:Record<str
   if(!q||q.accountId!==accountId)throw new Error('Choose a quote on this account.');
   const previous=await get<BindingRecord>(`binding:${quoteId}`);
   if(operation==='bindingEvidenceDocument'){
+    if(input.historyVersion!==undefined){
+      const version=input.historyVersion;
+      if(typeof version!=='number'||!Number.isSafeInteger(version)||version<1)throw new Error('Choose a previous carrier record.');
+      const saved=await get<ArchivedBinding>(`binding-history:${quoteId}:${version}`);
+      const prior=saved?.data.previous;
+      const pdf=input.intent==='REQUEST'?prior?.requestDocument:input.intent==='CONFIRMATION'?prior?.confirmationDocument:undefined;
+      if(saved?.kind!=='BINDING_HISTORY'||saved.accountId!==accountId||prior?.accountId!==accountId||prior.quoteId!==quoteId||!pdf)
+        throw new Error('Choose retained carrier evidence on this quote.');
+      return {url:await archivedEvidenceDownload(accountId,pdf.archive)};
+    }
     if(input.intent==='APPLICATION'){
       const verified=await verifiedBindingProposal(accountId,quoteId,deliveryId(input.proposalId,'proposal'));
       const signed=verified.proposal.data.applications?.find(f=>f.quoteId===quoteId)?.signed;
@@ -91,7 +102,13 @@ export async function bindingWorkflowOperation(operation:string,input:Record<str
       proposals.push({...app,id:p.data.snapshot.id,reference:p.data.snapshot.reference,version:p.data.snapshot.version,ready:!problems.length,problems,effectiveAt:p.data.snapshot.requestedEffectiveAt,requestedTimezone:p.data.snapshot.requestedTimezone});
     }
     const {settings}=await readWorkflowSettings();
-    return {version:previous?.version??0,binding:previous?.data??null,proposals,timing:{...bindingWindow(new Date().toISOString(),settings),timezone:settings.timezone}};
+    const history=(await accountRows<ArchivedBinding>(accountId,'BINDING_HISTORY'))
+      .filter(r=>r.accountId===accountId&&r.data.previous.accountId===accountId&&r.data.previous.quoteId===quoteId)
+      .map(({id,data})=>({version:Number(id.split(':').pop()),replacedAt:data.replacedAt,
+        proposalVersion:data.previous.proposalVersion,requestPdf:!!data.previous.requestDocument,
+        confirmationPdf:!!data.previous.confirmationDocument}))
+      .sort((a,b)=>b.version-a.version);
+    return {version:previous?.version??0,history,binding:previous?.data??null,proposals,timing:{...bindingWindow(new Date().toISOString(),settings),timezone:settings.timezone}};
   }
   if(!['QUOTED','PRESENTED'].includes(q.status))throw new Error('Choose an open reviewed quote.');
   if(input.version!==(previous?.version??0))throw new Error('Binding information changed. Refresh before saving.');

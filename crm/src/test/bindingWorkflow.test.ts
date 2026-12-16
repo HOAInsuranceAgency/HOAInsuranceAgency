@@ -5,7 +5,7 @@ vi.mock('../../amplify/functions/communications/store',async original=>({...awai
 vi.mock('../../amplify/functions/proposal-client/store',()=>({proposalKey:(id:string)=>`proposal:${id}`,currentProposal:h.current}));
 vi.mock('../../amplify/functions/communications/archivedEvidence',()=>({readEvidencePdf:h.read,archiveEvidence:h.archive,archivedEvidenceDownload:h.download}));
 vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Quote:{get:h.quote},Document:{get:h.document}}})}));
-vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async()=>[h.rows.get('proposal:p')]}));
+vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async(_:string,kind:string)=>[...h.rows.values()].filter(r=>r.kind===kind)}));
 import {verifiedBindingProposal,confirmedBindingChecks,bindingWorkflowOperation} from '../../amplify/functions/communications/bindingWorkflow';
 import {row} from '../../amplify/functions/communications/store';
 const decision={packageId:'package',elections:[{optionId:'opt',choice:'DECLINE'}],questions:''};
@@ -168,7 +168,7 @@ it('holds the requested policy for its application and uses only the signed, ver
 });
 
 it('requires explicit review of the old confirmation and preserves it separately when starting over',async()=>{
-  const prior={accountId:'a',quoteId:'q',proposalId:'old',state:'CONFIRMED',confirmationEvidence:'Previous binder'};
+  const prior={accountId:'a',quoteId:'q',proposalId:'old',proposalVersion:1,state:'CONFIRMED',confirmationEvidence:'Previous binder',confirmationDocument:{archive:{key:'retained'}}};
   h.rows.set('binding:q',row('BINDING_WORKFLOW','binding:q',prior));
   const input={accountId:'a',quoteId:'q',proposalId:'p',version:1,requirementsReviewed:true,evidence:'New carrier request'};
   const request=(ref?:string)=>bindingWorkflowOperation('recordBindingRequest',{...input,replaceConfirmedProposalId:ref},'rep');
@@ -179,6 +179,14 @@ it('requires explicit review of the old confirmation and preserves it separately
   expect(h.rows.get('binding-history:q:1').data).toMatchObject({previous:prior,replacementProposalId:'p',replacedBy:'rep'});
   expect(h.rows.get('binding:q').data).toMatchObject({proposalId:'p',state:'REQUESTED'});
   expect(h.rows.get('binding:q').data).not.toHaveProperty('confirmationEvidence');
+  const context=await bindingWorkflowOperation('bindingWorkflow',{accountId:'a',quoteId:'q'},'rep');
+  expect(context.history).toMatchObject([{version:1,confirmationPdf:true,requestPdf:false}]);
+  h.download.mockResolvedValueOnce('https://example.invalid/prior');
+  const archived=()=>bindingWorkflowOperation('bindingEvidenceDocument',{accountId:'a',quoteId:'q',historyVersion:1,intent:'CONFIRMATION'},'rep');
+  await expect(archived()).resolves.toEqual({url:'https://example.invalid/prior'});
+  expect(h.download).toHaveBeenCalledWith('a',{key:'retained'});
+  h.rows.get('binding-history:q:1').accountId='other';
+  await expect(archived()).rejects.toThrow('on this quote');
   await expect(confirmedBindingChecks('a','q')).rejects.toThrow('carrier confirmation');
   await bindingWorkflowOperation('recordCarrierConfirmation',{...input,version:2,effectiveAt:'2027-01-01T05:01:00Z',evidence:'Updated binder'},'rep');
   await expect(bindingWorkflowOperation('recordBindingRequest',{...input,version:3,replaceConfirmedProposalId:'p'},'rep')).rejects.toThrow('already recorded');

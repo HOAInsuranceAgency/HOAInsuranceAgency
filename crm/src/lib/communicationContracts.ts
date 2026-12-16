@@ -71,7 +71,7 @@ export interface CommunicationReadContracts {
   handoffResources: Operation<{accountId:string},import('../../../shared/salesProgress').HandoffResources>;
   paperProposalContext: Operation<{accountId:string;proposalId:string},import('../../../shared/proposalClient').PaperProposalContext>;
   policyHandoffs: Operation<{accountId:string},{handoffs:import('../../../shared/policyHandoff').HandoffView[];actorId?:string;administrator?:boolean;canApprovePolicyNumber?:boolean}>;
-  bindingEvidenceDocument: Operation<{accountId:string;quoteId:string;proposalId?:string;intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'},{url:string}>;
+  bindingEvidenceDocument: Operation<{accountId:string;quoteId:string;historyVersion?:number;proposalId?:string;intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'},{url:string}>;
   bindingWorkflow: Operation<{accountId:string;quoteId:string},import('../../../shared/bindingWorkflow').BindingContext>;
   proposalAcceptanceHistory: Operation<{accountId:string;optionId:string},{proposals:NonNullable<import('../../../shared/proposalClient').ProposalAcceptanceContext['proposal']>[]}>;
   proposalAcceptanceDocument: Operation<{accountId:string;optionId:string;proposalId:string;recordId?:string;paperPacketId?:string},{url:string}>;

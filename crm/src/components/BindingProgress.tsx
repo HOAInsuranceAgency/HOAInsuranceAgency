@@ -33,7 +33,7 @@ export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,s
     else await communicationRequest('recordBindingRequest',{...common,...(mismatchedConfirmation&&replaceConfirmed?{replaceConfirmedProposalId:record?.proposalId}:{}),...(carrierDeadline?{carrierDeadlineAt:new Date(carrierDeadline).toISOString()}:{})},true);
     setEvidence('');setReviewed(false);setCarrierDeadline('');setAttachment(null);setAttachOpen(false);await state.refetch();
   }catch(e){setError(friendlyError(e,'Could not save binding progress.'));}finally{setBusy(false);}}
-  async function prepareEvidence(intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'){setError('');try{const result=await communicationRequest('bindingEvidenceDocument',{accountId,quoteId,intent,...(intent==='APPLICATION'?{proposalId:id}:{})});
+  async function prepareEvidence(intent:'REQUEST'|'CONFIRMATION'|'APPLICATION',historyVersion?:number){setError('');setDownload('');try{const result=await communicationRequest('bindingEvidenceDocument',{accountId,quoteId,intent,...(historyVersion?{historyVersion}:{}),...(intent==='APPLICATION'?{proposalId:id}:{})});
     if(intent==='APPLICATION'){
       if(!/^(https:\/\/|blob:)/.test(result.url))throw new Error('Invalid document link.');
       const link=document.createElement('a');link.href=result.url;link.download='Signed-carrier-application.pdf';link.rel='noopener';link.click();
@@ -88,6 +88,13 @@ export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,s
     {context.timing?.provisional&&<p className="small warning-text">The holiday calendar needs review for this date.</p>}
     <dl className="workflow-facts"><div><dt>Client authorization</dt><dd>{proposal?.ready?'All required signers complete':'Review needed'}</dd></div>{proposal&&<div><dt>Requested effective time</dt><dd>{formatProposalEffectiveTime(proposal.effectiveAt,proposal.requestedTimezone)}</dd></div>}{record?.carrierDeadlineAt&&<div><dt>Exact carrier deadline</dt><dd>{new Date(record.carrierDeadlineAt).toLocaleString()}</dd></div>}{record&&<div><dt>Carrier follow-up</dt><dd>{new Date(record.followUpAt).toLocaleString()}</dd></div>}</dl>
     {record&&<details className="workflow-optional"><summary>Recorded carrier request</summary><p className="small">{record.requestEvidence}</p><p className="small muted">Recorded {new Date(record.requestedAt).toLocaleString()}</p>{record.requestDocument&&<Button variant="link" onClick={()=>void prepareEvidence('REQUEST')}>Prepare retained request PDF</Button>}</details>}
+    {!!context.history?.length&&<details className="workflow-optional"><summary>Previous carrier confirmations ({context.history.length})</summary>
+      {context.history.map(item=><div key={item.version}>
+        <p className="small">Proposal v{item.proposalVersion} &middot; Replaced {new Date(item.replacedAt).toLocaleDateString()}</p>
+        {item.requestPdf&&<Button variant="link" onClick={()=>void prepareEvidence('REQUEST',item.version)}>Prepare previous request PDF</Button>}
+        {item.confirmationPdf&&<Button variant="link" onClick={()=>void prepareEvidence('CONFIRMATION',item.version)}>Prepare previous confirmation PDF</Button>}
+      </div>)}
+    </details>}
     <p className="small muted">{record&&requestCurrent?'Different carrier terms require a revised proposal and fresh client authorization.':'The CRM links the signed proposal, quote and time of your confirmation. No message is sent.'}</p>
    </aside></div>)}{error&&<p role="alert" className="error-text">{error}</p>}
   </section></Modal>;
