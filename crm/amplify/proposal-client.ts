@@ -7,10 +7,6 @@ export function installProposalClient(backend: typeof Backend, table: Table) {
   fn.addEnvironment('COMMUNICATION_TABLE',table.tableName);
   fn.addEnvironment('QUOTE_TABLE',backend.data.resources.tables.Quote.tableName);
   fn.addEnvironment('DOCUMENT_BUCKET',backend.storage.resources.bucket.bucketName);
-  backend.communications.addEnvironment('USER_PROFILE_TABLE',backend.data.resources.tables.UserProfile.tableName);
-  backend.communications.addEnvironment('BUILDING_TABLE',backend.data.resources.tables.Building.tableName);
-  backend.communications.addEnvironment('PRIOR_CARRIER_TABLE',backend.data.resources.tables.PriorCarrier.tableName);
-  backend.communications.addEnvironment('POLICY_TABLE',backend.data.resources.tables.Policy.tableName);
   new ManagedPolicy(permissions,'HandoffPolicyChecks',{roles:[backend.communications.resources.lambda.role!],statements:[new PolicyStatement({actions:['dynamodb:ConditionCheckItem'],resources:[backend.data.resources.tables.Policy.tableArn,backend.data.resources.tables.UserProfile.tableArn,backend.data.resources.tables.Building.tableArn,backend.data.resources.tables.PriorCarrier.tableArn]})]});
   new ManagedPolicy(permissions,'PublicProposalAccess',{roles:[fn.resources.lambda.role!],statements:[
     new PolicyStatement({actions:['dynamodb:GetItem','dynamodb:PutItem','dynamodb:ConditionCheckItem'],resources:[table.tableArn],conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['proposal:*','proposal-token:*','proposal-session:*','proposal-challenge:*']}}}),
