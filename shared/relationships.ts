@@ -43,6 +43,10 @@ export interface PartyRecord {
   email?: string | null;
   phone?: string | null;
   website?: string | null;
+  mailingStreet?: string | null;
+  mailingCity?: string | null;
+  mailingState?: string | null;
+  mailingZip?: string | null;
   notes?: string | null;
   ownerId: string;
   archived?: boolean | null;

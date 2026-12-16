@@ -1,3 +1,4 @@
+import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
 import { usesIpfs } from "../../../shared/ipfsCollection";
 import { brokerFeeCents } from "../../../shared/brokerFees";
 import { normalizePassThroughCharges } from "../../../shared/passThroughCharges";
@@ -148,7 +149,7 @@ export function invoiceableQuotes<T extends QuoteLike>(
 ): T[] {
   return quotes.filter(
     (q) =>
-      !usesIpfs(q) && !(q.clientBillingSelected === true && q.billType === "DIRECT") && isOpen(q.status) &&
+      !usesIpfs(q) && (!(q.clientBillingSelected === true && q.billType === "DIRECT") || carrierFeeOnly(q)) && isOpen(q.status) &&
       typeof q.premium === "number" &&
       q.premium > 0 &&
       !billedAnchorIds.has(q.id)
@@ -169,7 +170,7 @@ export function seededQuoteLineDescription(quote: QuoteLike): string {
 export function brokerFeeLineFromSource(source: { id: string; quoteId?: string | null; brokerFee?: number | null; billType?: string | null }, policyId?: string) {
   const amountCents = brokerFeeCents(source.brokerFee);
   if (!amountCents) return null;
-  if (source.billType === "DIRECT") throw new Error("Broker fees require agency billing.");
+  if (source.billType === "DIRECT" && !carrierFeeOnly(source)) throw new Error("Broker fees require agency billing.");
   const quoteId = policyId ? source.quoteId : source.id;
   if (!quoteId) throw new Error("This broker fee needs its original quote before it can be billed.");
   return { kind: "BROKER_FEE" as const, description: "HOA broker fee", retailAmount: amountCents / 100, costAmount: 0,

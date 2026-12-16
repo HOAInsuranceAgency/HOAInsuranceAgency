@@ -14,7 +14,7 @@ type TabsProps<Value extends string> = {
   value: Value;
   onChange: (value: Value) => void;
   className?: string;
-  variant?: "underline" | "workspace";
+  variant?: "underline" | "workspace" | "settings";
 };
 
 /** Navigation between panels. Filters use SegmentedControl instead. */

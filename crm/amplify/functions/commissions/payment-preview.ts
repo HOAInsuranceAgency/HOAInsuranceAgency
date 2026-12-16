@@ -12,7 +12,8 @@ export async function previewCarrierPaymentTerms(event: Event) {
   const quote = await new AccountAccess(event.identity, undefined, event.request)
     .requireRecord('Quote', quoteId);
   const terms = await get<CarrierCommissionTerms>('CARRIER', required(quote.carrierId, 'a carrier'));
-  if (!terms) throw new Error('An Owner must configure this carrier’s commission payment terms before binding.');
+  if (!terms) return {carrierTermsVersion:0,basis:'UNSPECIFIED' as const,setupPending:true};
+  try {
   const selected = selectCarrierPaymentTerms(terms, {
     effectiveDate: day(quote.effectiveDate),
     lines: Array.isArray(quote.lines) ? quote.lines.filter((v): v is string => typeof v === 'string') : [],
@@ -22,6 +23,7 @@ export async function previewCarrierPaymentTerms(event: Event) {
   const p = selected.payment;
   return {
     carrierTermsVersion: terms.version,
+    setupPending:false,
     basis: selected.basis,
     ...(p ? { payment: {
       id: p.id,
@@ -34,4 +36,5 @@ export async function previewCarrierPaymentTerms(event: Event) {
       ...(p.earningMethod ? { earningMethod: p.earningMethod } : {}),
     } } : {}),
   };
+  } catch {return {carrierTermsVersion:terms.version,basis:'UNSPECIFIED' as const,setupPending:true};}
 }

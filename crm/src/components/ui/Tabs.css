@@ -39,6 +39,8 @@
 .ui-tabs > .ui-tabs__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .ui-tabs > .ui-tabs__tab:disabled { opacity: .5; cursor: not-allowed; }
 
+/* Branded record navigation shared by CRM workspaces. */
+
 .ui-tabs[data-variant="workspace"] {
   gap: 4px;
   margin: 0;
@@ -49,6 +51,7 @@
   box-shadow: inset 0 -1px 0 var(--border);
   scrollbar-width: thin;
 }
+
 .ui-tabs[data-variant="workspace"] > .ui-tabs__tab {
   position: relative;
   min-height: 46px;
@@ -60,10 +63,12 @@
   font-size: 13px;
   transition: background-color 120ms ease, color 120ms ease;
 }
+
 .ui-tabs[data-variant="workspace"] > .ui-tabs__tab:hover:not(:disabled):not([aria-selected='true']) {
   color: var(--navy);
   background: #eaf0f7;
 }
+
 .ui-tabs[data-variant="workspace"] > .ui-tabs__tab[aria-selected='true'] {
   color: var(--navy);
   background: var(--panel, #fff);
@@ -71,10 +76,21 @@
   box-shadow: inset 0 3px 0 #d3ac5a;
 }
 
-@media (max-width: 700px) {
-  .ui-tabs[data-variant="workspace"] { padding: 7px 7px 0; gap: 2px; }
-  .ui-tabs[data-variant="workspace"] > .ui-tabs__tab { padding: 10px 13px; min-height: 44px; }
+.ui-tabs[data-variant="settings"] {
+  gap: 8px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .ui-tabs[data-variant="workspace"] > .ui-tabs__tab { transition: none; }
+
+.ui-tabs[data-variant="settings"] > .ui-tabs__tab {
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
 }
+
+.ui-tabs[data-variant="settings"] > .ui-tabs__tab[aria-selected="true"] {
+  border-color: #bfd1e7;
+  background: #edf3fa;
+}
+@media(max-width:700px){.ui-tabs[data-variant="workspace"]{padding:7px 7px 0;gap:2px}.ui-tabs[data-variant="workspace"]>.ui-tabs__tab{padding:10px 13px;min-height:44px}}
+@media(prefers-reduced-motion:reduce){.ui-tabs[data-variant="workspace"]>.ui-tabs__tab{transition:none}}

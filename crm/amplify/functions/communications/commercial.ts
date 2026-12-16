@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   emptyCommercialPlan,
   packageAssessment,
+  packageForTracking,
   packageTerms,
   parseEstimate,
   type CommercialPlan,
@@ -91,7 +92,7 @@ export async function saveCommercial(
   const previouslySelected = plan.options.find(
     (o) => o.id === plan.selectedOptionId,
   );
-  const guardedQuoteIds = previouslySelected?.quoteIds ?? [];
+  const guardedQuoteIds = previouslySelected ? packageForTracking(plan,previouslySelected).quoteIds : [];
   if (input.action === 'ESTIMATE')
     plan.estimatedCents = parseEstimate(input.amount);
   else {
@@ -205,7 +206,7 @@ export async function saveCommercial(
       if (
         previouslySelected &&
         previouslySelected.id !== option.id &&
-        previouslySelected.quoteIds.some((id) =>
+        guardedQuoteIds.some((id) =>
           quotes.some(
             (q) => q.id === id && (q.status === 'BOUND' || q.bindAuthorizedAt),
           ),
@@ -223,18 +224,23 @@ export async function saveCommercial(
         agencyDay(new Date().toISOString()),
       );
       if (!assessment.complete) throw new Error(assessment.problems.join('. '));
+      if(plan.selectedOptionId!==option.id){
+        delete plan.selectedOptionalQuoteIds;
+        delete plan.declinedOptionalQuoteIds;
+      }
       plan.selectedOptionId = option.id;
       plan.selectedAt ??= new Date().toISOString();
       plan.selectedTerms = Object.fromEntries(
-        option.quoteIds.map((id) => [
-          id,
-          packageTerms(quotes.find((q) => q.id === id)!),
-        ]),
+        packageForTracking(plan,option).quoteIds.map(id => {
+          const quote=quotes.find(q=>q.id===id);
+          if(!quote)throw new Error('Review the missing selected quote before continuing.');
+          return [id,packageTerms(quote)];
+        }),
       );
     } else if (input.action === 'CLEAR_SELECTION') {
       const option = plan.options.find((o) => o.id === plan.selectedOptionId);
       if (
-        option?.quoteIds.some((id) =>
+        option && guardedQuoteIds.some((id) =>
           quotes.some(
             (q) => q.id === id && (q.status === 'BOUND' || q.bindAuthorizedAt),
           ),
@@ -244,6 +250,8 @@ export async function saveCommercial(
           'This package is already in binding. Keep the remaining policies tracked.',
         );
       plan.selectedOptionId = null;
+      delete plan.declinedOptionalQuoteIds;
+      delete plan.selectedOptionalQuoteIds;
       plan.selectedTerms = undefined;
       plan.selectedAt = undefined;
     } else if (input.action === 'REMOVE_OPTION') {

@@ -1,3 +1,7 @@
+import { salesWorkflowReminders } from './functions/sales-workflow-reminders/resource';
+import { installSalesWorkflowReminders } from './sales-workflow-reminders';
+import { proposalClient } from './functions/proposal-client/resource';
+import { installProposalClient } from './proposal-client';
 import { configureSentry } from "./sentry";
 import { brokerFees } from './functions/broker-fees/resource';
 import { installBrokerFees } from './broker-fees';
@@ -93,6 +97,8 @@ export const backend = defineBackend({
   commissions,
   brokerFees,
   commissionPayrollWorker,
+  salesWorkflowReminders,
+  proposalClient,
   assignmentIndexWorker,
   accountListWorker,
   data,
@@ -1079,7 +1085,9 @@ if (migrationDestination) {
   const scopes = migrationProbeScopes(migrationExecution.streamProbeEnabled, process.env.HOA_MIGRATION_STREAM_PROBE_SCOPE_MANIFEST, process.env.HOA_MIGRATION_PREPARE_RECEIPT);
   for (const worker of ["activityLog", "communicationWorker", "honeycombWorker", "honeycombSubmissionWorker"] as const) backend[worker].addEnvironment("HOA_MIGRATION_STREAM_PROBE_SCOPES", scopes[worker]);
 }
+installSalesWorkflowReminders(backend, communicationTable, commissionStorage.table, userAccessTable, communicationAlerts, internalMailbox, crmBaseUrl);
 installTransactionalMail(backend, communicationAlerts);
+installProposalClient(backend, communicationTable);
 installMigrationPreview(backend);
 
 if (migrationDestination) backend.addOutput({ custom: { migration: {

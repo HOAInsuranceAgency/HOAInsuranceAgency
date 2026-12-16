@@ -1,6 +1,6 @@
 import { normalizeCoverageDetails, type CoverageGroup } from './coverageDetails';
 
-/** Only reviewed, allowlisted values can become quote terms. Financial setup stays manual. */
+/** Only reviewed, allowlisted values can become quote terms. Agency financial setup stays manual. */
 export const EXTRACTION_FIELDS = {
   premium: ['Premium', 'money', 'common'],
   effectiveDate: ['Effective date', 'date', 'common'],
@@ -18,6 +18,12 @@ export const EXTRACTION_FIELDS = {
   glProductsCompletedOps: ['GL products/completed operations', 'money', 'liability'],
   quoteReference: ['Quote reference', 'text', 'common'],
   program: ['Carrier program', 'text', 'common'],
+  revisionDate: ['Quote revision date', 'date', 'common'],
+  minimumEarnedPremiumPct: ['Minimum earned premium percentage', 'percent', 'common'],
+  clientConditions: ['Carrier conditions for the client', 'multiline', 'common'],
+  replacementCostType: ['Property valuation', 'choice', 'property'],
+  glClaimsMade: ['GL coverage form', 'choice', 'liability'],
+  glAggregateAppliesTo: ['GL aggregate applies to', 'choice', 'liability'],
   propertyCausesOfLoss: ['Property causes of loss', 'text', 'property'],
   propertySchedule: ['Property schedule and limits', 'text', 'property'],
   windHail: ['Wind/hail deductible and basis', 'text', 'property'],
@@ -39,6 +45,11 @@ export const EXTRACTION_FIELDS = {
   umbrellaBasis: ['Umbrella coverage basis', 'text', 'umbrella'],
 } as const;
 export type QuoteExtractField = keyof typeof EXTRACTION_FIELDS;
+export const EXTRACTION_CHOICES: Partial<Record<QuoteExtractField, readonly (readonly [string,string])[]>> = {
+  replacementCostType: [['RC','Replacement cost'],['ERC','Extended replacement cost'],['GRC','Guaranteed replacement cost']],
+  glClaimsMade: [['false','Occurrence'],['true','Claims made']],
+  glAggregateAppliesTo: [['POLICY','Policy'],['PROJECT','Project'],['LOCATION','Location'],['OTHER','Other']],
+};
 export const QUOTE_EXTRACT_FIELDS = Object.fromEntries(Object.entries(EXTRACTION_FIELDS).map(([field, [label]]) => [field, label])) as Record<QuoteExtractField, string>;
 const paths: Partial<Record<QuoteExtractField, [CoverageGroup, string]>> = {
   propertyCausesOfLoss: ['property','causesOfLoss'], propertySchedule: ['property','schedule'], windHail: ['property','windHail'], otherDeductibles: ['property','otherDeductibles'],
@@ -51,18 +62,20 @@ export function quoteExtractionPreviousValues(quote: Record<string, unknown>): R
   const details = normalizeCoverageDetails(quote.coverageDetails);
   return Object.fromEntries((Object.keys(EXTRACTION_FIELDS) as QuoteExtractField[]).map(field => {
     const path = paths[field];
-    return [field, path ? details.terms[path[0]]?.[path[1]] ?? null : field === 'quoteReference' || field === 'program' ? details[field] || null : quote[field] ?? null];
+    return [field, path ? details.terms[path[0]]?.[path[1]] ?? null : field === 'quoteReference' || field === 'program' || field === 'revisionDate' ? details[field] || null : quote[field] ?? null];
   }));
 }
 /** Retain unrelated reviewed endorsements/requirements; never flatten arbitrary keys into a Quote. */
 export function quoteExtractionStorageValues(values: Record<string, unknown>, original?: Record<string, unknown>): Record<string, unknown> {
   const details = normalizeCoverageDetails(original?.coverageDetails), fields: Record<string, unknown> = {};
+  if(details.propertySchedule)details.propertySchedule.reviewed=false;
   for (const field of Object.keys(EXTRACTION_FIELDS) as QuoteExtractField[]) {
     // Older clients omit new fields. Preserve them on revision; explicit blanks clear them.
     if (!(field in values)) continue;
     const path = paths[field], value = values[field];
     if (path) { const terms = details.terms[path[0]] ?? {}; if (value) terms[path[1]] = String(value); else delete terms[path[1]]; details.terms[path[0]] = terms; }
-    else if (field === 'quoteReference' || field === 'program') details[field] = value == null ? '' : String(value);
+    else if (field === 'quoteReference' || field === 'program' || field === 'revisionDate') details[field] = value == null ? '' : String(value);
+    else if (field === 'glClaimsMade') fields[field] = value == null ? null : value === true || value === 'true';
     else fields[field] = value;
   }
   return {...fields, coverageDetails: JSON.stringify(normalizeCoverageDetails(details))};

@@ -5,6 +5,7 @@ import type { CommissionOverview, CommissionBasis, CarrierPaymentArrangement } f
 import type { CommissionOperation, CommissionInput, CommissionResult, CommissionFileUpload, CommissionFileRead } from './commissionContracts';
 export type { CommissionOperation, CommissionInput, CommissionResult } from './commissionContracts';
 export interface CarrierPaymentPreview {
+  setupPending?: boolean;
   carrierTermsVersion: number;
   basis: CommissionBasis | 'UNSPECIFIED';
   payment?: Pick<CarrierPaymentArrangement,
@@ -36,4 +37,9 @@ export async function commissionAction(operation: CommissionOperation | 'file', 
 export async function commissionWorkflowAction<T = { ok: true }>(operation: CommissionOperationName, input: object): Promise<T> {
   if (!isCommissionOperationName(operation)) throw new ApiResponseError('Unknown commission operation.', { code: 'INVALID_API_OPERATION' });
   return commissionResponse<T>(await client.mutations.commissionAction({operation, input: JSON.stringify(input)}).catch(privateApiError));
+}
+
+/** Narrow administrator action; does not expose the commission workspace. */
+export async function reviewPolicyNumber(input:{accountId:string;policyId:string;version:number;requestId:string;decision:'APPROVE'|'REJECT';evidence:string}) {
+ return commissionResponse<{version:number}>(await client.mutations.reviewPolicyNumber({input}).catch(privateApiError));
 }

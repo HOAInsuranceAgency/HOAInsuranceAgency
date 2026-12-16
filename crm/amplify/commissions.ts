@@ -60,6 +60,7 @@ export function installCommissions(backend: typeof Backend, communicationTable: 
   const sourcePermissions = new ManagedPolicy(backend.createStack('CommissionSourcePermissions'), 'SourceModels', {
     roles: [fn.resources.lambda.role!],
   });
+  sourcePermissions.addStatements(new PolicyStatement({actions:['dynamodb:PutItem'],resources:[communicationTable.tableArn],conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['handoff:*','policy-number:*']}}}));
   for (const model of ['Account', 'Quote', 'Policy', 'Carrier']) {
     const name = `${model}-${api.apiId}-NONE`,
       arn = Stack.of(api).formatArn({ service: 'dynamodb', resource: 'table', resourceName: name });

@@ -1,23 +1,25 @@
-import './QuoteWorkflow.css';
+import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
 import { quoteReference } from '../lib/quoteDisplay';
 import {quoteDeletionReason} from '../../../shared/quoteDeletion';
 import RecordTabStatus from "./RecordTabStatus";
+import BindingProgress from './BindingProgress';
 import QuotePdfReview from './QuotePdfReview';
 import SuggestedCarriers from './SuggestedCarriers';
-import { usesIpfs } from "../../../shared/ipfsCollection";
+import { hasQuoteCollector, usesIpfs } from "../../../shared/ipfsCollection";
 import { useAccountPermissions } from './AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
+import { readBrokerFeeStatus, bindCommissionPolicy, type BrokerFeeStatus } from '../lib/brokerFees';
 import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
 import { Button } from "./ui/Button";
 import { Table } from "./ui/Table";
 import { Select } from "./ui/Select";
 import { Input } from "./ui/Input";
-import { useRef, useState } from "react";
-import { useMounted } from "../lib/useMounted";
+import { CurrencyInput } from "./inputs";
+import { useCallback, useEffect, useRef, useState } from "react";
 import QuotePackages from "./QuotePackages";
 import "./QuotesPanel.css";
 import { packageTerms } from '../../../shared/quotePackages';
-import { client, fmtDate, fmtMoney, friendlyError, type Account, type Carrier, type Quote, type Policy } from "../lib/client";
+import { client, fmtDate, fmtMoney, friendlyError, type Account, type Carrier, type Quote } from "../lib/client";
 import { listAllPages } from "../../../shared/pagination";
 import { Badge, statusBadge, QUOTE_STATUS_BADGE } from "../lib/badges";
 import { useAsyncResource } from "../lib/useAsyncResource";
@@ -36,7 +38,7 @@ import { BILL_TYPE_OPTIONS, type BillType } from "../../../shared/enums";
 import QuoteOfferExpiry from "./QuoteOfferExpiry";
 import { quoteOfferDate } from "../lib/quoteOfferExpiry";
 import { useAgencyDay } from "../lib/useAgencyDay";
-import { brokerFeeCents, type BrokerFeeRecord } from "../../../shared/brokerFees";
+import { brokerFeeCents } from "../../../shared/brokerFees";
 import PolicyCharges from "./PolicyCharges";
 import { readCarrierPaymentPreview } from '../lib/commissions';
 import { COMMISSION_BASES } from '../../../shared/commissions';
@@ -97,14 +99,14 @@ function QuotesPanelContent({
     deleteLock.current=true;setDeleteBusy(true);setDeleteError('');
     try{
       const q=deleting;
-      const [commercial,policies,invoices,loans,documents]=await Promise.all([
-        communicationRequest('commercialTable',{accountIds:[account.id]}),
+      const [commercial,proof,policies,invoices,loans,documents]=await Promise.all([
+        communicationRequest('commercialTable',{accountIds:[account.id]}),communicationRequest('bindingWorkflow',{accountId:account.id,quoteId:q.id}),
         listAllPages(nextToken=>client.models.Policy.list({filter:{accountId:{eq:account.id}},nextToken})),
         listAllPages(nextToken=>client.models.Invoice.list({filter:{accountId:{eq:account.id}},nextToken})),
         listAllPages(nextToken=>client.models.PfLoan.list({filter:{accountId:{eq:account.id}},nextToken})),
         listAllPages(nextToken=>client.models.Document.list({filter:{or:[{quoteId:{eq:q.id}},{and:[{entityType:{eq:'QUOTE'}},{entityId:{eq:q.id}}]}]},nextToken}))
       ]);
-      const reason=quoteDeletionReason(q,{package:commercial.items.some(i=>i.plan.options.some(o=>o.quoteIds.includes(q.id))),policy:policies.some(p=>p.quoteId===q.id),billing:[...invoices,...loans].some(p=>p.quoteId===q.id),document:documents.length>0});
+      const reason=quoteDeletionReason(q,{package:commercial.items.some(i=>i.plan.options.some(o=>o.quoteIds.includes(q.id))),proposal:proof.proposals.length>0,binding:!!proof.binding,policy:policies.some(p=>p.quoteId===q.id),billing:[...invoices,...loans].some(p=>p.quoteId===q.id),document:documents.length>0});
       if(reason)throw new Error(reason);
       const result=await client.models.Quote.delete({id:q.id});assertGraphqlErrors(result);if(!result.data)throw new Error('Deletion could not be confirmed. Refresh before retrying.');
       setDeleting(null);await refresh();
@@ -123,9 +125,6 @@ function QuotesPanelContent({
   const [binding, setBinding] = useState<Quote | null>(null);
   const [bindError, setBindError] = useState("");
   const [authorization, setAuthorization] = useState<Quote | null>(null);
-  const [clientAuthorized, setClientAuthorized] = useState(false);
-  const [authorizing, setAuthorizing] = useState(false);
-  const authorizationLock = useRef(false);
   // Auto-clearing: the status change is made from a per-row <select> that
   // then re-renders with the new value, and an open quote that moves to
   // DECLINED/LOST leaves the table entirely — there is no form to go dirty
@@ -146,6 +145,11 @@ function QuotesPanelContent({
     { initialData: [] as Quote[], errorMessage: "Failed to load quotes", clearDataOnError: isAuthorizationError , live: true }
   );
   const quotes = quoteRes.data;
+  const [selectedPolicies,setSelectedPolicies] = useState<string[]>([]);
+  const showSelection = useCallback((ids:string[])=>{
+    setSelectedPolicies(prev=>prev.length===ids.length && prev.every((id,i)=>id===ids[i]) ? prev : ids);
+  },[]);
+  const outstanding = selectedPolicies.filter(id=>!quotes.some(q=>q.id===id && q.status==='BOUND'));
   // Identity-stable, so passing it to CoverageForm/BindForm no longer
   // re-renders them on every render of this panel.
   const refresh = quoteRes.refetch;
@@ -170,9 +174,9 @@ function QuotesPanelContent({
 
   async function setStatus(quote: Quote, status: Quote["status"]) {
     if (statusLock.current) return;
-    if (quote.coverageReviewRequired && ["QUOTED", "PRESENTED"].includes(status)) {
+    if ((quote.coverageReviewRequired || !hasQuoteCollector(quote)) && ["QUOTED", "PRESENTED"].includes(status)) {
       setShowForm(false);
-      setEditing(quote);
+      setEditing(quote.coverageReviewRequired ? quote : {...quote,status});
       return;
     }
     statusLock.current = true;
@@ -219,6 +223,13 @@ function QuotesPanelContent({
     "desc"
   );
 
+  // Keep the signed policies together until a rep explicitly sorts a column.
+  const selectedRank = (quote: (typeof sorted)[number]) =>
+    selectedPolicies.includes(quote.id) ? (quote.status === 'BOUND' ? 1 : 0) : 2;
+  const displayQuotes = sortKey === 'created' && selectedPolicies.length
+    ? [...sorted].sort((a,b) => selectedRank(a) - selectedRank(b))
+    : sorted;
+
   return (
     <div className="quotes-workspace">
       {quoteRes.loaded && !quoteRes.error && !quoteRes.refreshError && <RecordTabStatus label="Quote work summary" metrics={[
@@ -226,13 +237,16 @@ function QuotesPanelContent({
         {label:"Draft / submitted",value:quotes.filter(q=>q.status==='DRAFT'||q.status==='SUBMITTED').length},
         {label:"Quoted / presented",value:quotes.filter(q=>q.status==='QUOTED'||q.status==='PRESENTED').length},
         {label:"Bound",value:quotes.filter(q=>q.status==='BOUND').length},
-      ]}>{quotes.length ? "Review the offers below, then build or update the package. Record client authorization and carrier confirmation before binding." : "Add a carrier quote or import a PDF, review its terms, then build the client's package."}</RecordTabStatus>}
+      ]}>{selectedPolicies.length ? outstanding.length
+        ? <>Check <Button variant="link" disabled={!permissions.bind||!!binding||!!authorization||!quotes.some(q=>outstanding.includes(q.id))} onClick={()=>setAuthorization(quotes.find(q=>outstanding.includes(q.id))??null)}>binding progress</Button> for {outstanding.length} remaining {outstanding.length===1?'policy':'policies'}. Confirm each carrier separately.</>
+        : <>All selected policies are bound. Open Policies to review issuance, billing and outstanding handoff tasks.</>
+        : quotes.some(q=>q.status==='BOUND') ? <>Check <a href="#quote-packages">binding progress</a> for remaining policies. Open Policies for each recorded handoff.</> : quotes.length ? <>Review recorded terms, then <a href="#quote-packages">compare options and prepare one proposal</a>. Binding follows client signing.</> : "Add a carrier quote or import a PDF, review its terms, then build the client's package."}</RecordTabStatus>}
       {!showForm && !editing && <details className="coverage-entry-section"><summary>Suggested carriers & carrier work</summary><SuggestedCarriers account={account} onEnterQuote={carrierId=>{setNewCarrier(carrierId);setEntryNumber(value=>value+1);setEditing(null);setShowForm(true);}} /></details>}
       <section className="card quotes-card" id="quote-list" aria-label="Quotes">
         <div className="quotes-heading">
           <div>
             <h2>Quotes</h2>
-            <p>Manage carrier quotes and confirmed bindings.</p>
+            <p>Review terms and mark completed offers Quoted to use them in a proposal.</p>
           </div>
           <div className="quote-entry-actions"><QuotePdfReview accountId={account.id} carriers={carriers} quotes={quotes} onSaved={()=>void refresh()} onReviewQuote={completeImportedQuote} onOpenDocuments={onOpenDocuments}/><Button
             variant={showForm ? "secondary" : "primary"}
@@ -357,13 +371,13 @@ function QuotesPanelContent({
                     dir={dir}
                     onToggle={toggle}
                   />
-                  <th></th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((qt) => (
+                {displayQuotes.map((qt) => (
                   <tr key={qt.id}>
-                    <td>{carrierName(qt.carrierId)}{quoteReference(qt)&&<span className="quote-reference-label">Ref {quoteReference(qt)}</span>}</td>
+                    <td>{carrierName(qt.carrierId)}{selectedPolicies.includes(qt.id)&&<span className="quote-selected-policy">Client selected</span>}{quoteReference(qt)&&<span className="quote-reference-label">Ref {quoteReference(qt)}</span>}</td>
                     <td className="small">
                       {(qt.lines ?? []).filter(Boolean).join(", ") || "—"}
                     </td>
@@ -373,7 +387,23 @@ function QuotesPanelContent({
                     <td>{fmtDate(qt.effectiveDate)}</td>
                     <td><QuoteOfferExpiry quote={qt} today={today} /></td>
                     <td>
-                      <Badge {...statusBadge(QUOTE_STATUS_BADGE, qt.status)} />
+                      {isOpenQuoteStatus(qt.status) ? (
+                        <Select
+                          className="quote-status-select"
+                          aria-label="Quote status"
+                          disabled={!permissions.edit || statusSave.busy || !!binding}
+                          value={qt.status}
+                          onChange={(e) =>
+                            setStatus(qt, e.target.value as Quote["status"])
+                          }
+                        >
+                          {[...SELECTABLE_QUOTE_STATUSES]
+                            .sort((a, b) => a.localeCompare(b))
+                            .map((s) => (
+                              <option key={s}>{s}</option>
+                            ))}
+                        </Select>
+                      ) : <Badge {...statusBadge(QUOTE_STATUS_BADGE, qt.status)} />}
                     </td>
                     <td>
                       <div className="quotes-row-actions">
@@ -387,51 +417,18 @@ function QuotesPanelContent({
                         >
                           Edit
                         </Button>
-                        <Button variant="link" className="quote-action" onClick={()=>{setDeleting(qt);setDeleteError('');}}>Delete quote</Button>
+                        <Button variant="link" className="quote-action" aria-label="Delete quote" onClick={()=>{setDeleting(qt);setDeleteError('');}}>Delete</Button>
                         {isOpenQuoteStatus(qt.status) && (
                           <>
-                            <Select
-                              className="quote-status-select"
-                              aria-label="Quote status"
-                              disabled={!permissions.edit || statusSave.busy || !!binding}
-                              value={qt.status}
-                              onChange={(e) =>
-                                setStatus(qt, e.target.value as Quote["status"])
-                              }
-                            >
-                              {[...SELECTABLE_QUOTE_STATUSES]
-                                .sort((a, b) => a.localeCompare(b))
-                                .map((s) => (
-                                  <option key={s}>{s}</option>
-                                ))}
-                            </Select>{" "}
-                            <Button variant="link"
+                            {selectedPolicies.includes(qt.id)&&['QUOTED','PRESENTED'].includes(qt.status)&&<Button variant="primary" className="quote-action" disabled={!permissions.bind||!!binding} onClick={()=>setAuthorization(qt)}>Binding progress</Button>}
+                            <details className="quote-later-actions"><summary>Binding & policy</summary><p className="small muted">Requires client authorization and carrier confirmation.</p><Button variant="link"
                               className="quote-action"
                               disabled={!permissions.bind || statusSave.busy || !!binding}
                               onClick={() => setBinding(qt)}
                             >
-                              Bind
+                              Record policy
                             </Button>
-                            {["QUOTED", "PRESENTED"].includes(qt.status) &&
-                              (!qt.bindAuthorizedAt ||
-                                qt.bindAuthorizedTerms !==
-                                  authorizedQuoteTerms(qt)) && (
-                                <Button variant="link"
-                                  className="quote-action"
-                                  disabled={!permissions.bind}
-                                  onClick={() => {
-                                    setAuthorization(qt);
-                                    setClientAuthorized(false);
-                                  }}
-                                >
-                                  Request binding
-                                </Button>
-                              )}
-                            {qt.bindAuthorizedAt && (
-                              <span className="small muted quote-confirmation">
-                                Carrier confirmation pending
-                              </span>
-                            )}
+                            {!selectedPolicies.includes(qt.id)&&["QUOTED", "PRESENTED"].includes(qt.status) && <Button variant="link" className="quote-action" disabled={!permissions.bind} onClick={()=>setAuthorization(qt)}>Binding progress</Button>}</details>
                           </>
                         )}
                       </div>
@@ -444,76 +441,7 @@ function QuotesPanelContent({
         )}
 
         {deleting&&<Modal title="Delete carrier quote?" onClose={()=>{if(!deleteBusy)setDeleting(null);}} className="quote-delete-modal"><p><strong>{carriers.find(c=>c.id===deleting.carrierId)?.name??'Carrier quote'}</strong> · {fmtMoney(deleting.premium)} · {deleting.lines?.join(', ')}</p>{quoteReference(deleting)&&<p className="quote-reference-label">Ref {quoteReference(deleting)}</p>}<p>This removes the quote from the account. Quotes used in packages, proposals, binding or billing must be retained.</p>{!canDelete?<p role="status">An administrator can delete an unused quote. Your current role does not have delete permission.</p>:quoteDeletionReason(deleting)?<p role="status">{quoteDeletionReason(deleting)}</p>:<Button variant="primary" disabled={deleteBusy} onClick={()=>void deleteQuote()}>{deleteBusy?'Checking and deleting…':'Delete quote permanently'}</Button>} <Button variant="secondary" disabled={deleteBusy} onClick={()=>setDeleting(null)}>Keep quote</Button>{deleteError&&<p className="error-text" role="alert">{deleteError}</p>}</Modal>}
-        {authorization && (
-          <section
-            className="quote-flow-panel"
-            aria-label="Client bind authorization"
-          >
-            <h3>Request binding</h3>
-            <p className="quote-flow-summary">
-              {carrierName(authorization.carrierId)} ·{" "}
-              {fmtMoney(authorization.premium)} premium · Effective{" "}
-              {fmtDate(authorization.effectiveDate)}
-            </p>
-            <PolicyCharges source={authorization} />
-            {authorization.clientConditions && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{authorization.clientConditions}</p>}
-            <p className="muted small">
-              This records the client's approval of these quoted terms. Carrier
-              confirmation is still required before recording coverage as bound.
-            </p>
-            <label className="quote-authorization-check">
-              <Input
-                type="checkbox"
-                checked={clientAuthorized}
-                disabled={authorizing}
-                onChange={(e) => setClientAuthorized(e.target.checked)}
-              />{" "}
-              The client has authorized binding these terms.
-            </label>
-            <div className="form-actions quote-flow-actions">
-              <Button variant="primary"
-
-                disabled={!permissions.bind || !clientAuthorized || authorizing}
-                onClick={async () => {
-                  if (authorizationLock.current) return;
-                  authorizationLock.current = true;
-                  setAuthorizing(true);
-                  setBindError("");
-                  try {
-                    await communicationRequest(
-                      "authorizeBind",
-                      {
-                        quoteId: authorization.id,
-                        updatedAt: authorization.updatedAt,
-                        clientAuthorized,
-                      },
-                      true,
-                    );
-                    setAuthorization(null);
-                    await refresh();
-                  } catch (e) {
-                    setBindError(
-                      friendlyError(e, "Could not record authorization"),
-                    );
-                  } finally {
-                    authorizationLock.current = false;
-                    setAuthorizing(false);
-                  }
-                }}
-              >
-                Record binding authorization
-              </Button>
-              <Button variant="secondary"
-
-                disabled={authorizing}
-                onClick={() => setAuthorization(null)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </section>
-        )}
-
+        {authorization && <BindingProgress summary={[carrierName(authorization.carrierId),authorization.lines?.join(', '),fmtMoney(authorization.premium)].filter(Boolean).join(' · ')} accountId={account.id} quoteId={authorization.id} onClose={()=>setAuthorization(null)} onConfirmed={()=>{setBinding(authorization);setAuthorization(null);}}/>}
         {binding && (
           <BindForm
             key={binding.id}
@@ -524,16 +452,16 @@ function QuotesPanelContent({
               refresh();
               if (updated) onAccountChange(updated);
             }}
-            onError={setBindError}
+            error={bindError} onError={setBindError}
           />
         )}
-        {bindError && (
+        {bindError && !binding && (
           <p className="error-text quotes-feedback" role="alert">
             {bindError}
           </p>
         )}
       </section>
-      <QuotePackages accountId={account.id} quotes={quotes} carriers={carrierRows}/>
+      <QuotePackages accountId={account.id} quotes={quotes} carriers={carrierRows} onSelectedPolicies={showSelection}/>
     </div>
   );
 }
@@ -542,13 +470,17 @@ function BindForm({
   quote,
   account,
   onDone,
-  onError,
+  onError,error,
 }: {
+  error:string;
   quote: Quote;
   account: Account;
   onDone: (updatedAccount: Account | null) => void;
   onError: (msg: string) => void;
 }) {
+  const clientProof=useAsyncResource(()=>communicationRequest('bindingWorkflow',{accountId:account.id,quoteId:quote.id}),[account.id,quote.id,quote.updatedAt],{live:true});
+  const proofReady=clientProof.data?.binding?.state==='CONFIRMED'&&clientProof.data.proposals.some(p=>p.id===clientProof.data?.binding?.proposalId&&p.ready);
+
   const [policyNumber, setPolicyNumber] = useState("");
   const [premium, setPremium] = useState(quote.premium == null ? "" : String(quote.premium));
   const [agencyRate, setAgencyRate] = useState(quote.commissionPct == null ? "" : String(quote.commissionPct));
@@ -560,84 +492,69 @@ function BindForm({
    * first policy silently marked agency bill when the carrier is billing the
    * association directly is an invoice sent for money already paid.
    */
-  const [chosenBillType, setBillType] = useState<BillType | "">(quote.billType ?? "");
-  const billType = quote.clientBillingSelected === true || usesIpfs(quote) ? quote.billType ?? "" : chosenBillType;
+  const [enteredBillType, setBillType] = useState<BillType | "">(quote.billType ?? "");
   const redirected = quote.carrierBillToAgency === true;
   const ipfs = usesIpfs(quote);
-  const carrierBillType = redirected ? "DIRECT" : billType;
+  const carrierBillType = redirected ? "DIRECT" : (quote.clientBillingSelected === true || ipfs) && quote.billType ? quote.billType : enteredBillType;
   const [enteredIpfsRef, setIpfsAgreementRef] = useState("");
   const ipfsAgreementRef = quote.ipfsQuoteRef || enteredIpfsRef;
   const [ipfsConfirmation, setIpfsConfirmation] = useState("");
   const ipfsKey = JSON.stringify([quote.id, packageTerms(quote), ipfsAgreementRef.trim()]);
+  const billType = redirected ? "AGENCY" : carrierBillType;
   const hasBrokerFee = (quote.brokerFee ?? 0) > 0;
+  const separateFee = carrierFeeOnly(quote);
   const [paymentConfirmation, setPaymentConfirmation] = useState('');
   const paymentPreview = useAsyncResource(
     () => readCarrierPaymentPreview(quote.id, carrierBillType),
     [quote.id, quote.updatedAt, carrierBillType],
-    { manual: !billType || (hasBrokerFee && billType !== "AGENCY"), clearDataOnError: () => true },
+    { manual: !carrierBillType || (hasBrokerFee && !separateFee && billType !== "AGENCY"), clearDataOnError: () => true , live: true },
   );
-  const paymentKey = JSON.stringify({ billType, preview: paymentPreview.data });
+  const paymentKey = JSON.stringify({ carrierBillType, preview: paymentPreview.data });
   const paymentReady = !!paymentPreview.data && !paymentPreview.loading && !paymentPreview.error &&
-    (!paymentPreview.data.payment || paymentConfirmation === paymentKey);
+    (paymentPreview.data.setupPending || !paymentPreview.data.payment || paymentConfirmation === paymentKey);
   const [saving, setSaving] = useState(false);
   useLiveUpdateBlock(saving);
   const feeStatus = useAsyncResource(async () => {
     if (!(quote.brokerFee && quote.brokerFee > 0)) return null;
-    const response = await client.mutations.brokerFeeAction({ input: JSON.stringify({ op: "status", accountId: account.id, quoteIds: [quote.id] }) });
-    if (response.errors?.length) throw new Error(response.errors[0].message);
-    const result = (typeof response.data === "string" ? JSON.parse(response.data) : response.data) as { ok?: boolean; error?: string; fees?: BrokerFeeRecord[] };
-    if (result?.ok === false || !Array.isArray(result?.fees)) throw new Error(result?.error || "Could not load broker fee status.");
-    return result.fees.find(fee => fee.quoteId === quote.id) ?? null;
-  }, [quote.id, quote.brokerFee, account.id], { initialData: null as BrokerFeeRecord | null, errorMessage: "Could not load broker fee status", live: { protectEdits: false, intervalMs: 15_000 } });
+    const fees = await readBrokerFeeStatus(account.id, [quote.id]);
+    return fees.find(fee => fee.quoteId === quote.id) ?? null;
+  }, [quote.id, quote.brokerFee, account.id], { initialData: null as BrokerFeeStatus | null, errorMessage: "Could not load broker fee status", live: { protectEdits: false, intervalMs: 15_000 } });
   const currentFeeSigned = Boolean(feeStatus.data?.signedAt && feeStatus.data.amountCents === brokerFeeCents(quote.brokerFee) && feeStatus.data.terms === authorizedQuoteTerms(quote));
+  const feeReady = !separateFee || (!feeStatus.loading && !feeStatus.error && currentFeeSigned &&
+    feeStatus.data!.submittedCents >= feeStatus.data!.amountCents && !feeStatus.data!.refundedCents);
   const ipfsReady = !ipfs || Boolean(ipfsAgreementRef.trim() && ipfsConfirmation === ipfsKey && (!hasBrokerFee || currentFeeSigned));
   const bindLock = useRef(false);
-  const live = useMounted();
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   // A quote must carry real terms before it can become a policy.
   const blockers = [
-    quote.coverageReviewRequired === true && "review of the retained terms from the revised quote",
     quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote) && "renewed client authorization for the changed terms",
     !quote.carrierId && "a carrier",
     !(quote.premium && quote.premium > 0) && "a premium",
     !quote.effectiveDate && "an effective date",
     !quote.expirationDate && "an expiration date",
-    quote.commissionPct == null && "the exact agency commission percentage",
     !(quote.lines ?? []).filter(Boolean).length && "at least one line",
-    hasBrokerFee && quote.billType !== "AGENCY" && "agency billing for the broker fee",
+    hasBrokerFee && !separateFee && quote.billType !== "AGENCY" && "agency billing for the broker fee",
   ].filter(Boolean) as string[];
 
   async function bind() {
     // Belt and braces: the button is disabled without one, but `bind` is the
     // thing that writes the row and an unset bill type must never reach it.
-    if (!billType || (hasBrokerFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
+    if (!billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
     bindLock.current = true;
     let policyCreated = false;
     setSaving(true);
     onError("");
     try {
-      const response = await client.mutations.bindCommissionPolicy({ input: JSON.stringify({
+      const result = await bindCommissionPolicy({
         quoteId: quote.id, terms: packageTerms(quote), premium, agencyRate, billType, policyNumber,
         ...(ipfs ? { ipfsAgreementRef: ipfsAgreementRef.trim(), ipfsConfirmed: true } : {}),
         carrierTermsVersion: paymentPreview.data!.carrierTermsVersion,
         carrierArrangementId: paymentPreview.data!.payment?.id,
-      }) });
-      if (response.errors?.length) throw new Error(response.errors[0].message);
-      const result = (typeof response.data === "string" ? JSON.parse(response.data) : response.data) as { ok: boolean; error?: string; policy: Policy; account: Account };
-      if (!result?.ok || !result.policy) throw new Error(result?.error ?? "Could not bind this policy.");
-      const policy = result.policy;
+      });
       policyCreated = true;
-
-      /**
-       * 2.5 (W8) The quote's billing follows it onto the policy: invoices
-       * re-anchor by gaining the policy id (they keep quoteId — the anchor
-       * scans match either), and live loans roll through the servicing
-       * action, since clients cannot write loans. This runs AFTER the
-       * policy exists and never aborts the bind — a rollover failure must
-       * not tempt anyone to click Bind twice and mint a second policy.
-       * Each item rolls independently, so one refusal doesn't strand the
-       * rest; the Financing tab carries the retry for a stuck loan.
-       */
+      const policy = result.policy;
       const rollFailures: string[] = [];
       try {
         const quoteInvoices = ipfs ? [] : await listAllPages((nextToken) =>
@@ -719,11 +636,15 @@ function BindForm({
   }
 
   return (
+    <Modal title="Record confirmed coverage" className="binding-dialog" onClose={()=>{if(!saving)onDone(null);}}>
     <section
       className="quote-flow-panel quote-flow-panel--bind"
       aria-label="Bind quote"
     >
-      <h3>Bind quote</h3>
+      <div className="binding-summary">{quote.lines?.join(', ')} · {fmtMoney(quote.premium)} · {quote.effectiveDate}</div>
+      {error&&<p role="alert" className="error-text">{error}</p>}
+      {!proofReady && <p className="warning-text">Complete client signing and carrier confirmation in Binding progress first.</p>}
+      {clientProof.error && <p role="alert">{clientProof.error}</p>}
       <p className="small muted">
         Creates a policy
         {account.stage === "LEAD" ? " and converts this lead to a client" : ""}.
@@ -735,21 +656,23 @@ function BindForm({
             the quote details first.
           </p>
           <div className="form-actions quote-flow-actions">
-            <button className="secondary" onClick={() => onDone(null)}>
+            <Button variant="secondary"  onClick={() => onDone(null)}>
               Close
-            </button>
+            </Button>
           </div>
         </>
       ) : (
         <>
+          {quote.commissionPct == null && <p className="warning-text">Commission percentage is missing. Coverage can proceed; HR will receive an internal setup follow-up. Payroll remains on hold for affected receipts.</p>}
           <p className="small muted">Confirm the exact commissionable premium and agency percentage from the accepted quote. To change either amount, edit the quote first. Producer earnings follow receipts and the agreement saved by the Owner. Broker fees use the same producer share, separately from carrier commission.</p>
-          {(quote.brokerFee ?? 0) > 0 && <div className="small" role="status"><strong>Broker fee: {fmtMoney(quote.brokerFee)}</strong><p>{feeStatus.loading ? (ipfs ? "Checking signed disclosure…" : "Checking signed disclosure and payment…") : feeStatus.error || (!currentFeeSigned ? "Client signature is needed on the current broker fee disclosure." : ipfs ? "Disclosure signed." : feeStatus.data!.collectedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment received." : feeStatus.data!.submittedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment submitted and clearing." : "Disclosure signed · fee payment is still needed.")}</p><button className="link" disabled={feeStatus.loading || saving} onClick={() => void feeStatus.refetch()}>Refresh fee status</button></div>}
+          {separateFee && !feeReady && !feeStatus.loading && <p className="small warning-text">Open Invoices to check the separate HOA fee and disclosure before binding.</p>}
+          {(quote.brokerFee ?? 0) > 0 && <div className="small" role="status"><strong>Broker fee: {fmtMoney(quote.brokerFee)}</strong><p>{feeStatus.loading ? (ipfs ? "Checking signed disclosure…" : "Checking signed disclosure and payment…") : feeStatus.error || (!currentFeeSigned ? "Client signature is needed on the current broker fee disclosure." : ipfs ? "Disclosure signed." : feeStatus.data!.collectedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment received." : feeStatus.data!.submittedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment submitted and clearing." : "Disclosure signed · fee payment is still needed.")}</p>{feeStatus.error && <Button variant="link" disabled={feeStatus.loading || saving} onClick={() => void feeStatus.refetch()}>Retry fee status</Button>}</div>}
           <div className="form-grid">
-            <label className="field">Exact policy premium ($)<input aria-label="Exact policy premium" inputMode="decimal" value={premium} disabled={saving} onChange={e => { setPremium(e.target.value); setConfirmed(false); }} /></label>
-            <label className="field">Agency commission (%)<input aria-label="Agency commission percentage" inputMode="decimal" value={agencyRate} disabled={saving} onChange={e => { setAgencyRate(e.target.value); setConfirmed(false); }} /></label>
+            <label className="field">Exact policy premium ($)<CurrencyInput aria-label="Exact policy premium" value={premium} disabled={saving} onChange={amount => { setPremium(amount); setConfirmed(false); }} /></label>
+            <label className="field">Agency commission (%)<Input aria-label="Agency commission percentage" inputMode="decimal" value={agencyRate} disabled={saving} onChange={e => { setAgencyRate(e.target.value); setConfirmed(false); }} /></label>
             <div className="field">
               <label htmlFor="bind-bill-type">Bill type (required)</label>
-              <select
+              <Select
                 id="bind-bill-type"
                 value={carrierBillType}
                 disabled={saving || hasBrokerFee || ipfs || redirected || quote.clientBillingSelected === true}
@@ -757,20 +680,21 @@ function BindForm({
               >
                 <option value="">Choose…</option>
                 {BILL_TYPE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value} disabled={hasBrokerFee && !redirected && o.value === "DIRECT"}>
+                  <option key={o.value} value={o.value} disabled={hasBrokerFee && !separateFee && !redirected && o.value === "DIRECT"}>
                     {o.label}
                   </option>
                 ))}
-              </select>
-              {redirected ? <p className="small muted">The carrier bills HOA directly. {ipfs ? "IPFS collects from the client." : "HOA collects from the client."}</p> : hasBrokerFee && <p className="small muted">Broker fees require agency billing, as set on the accepted quote.</p>}
+              </Select>
+              {redirected ? <p className="small muted">The carrier bills HOA directly. {ipfs ? "IPFS collects from the client." : "HOA collects from the client."}</p> : separateFee ? <p className="small muted">Carrier collects the premium. HOA collects only the broker fee.</p> : hasBrokerFee && <p className="small muted">Broker fees require agency billing, as set on the accepted quote.</p>}
             </div>
             <div className="field">
               <label htmlFor="bind-policy-number">
                 Policy number (can be added later)
               </label>
-              <input
+              <Input
                 id="bind-policy-number"
                 value={policyNumber}
+                maxLength={128}
                 disabled={saving}
                 onChange={(e) => setPolicyNumber(e.target.value)}
               />
@@ -781,29 +705,29 @@ function BindForm({
               <legend>IPFS collection confirmation</legend>
               <label className="field">
                 IPFS agreement reference
-                <input value={ipfsAgreementRef} readOnly={Boolean(quote.ipfsQuoteRef)} maxLength={200}
+                <Input value={ipfsAgreementRef} readOnly={Boolean(quote.ipfsQuoteRef)} maxLength={200}
                   onChange={e => { setIpfsAgreementRef(e.target.value); setIpfsConfirmation(""); }} />
               </label>
               <label>
-                <input type="checkbox" checked={ipfsConfirmation === ipfsKey} disabled={!ipfsAgreementRef.trim()}
+                <Input type="checkbox" checked={ipfsConfirmation === ipfsKey} disabled={!ipfsAgreementRef.trim()}
                   onChange={e => setIpfsConfirmation(e.target.checked ? ipfsKey : "")} />
                 {' '}I verified the signed IPFS agreement and confirmed that IPFS received the client’s down payment.
               </label>
             </fieldset>
           )}
-          {billType === "DIRECT" && !redirected && (
+          {carrierBillType === "DIRECT" &&  !redirected && (
             <p className="small muted">
               The carrier bills the association and pays us commission
               afterwards.
             </p>
           )}
-          {billType && (
+          {carrierBillType && (
             <div className="card" aria-label="Carrier commission payment arrangement">
               {paymentPreview.loading && <p className="small muted">Loading carrier payment terms…</p>}
               {paymentPreview.error && <p role="alert">{paymentPreview.error}</p>}
               {paymentPreview.data && !paymentPreview.loading && !paymentPreview.error && (
                 <>
-                  <p><strong>{COMMISSION_BASES[paymentPreview.data.basis]}</strong></p>
+                  <p><strong>{paymentPreview.data.setupPending ? "Commission setup requires internal follow-up" : COMMISSION_BASES[paymentPreview.data.basis]}</strong></p>
                   {paymentPreview.data.payment ? (
                     <>
                       <p className="small">
@@ -814,29 +738,29 @@ function BindForm({
                         {paymentPreview.data.payment.paymentDay !== undefined && ` Payment day: ${paymentPreview.data.payment.paymentDay} (clamped to month end).`}
                       </p>
                       {paymentPreview.data.basis === 'COLLECTED' && <p className="small muted">Expected receipt amounts require collection information or an Owner-entered schedule.</p>}
-                      <label><input type="checkbox" checked={paymentConfirmation === paymentKey} disabled={saving} onChange={e => setPaymentConfirmation(e.target.checked ? paymentKey : '')} /> I reviewed the carrier commission payment arrangement.</label>
+                      <label><Input type="checkbox" checked={paymentConfirmation === paymentKey} disabled={saving} onChange={e => setPaymentConfirmation(e.target.checked ? paymentKey : '')} /> I reviewed the carrier commission payment arrangement.</label>
                     </>
                   ) : <p className="small muted">{paymentPreview.data.basis === 'UNSPECIFIED' ? 'Actual receipt tracking is enabled. Payment timing is not configured; producer earnings follow reconciled receipts.' : 'Legacy carrier terms: receipt timing is unconfirmed. An Owner can add structured terms; producer earnings continue to follow actual receipts.'}</p>}
                 </>
               )}
-              <button type="button" className="secondary" disabled={saving || paymentPreview.loading} onClick={() => { setPaymentConfirmation(''); void paymentPreview.refetch(); }}>Refresh carrier payment terms</button>
+              <Button variant="secondary" type="button"  disabled={saving || paymentPreview.loading} onClick={() => { setPaymentConfirmation(''); void paymentPreview.refetch(); }}>Refresh carrier payment terms</Button>
             </div>
           )}
-          <label><input type="checkbox" checked={confirmed} disabled={saving} onChange={e => setConfirmed(e.target.checked)} /> I confirmed the exact premium and agency commission percentage.</label>
+          <label><Input type="checkbox" checked={confirmed} disabled={saving} onChange={e => setConfirmed(e.target.checked)} /> I confirmed the premium and any recorded commission percentage.</label>
           <div className="form-actions quote-flow-actions">
-            <button
-              className="primary"
-              disabled={saving || !billType || (hasBrokerFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || !agencyRate}
+            <Button variant="primary"
+
+              disabled={saving || !billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || (quote.commissionPct != null && !agencyRate)}
               onClick={bind}
             >
               {saving ? "Binding…" : "Confirm bind"}
-            </button>
-            <button className="secondary" disabled={saving} onClick={() => onDone(null)}>
+            </Button>
+            <Button variant="secondary"  disabled={saving} onClick={() => onDone(null)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </>
       )}
-    </section>
+    </section></Modal>
   );
 }

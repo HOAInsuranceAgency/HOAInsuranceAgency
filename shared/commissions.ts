@@ -254,7 +254,14 @@ export interface CommissionBatch {
     amountCents: number;
   }[];
 }
+/** Owner-only setup facts from the original bind. This is never an earnings row. */
+export interface PendingPolicySetup {
+  id: string; accountName: string; policyNumber: string; producerId: string; producerName?: string;
+  effectiveDate: string; expirationDate: string; boundOn:string; transaction: 'NEW'|'RENEWAL';
+  premiumCents: number; agencyRateUnits?:number; issues:string[];
+}
 export interface CommissionOverview {
+  pendingSetups?: PendingPolicySetup[];
   isTest?: boolean;
   /** Owner-only saved account settings; never part of an employee projection. */
   accounts?: CommissionAccount[];

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { Asset } from "aws-cdk-lib/aws-s3-assets";
 import { Stack, CfnResource, AssetStaging } from "aws-cdk-lib";
 import { CfnFunctionConfiguration, type CfnResolver } from "aws-cdk-lib/aws-appsync";
-import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
+import { Effect, Policy, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { grantAccountTableReads } from "./account-access-policies";
 import type { Table } from "aws-cdk-lib/aws-dynamodb";
 import type { backend as Backend } from "./backend";
@@ -52,6 +52,22 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     }
   }
   backend.commissions.addEnvironment("COMMISSION_POLICY_ACCOUNT_INDEX", indexes["Policy.accountId"]);
+  // Read only the records needed to suppress already completed handoff reminders.
+  const reminders=backend.salesWorkflowReminders;
+  const policyArn=Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables.Policy});
+  reminders.addEnvironment('HANDOFF_POLICY_TABLE',tables.Policy);
+  const reminderIndexes=([['INVOICE','Invoice','Invoice.accountId'],['LINE','InvoiceLine','InvoiceLine.invoiceId']] as const).map(([name,model,key])=>{
+    const index=indexes[key];
+    if(!index)throw new Error('Missing reminder relation index '+key);
+    reminders.addEnvironment('HANDOFF_'+name+'_INDEX',index);
+    reminders.addEnvironment('HANDOFF_'+name+'_TABLE',tables[model]);
+    return Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables[model]})+'/index/'+index;
+  });
+  const reminderReads=new Policy(backend.createStack('HandoffReminderPermissions'),'HandoffReminderReads',{statements:[
+    new PolicyStatement({actions:['dynamodb:GetItem'],resources:[policyArn]}),
+    new PolicyStatement({actions:['dynamodb:Query'],resources:reminderIndexes}),
+  ]});
+  reminderReads.attachToRole(reminders.resources.lambda.role!);
   const billingIndexes = ['Invoice.accountId', 'PfLoan.accountId'];
   backend.commissions.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(([...billingIndexes, 'InvoiceLine.invoiceId'] as const).map(key => [key, indexes[key]]))));
   const lineArn = Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables.InvoiceLine});

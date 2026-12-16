@@ -36,8 +36,11 @@ it('limits payroll worker writes to delivery/audit while allowing archived PDFs 
   const grants=(Object.values(sourceTemplate.Resources).find((r:any)=>r.Type==='AWS::IAM::ManagedPolicy') as any).Properties;
   expect(grants.Roles).toHaveLength(1);
   const sourceStatements=grants.PolicyDocument.Statement;
-  expect(sourceStatements).toHaveLength(6);
-  expect(sourceStatements.filter((s:any)=>s.Action.includes('dynamodb:PutItem'))).toHaveLength(3);
+  expect(sourceStatements).toHaveLength(7);
+  const taskWrite = sourceStatements.find((s:any)=>s.Condition?.['ForAllValues:StringLike']?.['dynamodb:LeadingKeys']?.includes('handoff:*'));
+  expect(taskWrite.Action).toBe('dynamodb:PutItem');
+  expect(taskWrite.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys']).toEqual(['handoff:*','policy-number:*']);
+  expect(sourceStatements.filter((s:any)=>s.Action.includes('dynamodb:PutItem'))).toHaveLength(4);
   expect(sourceStatements.some((s:any)=>s.Action==='dynamodb:Query')).toBe(true);
   expect(JSON.stringify(sourceStatements)).not.toContain('dynamodb:DeleteItem');
 }, 30_000);

@@ -1,14 +1,15 @@
-import { publicCoverageDetails } from '../../../../shared/coverageDetails';
 import { ipfsOfferGroups } from '../../../../shared/ipfsAgreementAllocation';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
+import { formatUsdDollars, formatUsdCents } from '../../../../shared/money';
 import type { Schema } from '../../data/resource';
 import { isBusinessDeliveryFile, type BusinessDeliverySelection, type PublicProposalQuote } from '../../../../shared/frontBusinessDelivery';
 import { packageAssessment, packageTerms, type CommercialPlan } from '../../../../shared/quotePackages';
-import { agencyDay } from '../../../../shared/leadActionGuidance';
+import { agencyDay } from "../../../../shared/agencyTime";
 import { dataClient } from './data';
 import { canonical, check, get, hash, type Row, type Write } from './store';
-import { brokerFeeCents } from '../../../../shared/brokerFees';
-import { normalizePassThroughCharges, passThroughTotalCents } from '../../../../shared/passThroughCharges';
+import { clientChargeBreakdown, clientChargeTotals } from '../../../../shared/clientCharges';
+import { publicCoverageDetails } from '../../../../shared/coverageDetails';
+import { normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
 
 export function businessValidation(message: string) { return Object.assign(new Error(message), { code: 'BUSINESS_DRAFT_NOT_DISPATCHED' }); }
 export type Quote = Schema['Quote']['type'];
@@ -46,7 +47,15 @@ function version(model: SourceVersion['model'], record: { id: string; updatedAt:
 const publicFields = ['perOccurrenceDeductible', 'perUnitDeductible', 'blanketLimit', 'coinsurancePct', 'replacementCostType', 'glEachOccurrence', 'glDamageToRentedPremises', 'glMedicalExpense', 'glPersonalAdvInjury', 'glGeneralAggregate', 'glProductsCompletedOps', 'glClaimsMade', 'glAggregateAppliesTo', 'minimumEarnedPremiumPct'] as const;
 // Include private review inputs only in the server-side terms comparison, never
 // in public output. Fetching a partial review input would invalidate its fence.
-const quoteSourceFields = ['id', 'accountId', 'carrierId', 'status', 'premium', 'brokerFee', 'ipfsRegisteredPolicyId', 'ipfsAmountFinanced', 'ipfsPriorBrokerFees', 'ipfsQuoteRef', 'clientBillingSelected', 'carrierBillToAgency', 'passThroughCharges', 'clientConditions', 'billType', 'commissionPct', 'lines', 'effectiveDate', 'expirationDate', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'coverageDetails', 'coverageReviewRequired', 'updatedAt', ...publicFields] as const;
+export const quoteSourceFields = ['id', 'accountId', 'carrierId', 'status', 'premium', 'brokerFee', 'ipfsRegisteredPolicyId', 'ipfsAmountFinanced', 'ipfsPriorBrokerFees', 'ipfsQuoteRef', 'clientBillingSelected', 'carrierBillToAgency', 'passThroughCharges', 'clientConditions', 'coverageDetails', 'coverageReviewRequired', 'billType', 'commissionPct', 'lines', 'effectiveDate', 'expirationDate', 'offerExpiresAt', 'renewalPolicyId', 'notes', 'updatedAt', ...publicFields] as const;
+export function projectProposalQuote(q: Pick<Quote, typeof quoteSourceFields[number]>, carrierName: string): PublicProposalQuote {
+  return { id: q.id, carrierName: carrierName, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, ...(q.clientBillingSelected && q.billType === 'DIRECT' && q.brokerFee ? {clientBillingSelected:true} : {}), lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
+        ...(q.ipfsAmountFinanced != null ? { ipfsAmountFinanced: q.ipfsAmountFinanced } : {}),
+        ...(q.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: q.ipfsPriorBrokerFees } : {}),
+        passThroughCharges: normalizePassThroughCharges(q.passThroughCharges), clientConditions: q.clientConditions,
+        coverageDetails: publicCoverageDetails(q.coverageDetails),
+        ...Object.fromEntries(publicFields.map(field => [field, q[field] ?? null])) };
+}
 async function sourceReads<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   // Bounded batches retain input order regardless of request completion order.
@@ -94,22 +103,18 @@ export async function loadDeliverySource(input: BusinessDeliverySelection): Prom
       versions.push(version('QUOTE', q), version('CARRIER', carrier));
       quoteTerms[q.id] = packageTerms(q);
       if (q.ipfsQuoteRef) ipfsQuoteRefs[q.id] = q.ipfsQuoteRef;
-      const publicQuote: PublicProposalQuote = { coverageDetails: publicCoverageDetails(q.coverageDetails), id: q.id, carrierName: carrier.name, premium: q.premium!, brokerFee: q.brokerFee ?? 0, billType: q.billType, lines: q.lines!.filter((line): line is string => !!line), effectiveDate: q.effectiveDate!, expirationDate: q.expirationDate!, offerExpiresAt: q.offerExpiresAt,
-        ...(q.ipfsAmountFinanced != null ? { ipfsAmountFinanced: q.ipfsAmountFinanced } : {}),
-        ...(q.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: q.ipfsPriorBrokerFees } : {}),
-        passThroughCharges: normalizePassThroughCharges(q.passThroughCharges), clientConditions: q.clientConditions,
-        ...Object.fromEntries(publicFields.map(field => [field, q[field] ?? null])) };
+      const publicQuote = projectProposalQuote(q, carrier.name);
       quotes.push(publicQuote);
-      facts.push(`Carrier: ${publicQuote.carrierName}`, `Coverage: ${publicQuote.lines.join(', ')}`, `Premium: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(publicQuote.premium)}`, `Term: ${publicQuote.effectiveDate} to ${publicQuote.expirationDate}`);
-      for (const charge of publicQuote.passThroughCharges!) facts.push(`${charge.description}: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(charge.amountCents / 100)}`);
-      if (brokerFeeCents(publicQuote.brokerFee)) facts.push(`HOA broker fee: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(publicQuote.brokerFee!)}`);
+      facts.push(`Carrier: ${publicQuote.carrierName}`, `Coverage: ${publicQuote.lines.join(', ')}`, `Premium: ${formatUsdDollars(publicQuote.premium)}`, `Term: ${publicQuote.effectiveDate} to ${publicQuote.expirationDate}`);
+      for (const charge of publicQuote.passThroughCharges!) facts.push(`${charge.description}: ${formatUsdCents(charge.amountCents)}`);
+      const charges = clientChargeBreakdown(publicQuote);
+      if (charges.brokerFeeCents) facts.push(`HOA broker fee: ${formatUsdCents(charges.brokerFeeCents)}`);
       facts.push(quotePaymentInstructions(publicQuote));
     }
-    const totalFees = quotes.reduce((sum, quote) => sum + brokerFeeCents(quote.brokerFee), 0);
-    const passThroughCents = quotes.reduce((sum, quote) => sum + passThroughTotalCents(quote.passThroughCharges), 0);
-    if (passThroughCents) facts.push(`Supplier fees and taxes: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(passThroughCents / 100)}`);
-    if (totalFees) facts.push(`Total HOA broker fees: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalFees / 100)}`);
-    facts.push(`Total quoted policy cost: ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(quotes.reduce((sum, quote) => sum + Math.round(quote.premium * 100), totalFees + passThroughCents) / 100)}`);
+    const totals = clientChargeTotals(quotes);
+    if (totals.passThroughCents) facts.push(`Supplier fees and taxes: ${formatUsdCents(totals.passThroughCents)}`);
+    if (totals.brokerFeeCents) facts.push(`Total HOA broker fees: ${formatUsdCents(totals.brokerFeeCents)}`);
+    facts.push(`Total quoted policy cost: ${formatUsdCents(totals.clientTotalCents)}`);
   } else if (input.kind === 'CERTIFICATE') {
     const result = await client.models.Certificate.get({ id: input.recordId }), cert = result.data;
     if (result.errors?.length || !cert || cert.accountId !== input.accountId || cert.s3Key !== `certificates/${input.accountId}/${cert.id}.pdf`) throw businessValidation('Generate a certificate on this account before preparing it');

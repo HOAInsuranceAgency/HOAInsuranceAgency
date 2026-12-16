@@ -72,6 +72,14 @@
   outline-offset: -1px;
 }
 
+.ui-select[aria-invalid="true"]:not(:disabled),
+.ui-input[data-ui-appearance='field'][aria-invalid="true"]:not(:disabled):not(:read-only),
+.ui-textarea[aria-invalid="true"]:not(:disabled):not(:read-only) {
+  border-color: var(--danger, #b42318);
+  background-color: #fff7f6;
+  box-shadow: 0 0 0 1px #b4231833;
+}
+
 .ui-input[data-ui-appearance='field']:disabled,
 .ui-select:disabled,
 .ui-textarea:disabled {
@@ -97,3 +105,13 @@
     background-image: none;
   }
 }
+
+.ui-input.ui-document-picker[type=file]::file-selector-button {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--navy);
+  cursor: pointer;
+}
+.ui-input.ui-document-picker[type=file]:disabled::file-selector-button {cursor:default}

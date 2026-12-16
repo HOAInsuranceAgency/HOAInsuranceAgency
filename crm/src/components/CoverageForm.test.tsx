@@ -1,15 +1,119 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
-vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Policy: { update: h.update, list: async () => ({ data: [] }) }, Quote: { create: h.create, update: h.update } } }) }));
+const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), policies: vi.fn(), buildings: vi.fn() }));
+vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Building: {list:h.buildings}, Policy: { update: h.update, list: h.policies }, Quote: { create: h.create, update: h.update } } }) }));
 import CoverageForm from "./CoverageForm";
-beforeEach(() => { h.create.mockReset(); h.update.mockReset(); });
+beforeEach(() => { h.create.mockReset(); h.update.mockReset(); h.policies.mockReset().mockResolvedValue({ data: [] }); h.buildings.mockReset().mockResolvedValue({data:[]}); });
+
+it('retains edits across workspace sections and saves all sections together',async()=>{
+ h.create.mockResolvedValue({data:{}});
+ render(<CoverageForm compactHeader kind="quote" accountId="a" carriers={[]} existing={null} onSaved={()=>{}} onCancel={()=>{}}/>);
+ fireEvent.click(screen.getByLabelText('D&O',{exact:true}));
+ expect(screen.queryByRole('tab',{name:'Buildings & blankets'})).toBeNull();
+ fireEvent.click(screen.getByRole('tab',{name:'Pricing & billing'}));
+ fireEvent.change(screen.getByLabelText('Premium ($)'),{target:{value:'2400'}});
+ fireEvent.click(screen.getByRole('tab',{name:'Coverage terms'}));
+ fireEvent.change(screen.getByLabelText('D&O limit'),{target:{value:'$1,000,000'}});
+ fireEvent.click(screen.getByRole('tab',{name:'Internal'}));
+ fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'Keep this private'}});
+ fireEvent.click(screen.getByRole('tab',{name:'Pricing & billing'}));
+ expect(screen.getByLabelText('Premium ($)')).toHaveValue('$2,400');
+ expect(screen.queryByLabelText('Notes')).toBeNull();
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
+ expect(h.create).toHaveBeenCalledWith(expect.objectContaining({premium:2400,notes:'Keep this private'}));
+ expect(JSON.parse(h.create.mock.calls[0][0].coverageDetails).terms.directors.limit).toBe('$1,000,000');
+});
+
+it('routes invalid pricing back to its section without losing edits in other sections',()=>{
+ render(<CoverageForm compactHeader kind="quote" accountId="a" carriers={[]} existing={null} onSaved={()=>{}} onCancel={()=>{}}/>);
+ fireEvent.click(screen.getByRole('tab',{name:'Pricing & billing'}));
+ fireEvent.change(screen.getByLabelText('HOA broker fee ($)'),{target:{value:'500.123'}});
+ fireEvent.click(screen.getByRole('tab',{name:'Internal'}));
+ fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'Keep this draft'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save quote'}));
+ expect(screen.getByRole('tab',{name:'Pricing & billing'})).toHaveAttribute('aria-selected','true');
+ expect(screen.getByRole('alert')).toHaveTextContent(/at most two decimal places/);
+ expect(h.create).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('tab',{name:'Internal'}));
+ expect(screen.getByLabelText('Notes')).toHaveValue('Keep this draft');
+});
+
+it('opens incomplete building terms when a quoted offer cannot be saved',async()=>{
+ const building={buildingId:'b',buildingVersion:'v1',label:'Building A',address:'1 Maple Drive',blanketId:'',limit:'',deductible:'',windHail:''};
+ h.buildings.mockResolvedValue({data:[{id:'b',accountId:'a',updatedAt:'v1',label:'Building A',streetAddress:'1 Maple Drive'}]});
+ const existing={id:'q',lines:['Property'],status:'QUOTED',coverageDetails:JSON.stringify({propertySchedule:{reviewed:true,source:'',page:null,blankets:[],buildings:[building]}})} as import('../lib/client').Quote;
+ render(<CoverageForm compactHeader kind="quote" accountId="a" carriers={[]} existing={existing} onSaved={()=>{}} onCancel={()=>{}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+ expect(screen.getByRole('tab',{name:'Buildings & blankets'})).toHaveAttribute('aria-selected','true');
+ expect(await screen.findByLabelText(/Quoted limit for Building A/)).toHaveAttribute('aria-invalid','true');
+ expect(h.update).not.toHaveBeenCalled();
+});
+
+it('shows D&O fields only when selected and saves their reviewed values', async () => {
+  h.create.mockResolvedValue({ data: {} });
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  expect(screen.queryByLabelText('D&O limit')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Each occurrence ($)')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('D&O', { exact: true }));
+  fireEvent.change(screen.getByLabelText('D&O limit'), { target: { value: '$1,000,000' } });
+  expect(screen.queryByLabelText('Blanket limit ($)')).not.toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save quote' })));
+  expect(JSON.parse(h.create.mock.calls[0][0].coverageDetails).terms.directors.limit).toBe('$1,000,000');
+});
+
+it('requires retained revision terms to be reviewed before marking the offer quoted', async () => {
+  h.update.mockResolvedValue({ data: {} });
+  const existing = { id: 'revised', status: 'DRAFT', billType: 'AGENCY', coverageReviewRequired: true } as import('../lib/client').Quote;
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={existing} onSaved={() => {}} onCancel={() => {}} />);
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'QUOTED' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(h.update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('I reviewed the retained terms against the revised offer.'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
+  expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'QUOTED', coverageReviewRequired: false }));
+});
+
+it('associates quote controls and their explanatory text with the visible field labels', () => {
+  const view = render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  for (const name of ['Carrier', 'Status', 'Commission % (baked into premium)', 'Effective date', 'Expiration date', 'Notes']) {
+    expect(screen.getByLabelText(name)).toBeInTheDocument();
+  }
+  expect(screen.getByLabelText('Premium ($)')).toHaveAccessibleDescription('Client premium before fees and taxes. Actual carrier or wholesaler remittance is recorded separately on the invoice.');
+  expect(screen.getByLabelText('HOA broker fee ($)')).toBeInTheDocument();
+  for (const label of view.container.querySelectorAll<HTMLLabelElement>('label[for]')) expect(label.control).not.toBeNull();
+});
+
+it('keeps the renewal date shortcut and existing manual dates through labeled controls', async () => {
+  h.policies.mockResolvedValue({ data: [{ id: 'prior', policyNumber: 'PREVIOUS', expirationDate: '2027-02-01' }] });
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  const renewal = await screen.findByLabelText('Renewal of');
+  fireEvent.change(renewal, { target: { value: 'prior' } });
+  const effective = screen.getByLabelText('Effective date');
+  expect(effective).toHaveValue('2027-02-01');
+  fireEvent.change(effective, { target: { value: '2027-03-01' } });
+  fireEvent.change(renewal, { target: { value: '' } });
+  fireEvent.change(renewal, { target: { value: 'prior' } });
+  expect(effective).toHaveValue('2027-03-01');
+});
+
+it('keeps a surviving charge input and its explicit ID when another row is removed', () => {
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Add supplier charge or tax' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add supplier charge or tax' }));
+  const amount = screen.getByLabelText('Charge 2 amount');
+  const id = amount.id;
+  fireEvent.change(amount, { target: { value: '12.50' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove charge 1' }));
+  expect(screen.getByLabelText('Charge 1 amount')).toBe(amount);
+  expect(amount.id).toBe(id);
+  expect(amount).toHaveValue('$12.50');
+});
 
 it('starts new quotes at zero broker fee and validates cents before saving', async () => {
   h.create.mockResolvedValue({ data: {} });
   render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
   const fee = screen.getByLabelText('HOA broker fee ($)');
-  expect(fee).toHaveValue('0');
+  expect(fee).toHaveValue('$0');
   fireEvent.change(fee, { target: { value: '500.123' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save quote' }));
   expect(h.create).not.toHaveBeenCalled();
@@ -64,6 +168,7 @@ it('routes tracked policy number corrections to the synchronized commission work
     existing={{ id: 'p', policyNumber: 'OLD-1', commissionSnapshotId: 'p' } as import('../lib/client').Policy}
     onSaved={saved} onCancel={() => {}} />);
   expect(screen.getByLabelText('Policy number')).toBeDisabled();
+  expect(screen.getByLabelText('Policy number')).toHaveAccessibleDescription('The Owner can update this number in Commissions to keep policy and payroll records consistent.');
   expect(screen.getByRole('link', { name: 'Commissions' })).toHaveAttribute('href', '/commissions');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalled();
@@ -112,6 +217,25 @@ it('preserves absent structured charges on ordinary legacy quote edits', async (
   expect(h.update.mock.calls[0][0]).not.toHaveProperty('passThroughCharges');
 });
 
+it('keeps unfinished charge rows editable and previews amounts before their labels are complete', () => {
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  fireEvent.change(screen.getByLabelText('Premium ($)'), { target: { value: '19.99' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add supplier charge or tax' }));
+  expect(screen.getByText('Client policy total: $19.99')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Charge 1 amount'), { target: { value: '.' } });
+  expect(screen.getByLabelText('Charge 1 amount')).toHaveValue('.');
+  expect(screen.getByText('Client policy total: —')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Charge 1 amount'), { target: { value: '.01' } });
+  expect(screen.getByLabelText('Charge 1 description')).toHaveValue('');
+  expect(screen.getByText('Client policy total: $20.00')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Charge 1 amount'), { target: { value: '1.001' } });
+  expect(screen.getByText('Client policy total: —')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Charge 1 amount'), { target: { value: '1.00' } });
+  expect(screen.getByText('Client policy total: $20.99')).toBeVisible();
+  expect(h.create).not.toHaveBeenCalled();
+});
+
 it('shows the IPFS split without adding either portion to quoted cost', async () => {
   h.create.mockResolvedValue({ data: {} });
   render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
@@ -120,6 +244,7 @@ it('shows the IPFS split without adding either portion to quoted cost', async ()
   fireEvent.change(screen.getByLabelText('HOA broker fee ($)'), { target: { value: '3500' } });
   expect(screen.getByLabelText('Client pays')).toHaveValue('IPFS');
   expect(screen.getByText(/Broker fee: \$3,000.00 financed · \$500.00 in down payment/)).toBeVisible();
+  expect(screen.getByText('Client policy total: $3,500.00')).toBeVisible();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save quote' })));
   expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ brokerFee: 3500, ipfsAmountFinanced: 10000, billType: 'AGENCY' }));
 });
@@ -136,59 +261,41 @@ it('requires closure evidence before replacing a saved IPFS collection with an H
   expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ ipfsAmountFinanced: null, ipfsReleaseReference: 'Closed TEST-123' }));
 });
 
-it('prefills the shortlisted carrier for a new quote and preserves existing quotes', async () => {
-  const carriers=[{id:'shortlisted',name:'Selected carrier',standardCommissionPct:15},{id:'existing',name:'Existing carrier'}] as Parameters<typeof CoverageForm>[0]['carriers'];
-  h.create.mockResolvedValue({data:{id:'new'}});
-  const view=render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={null} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
-  expect(screen.getByLabelText('Carrier')).toHaveValue('shortlisted');
-  expect(screen.getByLabelText('Commission % (baked into premium)')).toHaveValue('15%');
-  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
-  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({accountId:'a',carrierId:'shortlisted',commissionPct:15}));
-  view.unmount();
-  render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={{id:'q',carrierId:'existing'} as Parameters<typeof CoverageForm>[0]['existing']} initialCarrierId="shortlisted" onSaved={()=>{}} onCancel={()=>{}} />);
-  expect(screen.getByLabelText('Carrier')).toHaveValue('existing');
+it('routes pending-commission policy numbers through the handoff without offering a bypass',async()=>{
+ h.update.mockResolvedValue({data:{id:'p'}});
+ const existing={id:'p',accountId:'a',status:'ACTIVE',policyNumber:'BINDER'} as import('../lib/client').Policy;
+ render(<CoverageForm kind="policy" accountId="a" carriers={[]} existing={existing} managedPolicyNumber onSaved={()=>{}} onCancel={()=>{}}/>);
+ expect(screen.getByLabelText('Policy number')).toBeDisabled();expect(screen.getByText('Propose final policy number')).toBeVisible();
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save changes'})));
+ expect(h.update).toHaveBeenCalled();expect(h.update.mock.calls[0][0]).not.toHaveProperty('policyNumber');
 });
 
-it.each([null, 0, 12])('preserves existing commission %s with a shortlist prefill', async (commissionPct) => {
-  h.update.mockResolvedValue({data:{}});
-  const carriers=[{id:'market',name:'Market',standardCommissionPct:15}] as Parameters<typeof CoverageForm>[0]['carriers'];
-  render(<CoverageForm kind="quote" accountId="a" carriers={carriers} existing={{id:'q',carrierId:'market',commissionPct} as Parameters<typeof CoverageForm>[0]['existing']} initialCarrierId="market" onSaved={()=>{}} onCancel={()=>{}}/>);
-  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save changes'})));
-  expect(h.update).toHaveBeenCalledWith(expect.objectContaining({commissionPct}));
+it.each([null,false,true])('keeps the reviewed liability basis on draft edits (%s)',async glClaimsMade=>{
+ h.update.mockResolvedValue({data:{}});
+ const glAggregateAppliesTo=glClaimsMade==null?null:'LOCATION';
+ const quote={id:'gl',accountId:'a',status:'DRAFT',lines:['General Liability'],premium:3100,glEachOccurrence:2000000,glClaimsMade,glAggregateAppliesTo} as import('../lib/client').Quote;
+ render(<CoverageForm compactHeader kind="quote" accountId="a" carriers={[]} existing={quote} onSaved={()=>{}} onCancel={()=>{}}/>);
+ fireEvent.click(screen.getByRole('tab',{name:'Coverage terms'}));
+ expect(screen.getByLabelText('GL coverage form')).toHaveValue(glClaimsMade==null?'':String(glClaimsMade));
+ expect(screen.getByLabelText('Aggregate applies per')).toHaveValue(glAggregateAppliesTo??'');
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save changes'})));
+ expect(h.update).toHaveBeenCalledWith(expect.objectContaining({glClaimsMade,glAggregateAppliesTo,glEachOccurrence:2000000}));
 });
-it.each([false,true])('handles a delayed carrier default without overwriting a manual rate (%s)', async (manual) => {
+
+it('directs a quoted offer to the missing client payment route',async()=>{
+ render(<CoverageForm compactHeader kind="quote" accountId="a" carriers={[]} existing={null} onSaved={()=>{}} onCancel={()=>{}}/>);
+ fireEvent.change(screen.getByLabelText('Status'),{target:{value:'QUOTED'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save quote'}));
+ expect(await screen.findByLabelText('Client pays')).toHaveAttribute('aria-invalid','true');
+ expect(h.create).not.toHaveBeenCalled();
+});
+
+it('allows a reviewed split between carrier premium and a separate HOA fee',async()=>{
   h.create.mockResolvedValue({data:{}});
-  const props={kind:'quote' as const,accountId:'a',existing:null,initialCarrierId:'market',onSaved:()=>{},onCancel:()=>{}};
-  const view=render(<CoverageForm {...props} carriers={[]}/>);
-  fireEvent.change(screen.getByLabelText('Premium ($)'),{target:{value:'1000'}});
-  if(manual) fireEvent.change(screen.getByLabelText('Commission % (baked into premium)'),{target:{value:'7'}});
-  const carriers=[{id:'market',name:'Market',standardCommissionPct:15}] as Parameters<typeof CoverageForm>[0]['carriers'];
-  view.rerender(<CoverageForm {...props} carriers={carriers}/>);
-  expect(screen.getByLabelText('Commission % (baked into premium)')).toHaveValue(manual?'7%':'15%');
+  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={()=>{}} onCancel={()=>{}} />);
+  fireEvent.change(screen.getByLabelText('HOA broker fee ($)'),{target:{value:'175'}});
+  fireEvent.change(screen.getByLabelText('Client pays'),{target:{value:'FEE_ONLY'}});
+  expect(screen.getByText(/Invoice only the HOA broker fee/)).toBeVisible();
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));
-  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({carrierId:'market',commissionPct:manual?7:15,premium:1000}));
-});
-
-it('shows D&O fields only when selected and saves their reviewed values', async () => {
-  h.create.mockResolvedValue({ data: {} });
-  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
-  expect(screen.queryByLabelText('D&O limit')).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('Each occurrence ($)')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText('D&O', { exact: true }));
-  fireEvent.change(screen.getByLabelText('D&O limit'), { target: { value: '$1,000,000' } });
-  expect(screen.queryByLabelText('Blanket limit ($)')).not.toBeInTheDocument();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save quote' })));
-  expect(JSON.parse(h.create.mock.calls[0][0].coverageDetails).terms.directors.limit).toBe('$1,000,000');
-});
-
-it('requires retained revision terms to be reviewed before marking the offer quoted', async () => {
-  h.update.mockResolvedValue({ data: {} });
-  const existing = { id: 'revised', status: 'DRAFT', coverageReviewRequired: true } as import('../lib/client').Quote;
-  render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={existing} onSaved={() => {}} onCancel={() => {}} />);
-  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'QUOTED' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  expect(h.update).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByLabelText('I reviewed the retained terms against the revised offer.'));
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
-  expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'QUOTED', coverageReviewRequired: false }));
+  expect(h.create).toHaveBeenCalledWith(expect.objectContaining({brokerFee:175,billType:'DIRECT',clientBillingSelected:true}));
 });

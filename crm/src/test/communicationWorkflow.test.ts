@@ -2684,14 +2684,15 @@ describe("native Front quote presentation", () => {
 });
 
 describe('routing repair and underlying business requirements', () => {
-  it('preserves explicit client authorization and policy evidence without creating bind tasks', async () => {
+  it('rejects legacy staff attestation while preserving policy and communication evidence', async () => {
     await lead();
     h.records.set('Quote:q1',{id:'q1',accountId:'a1',carrierId:'c1',status:'PRESENTED',premium:1200,lines:['Property'],effectiveDate:'2026-12-01',expirationDate:'2027-12-01',createdAt:NOW,updatedAt:NOW});
     const { handler } = await import('../../amplify/functions/communications/handler');
     const request = (clientAuthorized:boolean) => handler({arguments:{operation:'authorizeBind',input:{quoteId:'q1',updatedAt:NOW,clientAuthorized}},identity:{sub:'brian',groups:[]} as never});
     expect(await request(false)).toMatchObject({ok:false});
-    expect(await request(true)).toMatchObject({ok:true}); expect(await request(true)).toMatchObject({ok:true});
-    expect(h.records.get('Quote:q1')).toMatchObject({status:'PRESENTED',bindAuthorizedBy:'brian',bindAuthorizedAt:NOW});
+    expect(await request(true)).toMatchObject({ok:false});
+    expect(h.records.get('Quote:q1')).toMatchObject({status:'PRESENTED'});
+    expect(h.records.get('Quote:q1')?.bindAuthorizedAt).toBeUndefined();
     const { reconcileAccountWork } = await import('../../amplify/functions/communications/coverage');
     const account={id:'a1',name:'Willow HOA',stage:'LEAD',createdAt:NOW,updatedAt:NOW};
     await reconcileAccountWork(account);
