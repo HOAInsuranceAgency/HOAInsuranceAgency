@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { STAGING_BUSINESS_RECIPIENTS, STAGING_LOGIN_RECIPIENTS } from "./staging-recipients";
+import { stagingRecipients } from "./staging-recipients";
 import type { SendEmailCommandInput } from "@aws-sdk/client-sesv2";
 
 export type MailKind = "login" | "invite" | "invoice" | "report" | "accounting" | "test";
@@ -80,7 +80,9 @@ export function assertDestination(kind: MailKind, body: Payload, env = process.e
   if (!senders.includes(email(body.from))) throw new Error("Transactional sender is not configured for this destination.");
   const recipients = [...body.to, ...(body.cc ?? []), ...(body.bcc ?? [])];
   if (stage) {
-    const allowed = kind === "login" ? STAGING_LOGIN_RECIPIENTS : STAGING_BUSINESS_RECIPIENTS;
+    const proposalSender = env.HOA_STAGING_PROPOSAL_MAIL;
+    const allowed = stagingRecipients(kind, proposalSender);
+    if (proposalSender !== undefined && (body.to.length !== 1 || body.cc?.length || body.bcc?.length)) throw new Error("Staging signing emails require one recipient and no copies.");
     if (recipients.some(a => !allowed.includes(a))) throw new Error("Staging email recipient is not approved for this message type.");
     if (kind === "login" && (body.to.length !== 1 || body.cc?.length || body.bcc?.length)) throw new Error("Staging sign-in links require one recipient and no copies.");
   }

@@ -55,6 +55,57 @@ describe("per-environment SES transport", () => {
   });
 });
 
+describe("staging proposal mail", () => {
+  beforeEach(() => {
+    vi.stubEnv("HOA_MIGRATION_BRANCH", "codex-hoa-staging-migration");
+    vi.stubEnv("HOA_SES_CONFIGURATION_SET", "hoa-transactional-staging");
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "amplify-d1nuh9rw1hcuxo-st-proposalclientlambda");
+    vi.stubEnv("HOA_STAGING_PROPOSAL_MAIL", "proposalClient");
+  });
+  for (const [sender, kind] of [["communications", "invite"], ["proposalClient", "login"], ["proposalClient", "invite"]] as const) {
+    it.each(["ethanroden@getgim.com", "holly@protectmyhoa.com", "jake@getgim.com"])(sender + " delivers a single " + kind + " to %s", async recipient => {
+      vi.stubEnv("HOA_STAGING_PROPOSAL_MAIL", sender);
+      const h = harness();
+      const attachments = kind === "invite" ? [{ filename: "proposal.pdf", contentType: "application/pdf", content: Buffer.from("sample") }] : [];
+      await new TransactionalMailClient(kind, h.deps).send(command(recipient), { attachments });
+      expect(h.sesMock).toHaveBeenCalledOnce();
+      const input = h.sesMock.mock.calls[0][0].input;
+      expect(input.Destination).toEqual({ ToAddresses: [recipient] });
+      expect(input.EmailTags).toContainEqual({ Name: "HOAProposalSender", Value: sender });
+      if (kind === "invite") expect(input.Content?.Simple?.Attachments?.[0].FileName).toBe("proposal.pdf");
+    });
+  }
+  it.each(["invoice", "report", "accounting", "test"] as const)("never extends signing to %s", async kind => {
+    const h = harness();
+    await expect(new TransactionalMailClient(kind, h.deps).send(command("holly@protectmyhoa.com"))).rejects.toThrow("Staging");
+    expect(h.database.send).not.toHaveBeenCalled();
+  });
+  it.each(["login", "invite"] as const)("blocks outsiders, staff-only recipients, copied %s and held senders", async kind => {
+    const h = harness();
+    const client = new TransactionalMailClient(kind, h.deps);
+    for (const address of ["outside@example.com", "brian@protectmyhoa.com", "other@protectmyhoa.com"]) {
+      await expect(client.send(command(address))).rejects.toThrow("Staging");
+    }
+    for (const field of ["ToAddresses", "CcAddresses", "BccAddresses"]) {
+      const to = ["ethanroden@getgim.com"];
+      const destination = { ToAddresses: to, [field]: [...(field === "ToAddresses" ? to : []), "holly@protectmyhoa.com"] };
+      await expect(client.send(new SendEmailCommand({ ...command().input, Destination: destination }))).rejects.toThrow("one recipient");
+    }
+    vi.stubEnv("HOA_MIGRATION_WORKERS_ENABLED", "false");
+    await expect(client.send(command("holly@protectmyhoa.com"))).rejects.toThrow("release");
+    expect(h.database.send).not.toHaveBeenCalled();
+    expect(h.sesMock).not.toHaveBeenCalled();
+  });
+  it("does not change staff login or team invites", async () => {
+    const h = harness();
+    vi.stubEnv("HOA_STAGING_PROPOSAL_MAIL", undefined);
+    for (const kind of ["invite", "login"] as const) {
+      await expect(new TransactionalMailClient(kind, h.deps).send(command("holly@protectmyhoa.com"))).rejects.toThrow("Staging");
+    }
+    expect(h.sesMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("reviewed staging login recipients", () => {
   beforeEach(() => {
     vi.stubEnv("HOA_MIGRATION_BRANCH", "codex-hoa-staging-migration");

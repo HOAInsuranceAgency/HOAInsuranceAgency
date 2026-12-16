@@ -222,6 +222,36 @@ describe("SES feedback staging isolation", () => {
     await expect(handler({ Records: [event] }, context)).rejects.toThrow();
     expect(deps.transact).not.toHaveBeenCalled();
   });
+  it.each(["holly@protectmyhoa.com", "ethanroden@getgim.com"])("tracks staging signing feedback for %s only within its sender scope", async recipient => {
+    for (const [sender, kind] of [["communications", "invite"], ["proposalClient", "login"], ["proposalClient", "invite"]]) {
+      const event = stageRecord();
+      const body = JSON.parse(event.Sns.Message);
+      body.mail.destination = body.delivery.recipients = [recipient];
+      body.mail.tags.HOAProposalSender = [sender];
+      body.mail.tags.HOAMailKind = [kind];
+      body.mail.tags.HOAOperation = [sesHash(stagingKey.replace("/test/", "/" + kind + "/"))];
+      event.Sns.Message = JSON.stringify(body);
+      expect(parseSesRecord(event, stagingTopic, now)).toMatchObject({ environment: "staging", mailKind: kind, recipientHashes: [sesHash(recipient)] });
+      const { handler, deps, items } = setup(stagingEnv);
+      await handler({ Records: [event] }, context);
+      const [saved, receipt] = deps.transact.mock.calls[0][0].TransactItems!;
+      expect(saved.Put!.Item!).toMatchObject({ proposalSender: sender, mailKind: kind });
+      expect(receipt.Update!.UpdateExpression).toContain("proposalSender = if_not_exists");
+      expect(receipt.Update!.ConditionExpression).toContain("proposalSender = :proposalSender");
+      expect(receipt.Update!.ExpressionAttributeValues![":proposalSender"]).toBe(sender);
+      items.set(`RECEIPT#ses#${providerId}`, { kind: "RECEIPT", provider: "ses", environment: "staging", providerId,
+        proposalSender: sender === "proposalClient" ? "communications" : "proposalClient" });
+      await expect(handler({ Records: [event] }, context)).rejects.toThrow();
+      expect(deps.transact).toHaveBeenCalledOnce();
+      body.mail.tags.HOAProposalSender = ["teamAdmin"];
+      event.Sns.Message = JSON.stringify(body);
+      expect(() => parseSesRecord(event, stagingTopic, now)).toThrow();
+      body.mail.tags.HOAProposalSender = [sender];
+      body.mail.tags.HOAMailKind = ["invoice"];
+      event.Sns.Message = JSON.stringify(body);
+      expect(() => parseSesRecord(event, stagingTopic, now)).toThrow();
+    }
+  });
   function loginRecord(type = "Delivery") {
     const body = raw(type);
     body.mail.destination = ["ethanroden@getgim.com"];

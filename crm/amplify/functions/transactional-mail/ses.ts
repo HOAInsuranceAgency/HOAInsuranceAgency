@@ -9,7 +9,11 @@ export function sesCommand(body: Payload, configurationSet: string, environment:
     Destination: { ToAddresses: body.to, ...(body.cc?.length ? { CcAddresses: body.cc } : {}), ...(body.bcc?.length ? { BccAddresses: body.bcc } : {}) },
     ...(body.reply_to ? { ReplyToAddresses: [body.reply_to] } : {}),
     ConfigurationSetName: configurationSet,
-    EmailTags: [{ Name: "HOAEnvironment", Value: environment }, { Name: "HOAMailKind", Value: kind }, { Name: "HOAOperation", Value: hash(operationKey) }],
+    EmailTags: [
+      { Name: "HOAEnvironment", Value: environment }, { Name: "HOAMailKind", Value: kind }, { Name: "HOAOperation", Value: hash(operationKey) },
+      ...(environment === "staging" && process.env.HOA_STAGING_PROPOSAL_MAIL
+        ? [{ Name: "HOAProposalSender", Value: process.env.HOA_STAGING_PROPOSAL_MAIL }] : []),
+    ],
     Content: { Simple: {
       Subject: { Data: body.subject, Charset: "UTF-8" },
       Body: { ...(body.text ? { Text: { Data: body.text, Charset: "UTF-8" } } : {}), ...(body.html ? { Html: { Data: body.html, Charset: "UTF-8" } } : {}) },
