@@ -31,3 +31,18 @@ it('requires explicit direct billing with no agency charges to clear an invoice-
   expect(get(currentHandoff(base,{...direct,brokerFee:50},[],[]))[0]).toBe('OPEN');
   expect(get(currentHandoff(base,direct,[{...paid,status:'SENT'}],[]))[0]).toBe('OPEN');
 });
+
+it('clears IPFS billing only on confirmed external collection and keeps conflicting charges visible',()=>{
+  const financed={...policy,billType:'AGENCY',ipfsAmountFinanced:4000,ipfsAgreementRef:'private-agreement',
+    ipfsConfirmedAt:'2027-01-04T14:00:00Z',ipfsConfirmedBy:'private-staff'};
+  const complete=currentHandoff(base,financed,[],[]);
+  expect(get(complete)).toEqual(['DONE','OPEN','OPEN']);
+  expect(complete.tasks[0].evidence).toContain('IPFS');
+  expect(JSON.stringify(complete)).not.toContain('private-');
+  for(const missing of [{ipfsAgreementRef:' '},{ipfsConfirmedBy:null},{ipfsConfirmedAt:'invalid'},
+      {ipfsAmountFinanced:0},{ipfsAmountFinanced:null},{accountId:'other'},{billType:'DIRECT'}]){
+    expect(get(currentHandoff(complete,{...financed,...missing},[paid],[]))[0]).toBe('OPEN');
+  }
+  expect(get(currentHandoff(complete,financed,[{...paid,status:'SENT'}],[]))[0]).toBe('OPEN');
+  expect(get(currentHandoff(complete,financed,[{...paid,status:'VOID'}],[]))[0]).toBe('DONE');
+});

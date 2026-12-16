@@ -36,7 +36,7 @@ export async function reminderHandoffs(sources:PolicyHandoff[]){
     result.push(...await Promise.all(sources.slice(i,i+5).map(async h=>{
       if(!h.tasks.some(t=>automaticTask(t.id)))return h;
       const policy=(await db.send(new GetCommand({TableName:process.env.HANDOFF_POLICY_TABLE,Key:{id:h.policyId},ConsistentRead:true,
-        ProjectionExpression:'id, accountId, quoteId, commissionSnapshotId, billType, clientBillingSelected, brokerFee'}))).Item as PolicyKey|undefined;
+        ProjectionExpression:'id, accountId, quoteId, commissionSnapshotId, billType, clientBillingSelected, brokerFee, ipfsAmountFinanced, ipfsAgreementRef, ipfsConfirmedAt, ipfsConfirmedBy'}))).Item as PolicyKey|undefined;
       if(h.tasks.some(t=>t.id==='invoicePreparation')&&!accounts.has(h.accountId))accounts.set(h.accountId,billing(h.accountId));
       const records=await accounts.get(h.accountId);
       return currentHandoff(h,policy,records?.invoices??[],records?.lines??[]);

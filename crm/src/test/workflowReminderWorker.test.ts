@@ -62,3 +62,17 @@ it('omits settled billing and reviewed setup from reminders and checks every inv
   expect(h.send).not.toHaveBeenCalled();
   expect(h.read).toHaveBeenCalledTimes(4);
 });
+
+it('reads the binding evidence for IPFS and suppresses an unnecessary invoice reminder',async()=>{
+  const handoff=h.rows.get('handoff:p').data;
+  handoff.tasks=[{...handoff.tasks[0],id:'invoicePreparation',label:'Billing'}];
+  const policy={id:'p',accountId:'a',billType:'AGENCY',ipfsAmountFinanced:4000,
+    ipfsAgreementRef:'test',ipfsConfirmedAt:'2027-01-03T11:00:00Z',ipfsConfirmedBy:'rep'};
+  h.read.mockImplementation(async({input}:any)=>{
+    if(!input.Key)return {Items:[]};
+    const fields=input.ProjectionExpression.split(/,\s*/);
+    return {Item:Object.fromEntries(Object.entries(policy).filter(([k])=>fields.includes(k)))};
+  });
+  expect(await handler(event())).toEqual({sent:0});
+  expect(h.send).not.toHaveBeenCalled();
+});
