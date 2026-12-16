@@ -182,7 +182,6 @@
 .quote-editor-modal .coverage-modal-form { font-size: 13px; line-height: 1.5; }
 .quote-editor-modal .field { color: var(--navy); font-size: 13px; font-weight: 600; }
 .quote-editor-modal .field>label { color: var(--navy); font-size: 13px; font-weight: 600; }
-
 .quote-editor-modal .small { font-size: 12px; line-height: 1.5; font-weight: 400; }
 .quote-editor-modal .coverage-entry-section>summary { color: var(--navy); font-size: 14px; padding: 14px 16px; }
 .quote-editor-modal .coverage-entry-section[open]>summary { border-bottom: 1px solid var(--border); margin-bottom: 14px; }
@@ -192,3 +191,54 @@
 .quote-editor-modal .form-actions .error-text { font-size: 12px; flex-basis: 100%; }
 .quote-editor-modal .error-text,
 .quote-editor-modal p.error-text { color: var(--red); }
+
+.coverage-modal-form>fieldset>.form-actions>.ui-button{flex-shrink:0;white-space:nowrap}
+
+.quotes-workspace .quotes-card { padding: 14px 16px; }
+.quotes-card .quotes-heading { margin-bottom:12px; align-items:center }
+.quotes-table table { table-layout:fixed; width:100%; min-width:900px }
+.quotes-table table :is(th,td) { padding:8px 6px; overflow-wrap:anywhere; line-height:1.4; font-size:12px }
+.quotes-table table th { font-size:11px; white-space:normal; letter-spacing:.02em }
+.quotes-table th.sortable .sort-label { white-space:normal; text-align:left; min-width:0; max-width:100%; overflow-wrap:normal }
+.quotes-table .quote-selected-policy { display:block; margin-top:3px; color:#156348; font-size:11px; font-weight:600 }
+.quotes-table th:nth-child(1) { width:16% }
+.quotes-table th:nth-child(2) { width:11% }
+.quotes-table th:nth-child(3) { width:10% }
+.quotes-table th:nth-child(4) { width:10% }
+.quotes-table th:nth-child(5) { width:12.5% }
+.quotes-table th:nth-child(6) { width:9% }
+.quotes-table th:nth-child(7) { width:11.5% }
+.quotes-table th:nth-child(8) { width:118px }
+.quotes-table th:last-child { width:130px }
+.quotes-table td:first-child { color:var(--navy); font-weight:600 }
+.quotes-table td:nth-child(3) { font-weight:600; font-variant-numeric: tabular-nums }
+.quotes-table .quote-reference-label { font-size:11px; font-weight:400; margin-top:2px }
+.quotes-table .quote-status-select { min-width:0; width:100% }
+.quotes-table .quotes-row-actions { min-width:0; gap:2px; align-items:baseline }
+.quotes-row-actions .ui-button.quote-action { white-space:normal; text-align:left }
+.quotes-row-actions .quote-later-actions { width:100% }
+.quotes-row-actions .quote-later-actions summary { padding:3px 0 }
+.quotes-row-actions .quote-later-actions .ui-button { display:block }
+@media(max-width:700px){.quotes-card .quotes-heading {align-items:stretch}.quotes-table table :is(th,td):first-child {position:sticky;left:0;background:var(--card);z-index:1}}
+
+.preview-modal.binding-dialog {width:min(980px,96vw);max-width:96vw;height:auto;max-height:92dvh;border-top:3px solid var(--workflow-gold,#d9ab4b)}
+.binding-dialog .preview-body {padding:18px 22px;overflow:auto;display:block}
+.binding-dialog .binding-summary {font-size:14px;font-weight:650;color:var(--navy);margin:0 0 14px;overflow-wrap:anywhere}
+.binding-dialog .binding-progress__layout {gap:18px}
+.binding-dialog .binding-progress__aside {padding:14px;border:1px solid var(--border);background:#f7f9fc;border-radius:8px;align-self:start}
+.binding-dialog .binding-progress__main .field {margin:10px 0}
+.binding-dialog .workflow-optional {margin:5px 0}
+.binding-dialog .binding-application {border-left:3px solid #d9ab4b;background:#fffbf1;border-radius:5px;padding:12px}
+.binding-dialog .binding-application h4 {margin:0}
+.quotes-card .binding-dialog .quote-flow-panel {margin:0;border:0;padding:0}
+.binding-dialog .form-actions {position:sticky;bottom:-18px;background:white;border-top:1px solid var(--border);padding:12px 0;margin-top:12px}
+@media(max-width:680px){.binding-dialog .preview-body{padding:12px}.binding-dialog .workflow-steps{display:grid;grid-template-columns:1fr 1fr;gap:8px}.binding-dialog .form-actions{bottom:-12px}}
+
+.binding-dialog .preview-body{background:#fff}
+.binding-dialog .workflow-surface .workflow-optional{padding:8px 0;margin:4px 0}
+.binding-dialog .binding-evidence{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;align-items:center}
+.binding-dialog .binding-evidence .field{font-size:13px;min-width:0;margin:4px 0}
+.binding-dialog .binding-evidence input{max-width:100%;min-width:0}
+.binding-dialog .binding-application p{margin:6px 0}
+.binding-dialog .binding-application .quote-authorization-check{margin-bottom:0}
+.binding-dialog .binding-progress__main>.form-actions{margin-top:10px}

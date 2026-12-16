@@ -10,7 +10,7 @@ const config = vi.hoisted(() => ({ migrationDestination: true, migrationPreview:
 vi.mock("../../amplify/migration-config", () => config);
 import { installTransactionalMail } from "../../amplify/transactional-mail";
 const identity = "arn:aws:ses:us-east-1:917680434255:identity/protectmyhoa.com";
-const senders = ["magicLinkVerify", "teamAdmin", "sendInvoice", "marketingReportWorker", "commissionPayrollWorker", "stripeWebhook", "mailVerification", "mailRecovery"];
+const senders = ["communications", "proposalClient", "salesWorkflowReminders", "magicLinkVerify", "teamAdmin", "sendInvoice", "marketingReportWorker", "commissionPayrollWorker", "stripeWebhook", "mailVerification", "mailRecovery"];
 function infra() {
   const app = new App(); const stack = new Stack(app, "ExistingMail", { env: { account: "917680434255", region: "us-east-1" } });
   const sesStack = new Stack(app, "NewSesMail", { env: { account: "917680434255", region: "us-east-1" } });

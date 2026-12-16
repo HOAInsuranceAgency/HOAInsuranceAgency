@@ -13,7 +13,7 @@ export async function readEvidencePdf(key:string){
  if(bytes.length!==result.ContentLength||!Buffer.from(bytes.subarray(0,1024)).includes(Buffer.from('%PDF-')))throw new Error('The source is not a complete PDF.');
  return {bytes,sha256:createHash('sha256').update(bytes).digest('hex'),etag:result.ETag,versionId:result.VersionId};
 }
-export async function archiveEvidence(accountId:string,purpose:'quote',sourceKey:string,source:Awaited<ReturnType<typeof readEvidencePdf>>):Promise<ArchivedEvidence>{
+export async function archiveEvidence(accountId:string,purpose:'quote'|'carrier'|'paper',sourceKey:string,source:Awaited<ReturnType<typeof readEvidencePdf>>):Promise<ArchivedEvidence>{
  if(!/^[a-zA-Z0-9_-]{1,100}$/.test(accountId))throw new Error('Choose an account.');
  const key=`private-evidence/${accountId}/${purpose}/${source.sha256}.pdf`;
  try{await s3.send(new PutObjectCommand({Bucket:process.env.DOCUMENT_BUCKET,Key:key,Body:source.bytes,ContentType:'application/pdf',IfNoneMatch:'*'}));}
@@ -21,6 +21,6 @@ export async function archiveEvidence(accountId:string,purpose:'quote',sourceKey
  return {key,sha256:source.sha256,sizeBytes:source.bytes.length,sourceKey,sourceETag:source.etag,...(source.versionId?{sourceVersionId:source.versionId}:{}),archivedAt:new Date().toISOString()};
 }
 export async function archivedEvidenceDownload(accountId:string,evidence:ArchivedEvidence){
- if(!new RegExp(`^private-evidence/${accountId}/quote/[a-f0-9]{64}\\.pdf$`).test(evidence.key))throw new Error('The retained evidence is unavailable.');
+ if(!new RegExp(`^private-evidence/${accountId}/(quote|paper|carrier)/[a-f0-9]{64}\\.pdf$`).test(evidence.key))throw new Error('The retained evidence is unavailable.');
  return getSignedUrl(s3,new GetObjectCommand({Bucket:process.env.DOCUMENT_BUCKET,Key:evidence.key,ResponseContentDisposition:'attachment'}),{expiresIn:120});
 }

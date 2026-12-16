@@ -15,10 +15,10 @@ it("offers package delivery only after the complete current terms have been revi
   const plan = { ...emptyCommercialPlan("a1"), requiredLines: ["Property"], options: [option] };
   h.resource.data.entries = { a1: { plan } };
   const view = render(<QuotePackages accountId="a1" quotes={[quote]} carriers={[]} />);
-  expect(screen.getByRole("button", { name: "Prepare proposal in Front" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Client review & signing" })).toBeDisabled();
   h.resource.data.entries = { a1: { plan: { ...plan, options: [{ ...option, reviewed: { at: "2026-11-01", by: "teammate", terms: { q1: packageTerms(quote) } } }] } } };
   view.rerender(<QuotePackages accountId="a1" quotes={[quote]} carriers={[]} />);
-  expect(screen.getByRole("button", { name: "Prepare proposal in Front" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Client review & signing" })).toBeEnabled();
   expect(h.request).not.toHaveBeenCalled();
 });
 it("shows the complete client cost to the cent and excludes supplier charges from agency revenue", () => {
@@ -32,7 +32,7 @@ it("shows the complete client cost to the cent and excludes supplier charges fro
 });
 it("retains a package draft through refresh and account navigation resets it", async () => {
   const view = render(<QuotePackages accountId="a1" quotes={[]} carriers={[]} />);
-  fireEvent.click(screen.getByRole("button", { name: "+ Package option" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Comparison option" }));
   expect(screen.getByLabelText("Option name")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Option name"), { target: { value: "Local package draft" } });
   h.resource.loading = true;
@@ -46,7 +46,7 @@ it("locks draft fields while saving and preserves them if the write fails", asyn
   let fail!: (error: Error) => void;
   h.request.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
   render(<QuotePackages accountId="a1" quotes={[]} carriers={[]} />);
-  fireEvent.click(screen.getByRole("button", { name: "+ Package option" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Comparison option" }));
   fireEvent.change(screen.getByLabelText("Option name"), { target: { value: "Reviewed package" } });
   fireEvent.submit(screen.getByRole("form", { name: "Edit package option" }));
   fireEvent.submit(screen.getByRole("form", { name: "Edit package option" }));
@@ -73,7 +73,9 @@ it('shows missing coverage before saving and allows an unreviewed draft without 
  const {quote,liability}=incompleteFixture();
  render(<QuotePackages accountId="a1" quotes={[quote,liability]} carriers={[]}/>);
  expect(screen.getByText('Missing General Liability')).toBeVisible();
- expect(screen.getByRole('button',{name:'Prepare proposal in Front'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Review missing items'}));
+ expect(screen.getByRole('heading',{name:'Coverage in progress'})).toHaveFocus();
+ expect(screen.getByRole('button',{name:'Customize & preview PDF'})).toBeDisabled();
  fireEvent.click(screen.getByRole('button',{name:'Edit option'}));
  const editor=within(screen.getByRole('form',{name:'Edit package option'}));
  expect(editor.getByLabelText(/I reviewed these quotes together/)).toBeDisabled();
@@ -106,4 +108,26 @@ it('clears effective review when refreshed terms become incomplete without disca
  h.request.mockResolvedValue({plan:emptyCommercialPlan('a1')});
  fireEvent.click(editor.getByRole('button',{name:'Save option'}));await act(async()=>{});
  expect(h.request).toHaveBeenCalledWith('saveCommercial',expect.objectContaining({reviewed:false}),true);
+});
+
+it('offers only one proposal control for three comparison alternatives',()=>{
+ const quotes=[1,2,3].map(n=>({id:`q${n}`,accountId:'a1',carrierId:`c${n}`,lines:['General Liability'],status:'QUOTED',premium:1000*n,commissionPct:null,effectiveDate:'2099-01-01',expirationDate:'2100-01-01'} as Quote));
+ const options=quotes.map((q,n)=>({id:`o${n}`,name:`Alternative ${n+1}`,quoteIds:[q.id],reviewed:{at:'2026-12-04',by:'rep',terms:{[q.id]:packageTerms(q)}}}));
+ h.resource.data.entries={a1:{plan:{...emptyCommercialPlan('a1'),requiredLines:['General Liability'],options}}};
+ render(<QuotePackages accountId="a1" quotes={quotes} carriers={[]}/>);
+ expect(screen.getAllByRole('button',{name:'Client review & signing'})).toHaveLength(1);expect(screen.getAllByRole('button',{name:'Customize & preview PDF'})).toHaveLength(1);
+ expect(screen.getByRole('region',{name:'Quote alternatives comparison'})).toBeVisible();expect(screen.queryByRole('button',{name:'Prepare proposal in Front'})).toBeNull();
+});
+
+it('tracks the selected option plus approved additions without counting competing GL quotes',()=>{
+ const published=vi.fn();
+ const quotes=['prop','gl1','gl2','gl3','crime'].map(id=>({id,accountId:'a1',carrierId:'c',
+   lines:[id==='prop'?'Property':id==='crime'?'Crime':'General Liability'],premium:1000,
+   status:id==='prop'?'BOUND':'QUOTED',effectiveDate:'2099-01-01',expirationDate:'2100-01-01'} as Quote));
+ const options=['gl1','gl2','gl3'].map(id=>({id,name:'Alternative '+id,quoteIds:['prop',id]}));
+ h.resource.data.entries={a1:{plan:{...emptyCommercialPlan('a1'),requiredLines:['Property','General Liability'],options,
+   selectedOptionId:'gl2',selectedOptionalQuoteIds:['crime']}}};
+ render(<QuotePackages accountId="a1" quotes={quotes} carriers={[]} onSelectedPolicies={published}/>);
+ expect(published).toHaveBeenLastCalledWith(['prop','gl2','crime']);
+ expect(screen.getByText(/Continue binding for General Liability, Crime/)).toBeVisible();
 });

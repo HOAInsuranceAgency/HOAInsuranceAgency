@@ -1,3 +1,4 @@
+import CommissionSetupQueue from './CommissionSetupQueue';
 import CrmCommissionWorkspace from './CrmCommissionWorkspace';
 import { getCommissionStorageKey } from '../../lib/commissionSession';
 import { useEffect,useRef,useState } from 'react';
@@ -103,6 +104,8 @@ export function CommissionView({ owner }: { owner: boolean }) {
         !resource.error && <p>Loading commissions…</p>
       ) : (
         <>
+          {owner && tab==='run' && !!snapshot.pendingSetups?.length &&
+            <CommissionSetupQueue items={snapshot.pendingSetups} refresh={resource.refetch} stale={!!resource.refreshError||!!resource.error}/>}
           {owner && tab === 'run' && <CrmCommissionWorkspace data={snapshot} refresh={resource.refetch} denied={resource.invalidate}
             renderPolicySetup={(policyNumber, carrierId, adopted) => <CommissionPolicyLink policyNumber={policyNumber} carrierId={carrierId} data={snapshot} refresh={resource.refetch} adopted={adopted} denied={resource.invalidate} renderAccountSetup={(id, saved) => <AccountClassificationResource id={id} onSaved={saved} />} />} />}
           {owner && tab === 'queue' && <CommissionWorkQueue data={snapshot} onAccessDenied={resource.invalidate} />}

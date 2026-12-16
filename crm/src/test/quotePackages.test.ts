@@ -290,3 +290,13 @@ describe('manual estimates and form names', () => {
     expect(websiteFormLabel('website')).toBe('Not recorded');
   });
 });
+
+it('permits reviewed renewal offers and keeps competing replacements in separate choices',()=>{
+  const current=plan(), renewal={...quotes[0],renewalPolicyId:'prior'};
+  const option=current.options[0];
+  option.reviewed!.terms.bundle=packageTerms(renewal);
+  expect(packageAssessment(current,option,[renewal],today).problems).toEqual([]);
+  const other={...quotes[1],renewalPolicyId:'prior'};
+  expect(packageAssessment(current,{...option,quoteIds:['bundle','property']},[renewal,other],today).problems)
+    .toContain('Put competing renewals of one policy in separate options');
+});

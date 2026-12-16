@@ -336,3 +336,13 @@
 @media(max-width:600px){.commission-workflow-strip{gap:6px}.commission-workflow-strip span{padding:8px;font-size:12px}.commission-workflow-strip b{width:20px;height:20px}}
 
 .commission-workspace { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+.commissions .commission-navigation { display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap; margin:16px 0; }
+.commission-navigation details { flex:1 1 270px; min-width:0; }
+.commission-navigation summary { cursor:pointer; color:var(--text); font-weight:600; padding:10px; font-size:13px; }
+.commission-setup-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.commission-setup-row { border-top:1px solid var(--border); padding:12px 0; font-size:13px; }
+.commission-setup-row > div { flex:1 1 240px; }
+.commission-setup-queue summary { font-weight:600; cursor:pointer; padding-bottom:10px; }
+.preview-modal.commission-setup-dialog { width:min(560px,calc(100vw - 24px)); border-top:3px solid #d5a84e; }
+.commission-setup-dialog .field { margin:16px 0; }

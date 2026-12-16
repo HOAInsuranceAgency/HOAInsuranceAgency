@@ -1,3 +1,6 @@
+import { carrierFeeOnly } from './carrierFeeOnly';
+import {normalizeCoverageDetails} from './coverageDetails';
+import {quotePropertyScheduleIssues} from './quotePropertySchedule';
 import { formatUsdCents } from './money';
 import { authorizedQuoteTerms } from './quoteAuthorization';
 import { validCalendarDate } from './renewalPolicy';
@@ -43,6 +46,8 @@ export interface CommercialPlan {
   options: PackageOption[];
   selectedOptionId: string | null;
   selectedTerms?: Record<string, string>;
+  selectedOptionalQuoteIds?: string[];
+  declinedOptionalQuoteIds?: string[];
   selectedAt?: string;
 }
 export const formatCommission = (cents: number) => formatUsdCents(cents, 'optionalCents');
@@ -102,6 +107,7 @@ export function packageAssessment(
     quotes.find((q) => q.id === id && q.accountId === plan.accountId),
   );
   const problems: string[] = [];
+  for(const q of selected.filter(Boolean)){try{problems.push(...quotePropertyScheduleIssues(normalizeCoverageDetails(q!.coverageDetails).propertySchedule));}catch{problems.push('Review the building and blanket terms');}}
   if (selected.some(q => q?.coverageReviewRequired)) problems.push('Review retained terms against the revised carrier quote');
   if (!plan.requiredLines.length) problems.push('Choose the coverages needed');
   if (!selected.length) problems.push('Choose quotes for this option');
@@ -135,8 +141,10 @@ export function packageAssessment(
     new Set(valid.map((q) => `${q.effectiveDate}/${q.expirationDate}`)).size > 1
   )
     problems.push('The policy terms do not match');
-  if (valid.some((q) => q.renewalPolicyId))
-    problems.push('Renewal quotes belong in renewal work');
+  // Renewal alternatives use the same signatures and carrier checks as new business.
+  const renewing = valid.flatMap(q=>q.renewalPolicyId ? [q.renewalPolicyId] : []);
+  if (new Set(renewing).size !== renewing.length)
+    problems.push('Put competing renewals of one policy in separate options');
   const included = new Set(valid.flatMap((q) => linesOf(q.lines)));
   const missing = plan.requiredLines.filter(
     (line) => !included.has(coverageKey(line)),
@@ -159,7 +167,7 @@ export function packageAssessment(
   let charges = clientChargeTotals([]);
   try { charges = clientChargeTotals(chargeSources); }
   catch { problems.push('Check the recorded amounts'); }
-  if (valid.some(q => (q.brokerFee ?? 0) > 0 && q.billType !== 'AGENCY'))
+  if (valid.some(q => (q.brokerFee ?? 0) > 0 && q.billType !== 'AGENCY' && !carrierFeeOnly(q)))
     problems.push('Broker fees require agency billing.');
   if (
     !Number.isSafeInteger(
@@ -200,12 +208,27 @@ export function packageAssessment(
     ),
   };
 }
+/** Keep the signed additions in operational counts without changing the base offer. */
+export function packageForTracking(plan: CommercialPlan, option: PackageOption): PackageOption {
+  const additions = plan.selectedOptionalQuoteIds;
+  if (plan.selectedOptionId !== option.id || !additions?.length) return option;
+  const terms = { ...option.reviewed?.terms };
+  for (const id of additions) {
+    if (!option.quoteIds.includes(id) && plan.selectedTerms?.[id]) terms[id] = plan.selectedTerms[id];
+  }
+  return {
+    ...option,
+    quoteIds: [...new Set([...option.quoteIds, ...additions])],
+    reviewed: option.reviewed && { ...option.reviewed, terms },
+  };
+}
+
 export function pendingCommission(
   plan: CommercialPlan,
   quotes: PackageQuote[],
   today: string,
 ) {
-  const options = plan.options.map((option) => ({
+  const options = plan.options.map(option => packageForTracking(plan, option)).map((option) => ({
     option,
     ...packageAssessment(plan, option, quotes, today),
   }));
@@ -270,9 +293,8 @@ export function parseEstimate(value: unknown): number | null {
 }
 export function alternativeQuoteIds(plan?: CommercialPlan | null): string[] {
   const selected = plan?.options.find((o) => o.id === plan.selectedOptionId);
-  return selected
-    ? [...new Set(plan!.options.flatMap((o) => o.quoteIds))].filter(
-        (id) => !selected.quoteIds.includes(id),
-      )
-    : [];
+  if (!plan || !selected) return [];
+  const active = new Set(packageForTracking(plan, selected).quoteIds);
+  return [...new Set([...plan.options.flatMap(o => o.quoteIds), ...(plan.declinedOptionalQuoteIds ?? [])])]
+    .filter(id => !active.has(id));
 }

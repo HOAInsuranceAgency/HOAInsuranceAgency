@@ -7,6 +7,7 @@ const models = vi.hoisted(() => ({
   Carrier: { list: vi.fn() },
 }));
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models }) }));
+vi.mock('../../components/PolicyHandoff',()=>({default:()=>null}));
 vi.mock("aws-amplify/auth", () => ({ getCurrentUser: async () => ({ userId: "staff" }) }));
 vi.mock("../../components/QuotesPanel", () => ({ commissionCell: () => "—", termsSummary: () => "—" }));
 vi.mock("../../components/CoverageForm", () => ({
@@ -128,4 +129,19 @@ describe("policy reliability", () => {
     expect(screen.getByLabelText("Status for policy HOA-1")).toHaveValue("ACTIVE");
     expect(screen.getByLabelText("Status for policy HOA-2")).toHaveValue("EXPIRED");
   });
+});
+
+
+it('distinguishes recorded policies from missing final numbers and incomplete delivery', async () => {
+  models.Policy.list.mockResolvedValue({data:[policy,{...policy,id:'p2',policyNumber:' ',status:'CANCELLED'}]});
+  render(<PoliciesTab accountId="a1" />);
+  const summary=await screen.findByRole('region',{name:'Policy work summary'});
+  expect(summary).toHaveTextContent('Number not recorded1');
+  expect(summary).toHaveTextContent('propose the final number for review before delivery');
+});
+it('does not show policy progress after a policy read failure', async () => {
+  models.Policy.list.mockResolvedValue({data:[],errors:[{message:'Policy read failed'}]});
+  render(<PoliciesTab accountId="a1" />);
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('region',{name:'Policy work summary'})).toBeNull();
 });

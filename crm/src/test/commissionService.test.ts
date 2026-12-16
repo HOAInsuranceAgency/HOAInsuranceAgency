@@ -57,6 +57,7 @@ vi.mock('@aws-sdk/client-s3', async (original) => ({
     send = h.s3;
   },
 }));
+vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.sources.get(`Communication:${id}`)}));
 import { handler, type Event } from '../../amplify/functions/commissions/handler';
 const request = (
   operation: string,
@@ -1226,4 +1227,26 @@ it.each([
     if (originalBucket === undefined) delete process.env.COMMISSION_BUCKET;
     else process.env.COMMISSION_BUCKET = originalBucket;
   }
+});
+
+function pendingCommissionSetup(){
+  h.sources.set('Account:a',{id:'a',name:'Maple Grove'});
+  h.sources.set('Policy:pending',{id:'pending',accountId:'a',carrierId:'c',updatedAt:'bound',quoteId:'q',policyNumber:'P-1',effectiveDate:'2026-02-01',expirationDate:'2027-02-01'});
+  records.set('ACCOUNT:a',commissionAccount());records.set('CARRIER:c',commissionPolicy().carrierTerms);
+  records.set('PLAN:producer',{id:'producer',name:'Rep',version:1,terms:[{from:'2025-01-01',newBps:2000,renewalBps:1000,agreement:'Signed plan'}]});
+  records.set('PENDING_SETUP:pending',{id:'pending',version:1,status:'PENDING',accountId:'a',producerId:'producer',transaction:'NEW',boundAt:'2026-01-01T16:00:00.000Z',effectiveDate:'2026-02-01',expirationDate:'2027-02-01',premiumCents:1000000,entries:[],brokerFeeCents:25000,ipfsCollectionRef:'original-collection'});
+  return {policyId:'pending',producerId:'producer',transaction:'NEW',boundOn:'2026-01-01',effectiveDate:'2026-02-01',expirationDate:'2027-02-01',premium:'10000',agencyRate:'12',evidence:'Reviewed original binder and commission agreement'};
+}
+it('completes pending setup with original bind provenance and no earnings or payroll release',async()=>{
+  const input=pendingCommissionSetup();expect(await handler(request('adoptPolicy',input))).toEqual({ok:true});
+  expect(records.get('PENDING_SETUP:pending')).toMatchObject({status:'COMPLETED',completionEvidence:input.evidence});
+  expect(records.get('POLICY:pending')).toMatchObject({boundAt:'2026-01-01T16:00:00.000Z',premiumCents:1000000,agencyRateUnits:120000,entries:[],brokerFeeCents:25000,ipfsCollectionRef:'original-collection'});
+  expect([...records.keys()].some(key=>/^(EARNING|PAYROLL)/.test(key))).toBe(false);
+});
+it.each([{premium:'9999'},{boundOn:'2026-01-02'},{effectiveDate:'2026-02-02'},{expirationDate:'2027-02-02'},{transaction:'RENEWAL'}])('rejects changing bound facts during pending commission completion: %j',async(change)=>{
+  const input=pendingCommissionSetup();expect(await handler(request('adoptPolicy',{...input,...change}))).toMatchObject({ok:false});expect(h.commit).not.toHaveBeenCalled();expect(records.has('POLICY:pending')).toBe(false);
+});
+it('cannot replace a known bound agency rate while completing commission setup',async()=>{
+  const input=pendingCommissionSetup();(records.get('PENDING_SETUP:pending') as any).agencyRateUnits=100000;
+  expect(await handler(request('adoptPolicy',input))).toMatchObject({ok:false});expect(h.commit).not.toHaveBeenCalled();
 });

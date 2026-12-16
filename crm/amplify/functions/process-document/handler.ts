@@ -1,3 +1,4 @@
+import {documentOcrText,requireCompleteOcr} from '../../../../shared/documentOcrText';
 import { captureHandledFailure } from "../monitoring";
 import type { S3Handler } from "aws-lambda";
 import {
@@ -83,26 +84,12 @@ async function runTextract(bucket: string, key: string): Promise<Block[]> {
     if (res.JobStatus === "FAILED") {
       throw new Error(res.StatusMessage ?? "Textract job failed");
     }
+    requireCompleteOcr(res.JobStatus);
     blocks.push(...(res.Blocks ?? []));
     if (!res.NextToken) break;
     nextToken = res.NextToken;
   }
   return blocks;
-}
-
-/** Flatten LINE blocks into readable text, page by page. */
-function extractText(blocks: Block[]): string {
-  const lines: string[] = [];
-  let page = 0;
-  for (const block of blocks) {
-    if (block.BlockType === "PAGE") {
-      page += 1;
-      if (page > 1) lines.push(`\n--- page ${page} ---\n`);
-    } else if (block.BlockType === "LINE" && block.Text) {
-      lines.push(block.Text);
-    }
-  }
-  return lines.join("\n");
 }
 
 /** Rebuild TABLE blocks into 2D string arrays (budgets, dues-per-unit, etc.). */
@@ -218,7 +205,7 @@ export const handler: S3Handler = async (event) => {
     try {
       const blocks = await runTextract(bucket, key);
 
-      let text = extractText(blocks);
+      let text = documentOcrText(blocks);
       if (text.length > MAX_TEXT_CHARS) {
         text = text.slice(0, MAX_TEXT_CHARS) + "\n\n[truncated]";
       }

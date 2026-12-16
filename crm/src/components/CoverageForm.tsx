@@ -1,3 +1,4 @@
+import {quotePropertyScheduleIssues} from '../../../shared/quotePropertySchedule';
 import CoverageDetailsEditor from "./CoverageDetailsEditor";
 import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
 import { str, inputValue } from "../lib/formCodec";
@@ -9,7 +10,10 @@ import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Textarea";
 import { listAllPages } from "../../../shared/pagination";
 import { useAsyncResource } from "../lib/useAsyncResource";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useId } from "react";
+import {Tabs,TabPanel} from "./ui/Tabs";
+import QuoteEditorSection from "./QuoteEditorSection";
+import "./QuoteEditorWorkspace.css";
 import { useSaveStatus } from "./SaveStatus";
 import {
   client,
@@ -25,7 +29,7 @@ import {
   POLICY_STATUSES,
   REPLACEMENT_COST_OPTIONS,
 } from "../../../shared/enums";
-import { DateInput, MoneyInput, PercentInput } from "./inputs";
+import { DateInput, CurrencyInput, PercentInput } from "./inputs";
 import { ipfsFeeSplit, ipfsFinancedCents, needsIpfsClosure, usesIpfs } from "../../../shared/ipfsCollection";
 import { brokerFeeCents } from "../../../shared/brokerFees";
 import { clientChargeBreakdown } from "../../../shared/clientCharges";
@@ -56,6 +60,7 @@ export default function CoverageForm({
   onSaved,
   onCancel,
   initialCarrierId = "",
+  managedPolicyNumber = false,
   onBusyChange, onDirtyChange, compactHeader=false,
 }: {
   kind: "quote" | "policy";
@@ -65,6 +70,7 @@ export default function CoverageForm({
   existing: Quote | Policy | null;
   onSaved: (addAnother?: boolean) => void;
   initialCarrierId?: string;
+  managedPolicyNumber?: boolean;
   onCancel: () => void;
 }) {
   const saveStatus = useSaveStatus({ singleFlight: true });
@@ -73,16 +79,19 @@ export default function CoverageForm({
   const isPolicy = kind === "policy";
   const policies = useAsyncResource(() => isPolicy ? Promise.resolve([]) : listAllPages(token => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken: token })), [accountId, isPolicy], { initialData: [] , live: true });
   const editing = !!existing;
+  const [activePanel,setActivePanel]=useState<'offer'|'pricing'|'coverage'|'buildings'|'conditions'|'internal'>('offer');
+  const workspaceId=useId();
+  const scrollPanel=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(scrollPanel.current)scrollPanel.current.scrollTop=0;},[activePanel]);
   const asPolicy = existing as Policy | null;
 
-  const [initialCommission] = useState(() => inputValue(carriers.find(carrier => carrier.id === initialCarrierId)?.standardCommissionPct));
-  const defaultedCarrier = useRef(carriers.some(carrier => carrier.id === initialCarrierId) ? initialCarrierId : '');
   const { form, setF, patch, markSaved, dirty } = useFormState({
     carrierId: existing?.carrierId ?? initialCarrierId,
     renewalPolicyId: (existing as Quote | null)?.renewalPolicyId ?? "",
     offerExpiresAt: (existing as Quote | null)?.offerExpiresAt ?? "",
     policyNumber: asPolicy?.policyNumber ?? "",
     billType: existing?.billType ?? "",
+    billingReviewed: existing?.clientBillingSelected === true || !existing || existing.billType !== "DIRECT" || !existing.brokerFee,
     financeWithIpfs: usesIpfs(existing),
     ipfsAmountFinanced: inputValue(existing?.ipfsAmountFinanced),
     ipfsPriorBrokerFees: inputValue(existing?.ipfsPriorBrokerFees),
@@ -96,7 +105,7 @@ export default function CoverageForm({
     status: (existing?.status ?? (isPolicy ? "ACTIVE" : "DRAFT")) as string,
     lines: (existing?.lines ?? []).filter((l): l is string => !!l),
     premium: inputValue(existing?.premium),
-    commissionPct: editing ? inputValue(existing?.commissionPct) : initialCommission,
+    commissionPct: inputValue(existing?.commissionPct),
     brokerFee: inputValue(existing?.brokerFee ?? 0),
     passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
@@ -114,8 +123,8 @@ export default function CoverageForm({
     glPersAdv: inputValue(existing?.glPersonalAdvInjury),
     glGenAgg: inputValue(existing?.glGeneralAggregate),
     glProdAgg: inputValue(existing?.glProductsCompletedOps),
-    glClaimsMade: !!existing?.glClaimsMade,
-    glAggApplies: existing?.glAggregateAppliesTo ?? "POLICY",
+    glClaimsMade: existing?.glClaimsMade ?? null,
+    glAggApplies: existing?.glAggregateAppliesTo ?? "",
     effectiveDate: existing?.effectiveDate ?? "",
     expirationDate: existing?.expirationDate ?? "",
     notes: existing?.notes ?? "",
@@ -127,14 +136,6 @@ export default function CoverageForm({
   // value. Deriving it from the form (current ≠ initial) would re-arm the
   // autofill the moment someone typed the standard rate back by hand.
   const [commissionTouched, setCommissionTouched] = useState(editing);
-  useEffect(() => {
-    // Carrier rows may arrive after the shortlist opens the new quote form.
-    // Seed once per carrier, never replace an existing or manually entered rate.
-    const carrier = carriers.find(item => item.id === form.carrierId);
-    if (editing || commissionTouched || !carrier || defaultedCarrier.current === carrier.id) return;
-    defaultedCarrier.current = carrier.id;
-    patch({ commissionPct: inputValue(carrier.standardCommissionPct) });
-  }, [carriers, form.carrierId, editing, commissionTouched, patch]);
 
   // Draft labels and blank rows need not be complete before the amount preview
   // works. Only committed charges use their actual IDs/labels and strict save
@@ -143,7 +144,10 @@ export default function CoverageForm({
   let feeSplit: ReturnType<typeof ipfsFeeSplit> | undefined;
   const leavingIpfs = needsIpfsClosure(existing) && !form.financeWithIpfs;
   const lockedCollection = existing?.status === "BOUND" || (isPolicy && (usesIpfs(existing) || !!asPolicy?.carrierBillType));
-  const collector = form.financeWithIpfs ? "IPFS" : form.billType;
+  const needsPaymentChoice = !isPolicy && ["QUOTED","PRESENTED"].includes(form.status);
+  const collector = form.financeWithIpfs ? "IPFS"
+    : form.billType === "DIRECT" && Number(form.brokerFee) > 0 ? (form.billingReviewed ? "FEE_ONLY" : "")
+    : form.billType;
   try {
     const passThroughCharges = form.passThroughCharges.flatMap(({ kind, amount }, index) => {
       const amountCents = brokerFeeCents(num(amount));
@@ -178,19 +182,29 @@ export default function CoverageForm({
     if (saveStatus.isPending()) return;
     let brokerFee: number, passThroughCharges: PassThroughCharge[], clientConditions: string;
     const ipfsAmount = form.financeWithIpfs ? Number(form.ipfsAmountFinanced) : null;
+    let validationPanel:typeof activePanel='pricing';
     try {
       ipfsFinancedCents(ipfsAmount);
       if (form.financeWithIpfs) brokerFeeCents(num(form.ipfsPriorBrokerFees));
       if (leavingIpfs && !form.ipfsReleaseReference.trim()) throw new Error("Enter the IPFS closure reference.");
       brokerFee = brokerFeeCents(form.brokerFee.trim() === "" ? 0 : Number(form.brokerFee)) / 100;
       passThroughCharges = normalizePassThroughCharges(form.passThroughCharges.map(({ id, kind, description, amount }) => ({ id, kind, description, amountCents: brokerFeeCents(Number(amount)) })));
+      validationPanel='conditions';
       clientConditions = normalizeClientConditions(form.clientConditions);
-      normalizeCoverageDetails(form.coverageDetails);
+      validationPanel='coverage';
+      const details=normalizeCoverageDetails(form.coverageDetails);
+      if(!isPolicy&&['QUOTED','PRESENTED'].includes(form.status)){const issues=quotePropertyScheduleIssues(details.propertySchedule);if(issues.length){validationPanel='buildings';throw new Error(issues.join('. '));}}
+      validationPanel='conditions';
+      if (needsPaymentChoice && !collector) {
+        validationPanel = 'pricing';
+        throw new Error("Choose who the client pays before saving this quote.");
+      }
       if (form.coverageReviewRequired && ["QUOTED", "PRESENTED"].includes(form.status)) throw new Error("Review the retained terms before marking this revised offer ready.");
     }
-    catch (error) { saveStatus.markError(error instanceof Error ? error.message : "Check the broker fee."); return; }
-    if (brokerFee > 0 && form.billType !== "AGENCY") {
-      saveStatus.markError("HOA broker fees require agency billing. Choose HOA CRM or IPFS before saving.");
+    catch (error) { if(compactHeader)setActivePanel(validationPanel);saveStatus.markError(error instanceof Error ? error.message : "Check the broker fee."); return; }
+    if (brokerFee > 0 && !collector) {
+      if(compactHeader)setActivePanel("pricing");
+      saveStatus.markError("Choose HOA CRM or IPFS, or choose Carrier + HOA fee only to confirm the split.");
       return;
     }
     if (
@@ -198,6 +212,7 @@ export default function CoverageForm({
       form.expirationDate &&
       form.effectiveDate > form.expirationDate
     ) {
+      if(compactHeader)setActivePanel("offer");
       saveStatus.markError("Effective date can't be after the expiration date.");
       return;
     }
@@ -208,7 +223,7 @@ export default function CoverageForm({
       premium: num(form.premium),
       commissionPct: num(form.commissionPct),
       ...(!isPolicy && existing?.status !== "BOUND" ? { brokerFee,
-        ...(!existing || existing.billType !== form.billType || usesIpfs(existing) !== form.financeWithIpfs || (existing as Quote | null)?.clientBillingSelected ? { clientBillingSelected: !!form.billType } : {}),
+        ...(collector === "FEE_ONLY" || needsPaymentChoice || !existing || existing.billType !== form.billType || usesIpfs(existing) !== form.financeWithIpfs || (existing as Quote | null)?.clientBillingSelected ? { clientBillingSelected: !!form.billType } : {}),
         ...((form.financeWithIpfs && form.ipfsQuoteRef.trim()) || (existing as Quote | null)?.ipfsQuoteRef ? { ipfsQuoteRef: form.financeWithIpfs ? form.ipfsQuoteRef.trim() || null : null } : {}),
         ...(form.financeWithIpfs || usesIpfs(existing) ? { ipfsAmountFinanced: ipfsAmount } : {}),
         ...((form.financeWithIpfs && form.ipfsPriorBrokerFees !== "") || existing?.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: form.financeWithIpfs ? num(form.ipfsPriorBrokerFees) : null } : {}),
@@ -231,7 +246,7 @@ export default function CoverageForm({
       glGeneralAggregate: num(form.glGenAgg),
       glProductsCompletedOps: num(form.glProdAgg),
       glClaimsMade: form.glClaimsMade,
-      glAggregateAppliesTo: form.glAggApplies as Quote["glAggregateAppliesTo"],
+      glAggregateAppliesTo: (form.glAggApplies || null) as Quote["glAggregateAppliesTo"],
       effectiveDate: form.effectiveDate || null,
       expirationDate: form.expirationDate || null,
       notes: str(form.notes),
@@ -243,7 +258,7 @@ export default function CoverageForm({
         const { errors } = await client.models.Policy.update({
           id: existing.id,
           ...shared,
-          ...(!asPolicy?.commissionSnapshotId ? { policyNumber: str(form.policyNumber) } : {}),
+          ...(!asPolicy?.commissionSnapshotId && !managedPolicyNumber ? { policyNumber: str(form.policyNumber) } : {}),
           status: form.status as Policy["status"],
           // Nullable on the way back out: a policy bound before this field
           // existed opens with the box empty, and saving other edits must not
@@ -290,13 +305,12 @@ export default function CoverageForm({
       ? ["BOUND"]
       : [...SELECTABLE_QUOTE_STATUSES];
 
-  return (
-    <div className={compactHeader?"coverage-modal-form":"card"} style={compactHeader?undefined:{ background: "#f8fafc" }}>
-      {!compactHeader&&<h3 style={{ marginTop: 0 }}>
-        {editing ? "Edit" : "New"} {isPolicy ? "policy" : "quote"}
-      </h3>}
-      <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <details className="coverage-entry-section" open><summary>Offer, dates & billing</summary><div className="form-grid">
+  const hasBuildings=coverageGroups(form.lines).includes('property')||!!form.coverageDetails.propertySchedule;
+  const panelItems=[{value:'offer' as const,label:'Quote details'},{value:'pricing' as const,label:'Pricing & billing'},{value:'coverage' as const,label:'Coverage terms'},...(hasBuildings?[{value:'buildings' as const,label:'Buildings & blankets'}]:[]),{value:'conditions' as const,label:'Conditions & forms'},{value:'internal' as const,label:'Internal'}];
+  const visiblePanel=activePanel==='buildings'&&!hasBuildings?'coverage':activePanel;
+  const detailEditor=(section:'terms'|'buildings'|'reference'|'conditions')=><CoverageDetailsEditor section={section} flat={compactHeader} accountId={accountId} showErrors={!!error} value={form.coverageDetails} lines={form.lines} disabled={isPolicy || existing?.status === 'BOUND'} onChange={value=>setF('coverageDetails',value)}/>;
+  const panels={
+    offer:<><QuoteEditorSection title="Quote details" flat={compactHeader}><div className="form-grid">
         <div className="field full">
           <label>Lines</label>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px" }}>
@@ -332,62 +346,14 @@ export default function CoverageForm({
         </Field>
         {isPolicy && (
           <Field label="Policy number" id="coverage-policy-number"
-            help={asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href="/commissions">Commissions</a> to keep policy and payroll records consistent.</>}>
+            help={managedPolicyNumber ? <>Use <strong>Propose final policy number</strong> in Post-bind handoff above. An authorized reviewer keeps the policy and commission references synchronized.</> : asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href="/commissions">Commissions</a> to keep policy and payroll records consistent.</>}>
             {control => <Input {...control}
-              disabled={!!asPolicy?.commissionSnapshotId}
+              disabled={managedPolicyNumber||!!asPolicy?.commissionSnapshotId}
               value={form.policyNumber}
               onChange={(e) => setF("policyNumber", e.target.value)}
             />}
           </Field>
         )}
-        {/* The financing-eligibility facts, on quotes and policies alike:
-            W8 bills — and offers financing on — a quote before bind, so the
-            screens must be answerable where the offer is made. */}
-        {(
-          <>
-            <Field label={<>Minimum earned premium % (from the {isPolicy ? "policy" : "quote"})</>}>
-              {control => <PercentInput {...control}
-                value={form.mepPct}
-                onChange={(v) => setF("mepPct", v)}
-              />}
-            </Field>
-          </>
-        )}
-        <Field label="Client pays" id="coverage-collector">
-          {control => <Select {...control} value={collector} disabled={lockedCollection}
-            onChange={event => {
-              const route = event.target.value;
-              patch({
-                billType: (route === "IPFS" ? "AGENCY" : route) as typeof form.billType,
-                financeWithIpfs: route === "IPFS",
-                carrierBillToAgency: route === "DIRECT" || !route ? false : form.carrierBillToAgency,
-              });
-            }}>
-            <option value="" disabled={Number(form.brokerFee) > 0}>Select…</option>
-            <option value="DIRECT" disabled={Number(form.brokerFee) > 0}>Carrier</option>
-            <option value="AGENCY">HOA CRM</option>
-            {(!isPolicy || usesIpfs(existing)) && <option value="IPFS">IPFS</option>}
-          </Select>}
-        </Field>
-        {form.financeWithIpfs && <Field label="IPFS agreement amount financed ($)" id="coverage-ipfs-amount">
-          {control => <MoneyInput {...control} value={form.ipfsAmountFinanced} disabled={lockedCollection} onChange={value => setF("ipfsAmountFinanced", value)} />}
-        </Field>}
-        {form.financeWithIpfs && <Field label="IPFS reference" id="coverage-ipfs-ref">
-          {control => <Input {...control} value={form.ipfsQuoteRef} maxLength={200} disabled={lockedCollection} onChange={event => setF("ipfsQuoteRef", event.target.value)} />}
-        </Field>}
-        {form.financeWithIpfs && <details key={existing?.id ?? "new"} open={Number(existing?.ipfsPriorBrokerFees) > 0 || undefined}>
-          <summary>Shared IPFS agreement</summary>
-          <Field label="Broker fees allocated before this policy ($)" id="coverage-ipfs-prior">
-            {control => <MoneyInput {...control} value={form.ipfsPriorBrokerFees} disabled={lockedCollection} onChange={value => setF("ipfsPriorBrokerFees", value)} />}
-          </Field>
-        </details>}
-        {leavingIpfs && <Field label="IPFS closure reference" id="coverage-ipfs-release">
-          {control => <Input {...control} value={form.ipfsReleaseReference} maxLength={200} onChange={event => setF("ipfsReleaseReference", event.target.value)} />}
-        </Field>}
-        {form.billType === "AGENCY" && (!isPolicy || form.carrierBillToAgency) && <label className="field">
-          <span><Input type="checkbox" checked={form.carrierBillToAgency} disabled={lockedCollection}
-            onChange={event => setF("carrierBillToAgency", event.target.checked)} /> Carrier direct bill addressed to HOA</span>
-        </label>}
         {!isPolicy && policies.data.length > 0 && <Field label="Renewal of">
           {control => <Select {...control} value={form.renewalPolicyId} onChange={e => { const p = policies.data.find(p => p.id === e.target.value); setF("renewalPolicyId", e.target.value); if (p?.expirationDate && !form.effectiveDate) setF("effectiveDate", p.expirationDate); }}><option value="">New business</option>{policies.data.map(p => <option value={p.id} key={p.id}>{p.policyNumber || "Policy"} · {p.lines?.join(", ")} · expires {p.expirationDate}</option>)}</Select>}
         </Field>}
@@ -405,42 +371,6 @@ export default function CoverageForm({
             ))}
           </Select>}
         </Field>
-        <Field label="Premium ($)" id="coverage-premium" help={<> Client premium before fees and taxes. Actual carrier or wholesaler remittance is recorded separately on the invoice. </>}>
-          {control => <MoneyInput {...control}
-            value={form.premium}
-            onChange={(v) => setF("premium", v)}
-          />}
-        </Field>
-        <Field label="HOA broker fee ($)" id="coverage-broker-fee">
-          {control => <MoneyInput {...control} value={form.brokerFee} disabled={isPolicy || existing?.status === "BOUND"} onChange={v => patch({ brokerFee: v, ...(Number(v) > 0 ? { billType: "AGENCY" } : {}) })} />}
-        </Field>
-        {feeSplit && feeSplit.feeCents > 0 && <p className="small" role="status">
-          Broker fee: {formatMoney(feeSplit.financedFeeCents / 100)} financed · {formatMoney(feeSplit.downPaymentFeeCents / 100)} in down payment
-        </p>}
-        <div className="field full">
-          <h4 style={{ margin: "6px 0" }}>Supplier charges and taxes</h4>
-          <p className="small muted">Itemize charges from the carrier or wholesaler. These pass through at cost and do not increase agency revenue.</p>
-          {form.passThroughCharges.map((charge, index) => <fieldset key={charge.id} disabled={isPolicy || existing?.status === "BOUND"} style={{ border: 0, padding: "8px 0", margin: 0 }}>
-            <legend className="small">Charge {index + 1}</legend>
-            <div className="form-grid">
-              <Field label="Charge type">
-                {control => <Select {...control} aria-label={`Charge ${index + 1} type`} value={charge.kind} onChange={e => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, kind: e.target.value as PassThroughCharge["kind"] } : row))}>{CHARGE_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select>}
-              </Field>
-              <Field label="Description">
-                {control => <Input {...control} aria-label={`Charge ${index + 1} description`} maxLength={160} value={charge.description} onChange={e => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, description: e.target.value } : row))} />}
-              </Field>
-              <Field label={<>Charge {index + 1} amount</>} id={`charge-amount-${charge.id}`}>
-                {control => <MoneyInput {...control} value={charge.amount} onChange={amount => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, amount } : row))} />}
-              </Field>
-            </div>
-            <Button variant="danger" type="button"  onClick={() => setF("passThroughCharges", rows => rows.filter(row => row.id !== charge.id))}>Remove charge {index + 1}</Button>
-          </fieldset>)}
-          {!isPolicy && existing?.status !== "BOUND" && <Button variant="secondary" type="button"  disabled={form.passThroughCharges.length >= 30} onClick={() => setF("passThroughCharges", rows => [...rows, { id: `charge-${crypto.randomUUID()}`, kind: "WHOLESALER_FEE", description: "", amountCents: 0, amount: "" }])}>Add supplier charge or tax</Button>}
-          <p className="small"><strong>Client policy total: {clientTotal}</strong> · Premium + supplier charges and taxes + HOA broker fee</p>
-          <Field label="Client conditions" help="Reviewed wording shown to the client with the quote, such as minimum earned premium, cancellation terms or coverage conditions. Keep internal notes below.">
-            {control => <Textarea {...control} aria-label="Client conditions" maxLength={6000} rows={3} disabled={isPolicy || existing?.status === "BOUND"} value={form.clientConditions} onChange={e => setF("clientConditions", e.target.value)} />}
-          </Field>
-        </div>
         <Field label="Effective date">
           {control => <DateInput {...control}
             value={form.effectiveDate}
@@ -453,22 +383,113 @@ export default function CoverageForm({
             onChange={(v) => setF("expirationDate", v)}
           />}
         </Field>
-      </div></details>
-      {(coverageGroups(form.lines).includes("property") || form.perOccDed || form.perUnitDed || form.blanketLimit || form.coinsurance || form.rcType) && <details className="coverage-entry-section" open><summary>Property coverage terms</summary><div className="form-grid">
+    </div></QuoteEditorSection>{detailEditor('reference')}</>,
+    pricing:<QuoteEditorSection title="Pricing & billing" flat={compactHeader}><div className="form-grid">
+        <Field label="Premium ($)" id="coverage-premium" help={<> Client premium before fees and taxes. Actual carrier or wholesaler remittance is recorded separately on the invoice. </>}>
+          {control => <CurrencyInput {...control}
+            value={form.premium}
+            onChange={(v) => setF("premium", v)}
+          />}
+        </Field>
+        <Field label="HOA broker fee ($)" id="coverage-broker-fee">
+          {control => <CurrencyInput {...control} value={form.brokerFee} disabled={isPolicy || existing?.status === "BOUND"} onChange={v => patch({ brokerFee: v, ...(Number(v) > 0 && !form.billType ? { billType: "AGENCY" } : {}) })} />}
+        </Field>
+        <Field label={<>Client pays{!isPolicy && <span aria-hidden="true" className="quote-required"> *</span>}</>} id="coverage-collector"
+            help={!isPolicy && !needsPaymentChoice ? "Required for quoted and presented offers." : undefined}
+            error={needsPaymentChoice && !collector && error ? "Select a payment route." : undefined}>
+          {control => <Select {...control} aria-label="Client pays" aria-required={needsPaymentChoice} value={collector} disabled={lockedCollection}
+            onChange={event => {
+              const route = event.target.value;
+              patch({
+                billingReviewed: true,
+                billType: (route === "IPFS" ? "AGENCY" : route === "FEE_ONLY" ? "DIRECT" : route) as typeof form.billType,
+                financeWithIpfs: route === "IPFS",
+                carrierBillToAgency: route === "DIRECT" || route === "FEE_ONLY" || !route ? false : form.carrierBillToAgency,
+              });
+            }}>
+            <option value="" disabled={Number(form.brokerFee) > 0}>Select…</option>
+            <option value="DIRECT" disabled={Number(form.brokerFee) > 0} hidden={Number(form.brokerFee) > 0}>Carrier</option>
+            {Number(form.brokerFee) > 0 && <option value="FEE_ONLY">Carrier + HOA fee only</option>}
+            <option value="AGENCY">HOA CRM</option>
+            {(!isPolicy || usesIpfs(existing)) && <option value="IPFS">IPFS</option>}
+          </Select>}
+        </Field>
+        {collector === "FEE_ONLY" && Number(form.brokerFee) > 0 && (
+          <p className="small full" role="status">Carrier collects the premium and supplier charges. Invoice only the HOA broker fee. A signed fee disclosure and submitted fee payment are required before binding.</p>
+        )}
+        {feeSplit && feeSplit.feeCents > 0 && <p className="small" role="status">
+          Broker fee: {formatMoney(feeSplit.financedFeeCents / 100)} financed · {formatMoney(feeSplit.downPaymentFeeCents / 100)} in down payment
+        </p>}
+        <div className="field full quote-supplier-charges">
+          <h4 style={{ margin: "6px 0" }}>Supplier charges and taxes</h4>
+          <p className="small muted">Itemize charges from the carrier or wholesaler. These pass through at cost and do not increase agency revenue.</p>
+          {form.passThroughCharges.map((charge, index) => <fieldset key={charge.id} disabled={isPolicy || existing?.status === "BOUND"} style={{ border: 0, padding: "8px 0", margin: 0 }}>
+            <legend className="small">Charge {index + 1}</legend>
+            <div className="form-grid">
+              <Field label="Charge type">
+                {control => <Select {...control} aria-label={`Charge ${index + 1} type`} value={charge.kind} onChange={e => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, kind: e.target.value as PassThroughCharge["kind"] } : row))}>{CHARGE_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select>}
+              </Field>
+              <Field label="Description">
+                {control => <Input {...control} aria-label={`Charge ${index + 1} description`} maxLength={160} value={charge.description} onChange={e => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, description: e.target.value } : row))} />}
+              </Field>
+              <Field label={<>Charge {index + 1} amount</>} id={`charge-amount-${charge.id}`}>
+                {control => <CurrencyInput {...control} value={charge.amount} onChange={amount => setF("passThroughCharges", rows => rows.map(row => row.id === charge.id ? { ...row, amount } : row))} />}
+              </Field>
+            </div>
+            <Button variant="danger" type="button"  onClick={() => setF("passThroughCharges", rows => rows.filter(row => row.id !== charge.id))}>Remove charge {index + 1}</Button>
+          </fieldset>)}
+          {!isPolicy && existing?.status !== "BOUND" && <Button variant="secondary" type="button"  disabled={form.passThroughCharges.length >= 30} onClick={() => setF("passThroughCharges", rows => [...rows, { id: `charge-${crypto.randomUUID()}`, kind: "WHOLESALER_FEE", description: "", amountCents: 0, amount: "" }])}>Add supplier charge or tax</Button>}
+          <p className="small"><strong>Client policy total: {clientTotal}</strong> · Premium + supplier charges and taxes + HOA broker fee</p>
+        </div>
+        {/* The financing-eligibility facts, on quotes and policies alike:
+            W8 bills — and offers financing on — a quote before bind, so the
+            screens must be answerable where the offer is made. */}
+        {(
+          <>
+            <Field label={<>Minimum earned premium % (from the {isPolicy ? "policy" : "quote"})</>}>
+              {control => <PercentInput {...control}
+                value={form.mepPct}
+                onChange={(v) => setF("mepPct", v)}
+              />}
+            </Field>
+          </>
+        )}
+        {form.financeWithIpfs && <Field label="IPFS agreement amount financed ($)" id="coverage-ipfs-amount">
+          {control => <CurrencyInput {...control} value={form.ipfsAmountFinanced} disabled={lockedCollection} onChange={value => setF("ipfsAmountFinanced", value)} />}
+        </Field>}
+        {form.financeWithIpfs && <Field label="IPFS reference" id="coverage-ipfs-ref">
+          {control => <Input {...control} value={form.ipfsQuoteRef} maxLength={200} disabled={lockedCollection} onChange={event => setF("ipfsQuoteRef", event.target.value)} />}
+        </Field>}
+        {form.financeWithIpfs && <details key={existing?.id ?? "new"} open={Number(existing?.ipfsPriorBrokerFees) > 0 || undefined}>
+          <summary>Shared IPFS agreement</summary>
+          <Field label="Broker fees allocated before this policy ($)" id="coverage-ipfs-prior">
+            {control => <CurrencyInput {...control} value={form.ipfsPriorBrokerFees} disabled={lockedCollection} onChange={value => setF("ipfsPriorBrokerFees", value)} />}
+          </Field>
+        </details>}
+        {leavingIpfs && <Field label="IPFS closure reference" id="coverage-ipfs-release">
+          {control => <Input {...control} value={form.ipfsReleaseReference} maxLength={200} onChange={event => setF("ipfsReleaseReference", event.target.value)} />}
+        </Field>}
+        {form.billType === "AGENCY" && (!isPolicy || form.carrierBillToAgency) && <label className="field">
+          <span><Input type="checkbox" checked={form.carrierBillToAgency} disabled={lockedCollection}
+            onChange={event => setF("carrierBillToAgency", event.target.checked)} /> Carrier direct bill addressed to HOA</span>
+        </label>}
+    </div></QuoteEditorSection>,
+    coverage:<>{!coverageGroups(form.lines).length&&!Object.keys(form.coverageDetails.terms).length&&<p className="quote-workspace-empty">Choose the coverage lines in Quote details to see the relevant fields here.</p>}
+      {(coverageGroups(form.lines).includes("property") || form.perOccDed || form.perUnitDed || form.blanketLimit || form.coinsurance || form.rcType) && <QuoteEditorSection title="Property coverage terms" flat={compactHeader}><div className="form-grid">
         <Field label="Per-occurrence deductible ($)">
-          {control => <MoneyInput {...control}
+          {control => <CurrencyInput {...control}
             value={form.perOccDed}
             onChange={(v) => setF("perOccDed", v)}
           />}
         </Field>
         <Field label="Per-unit deductible ($)">
-          {control => <MoneyInput {...control}
+          {control => <CurrencyInput {...control}
             value={form.perUnitDed}
             onChange={(v) => setF("perUnitDed", v)}
           />}
         </Field>
         <Field label="Blanket limit ($)">
-          {control => <MoneyInput {...control}
+          {control => <CurrencyInput {...control}
             value={form.blanketLimit}
             onChange={(v) => setF("blanketLimit", v)}
           />}
@@ -489,35 +510,32 @@ export default function CoverageForm({
             ))}
           </Select>}
         </Field>
-      </div></details>}
-      {(coverageGroups(form.lines).includes("liability") || form.glEachOcc || form.glRented || form.glMed || form.glPersAdv || form.glGenAgg || form.glProdAgg) && <details className="coverage-entry-section" open><summary>General liability limits</summary><div className="form-grid">
+      </div></QuoteEditorSection>}
+      {(coverageGroups(form.lines).includes("liability") || form.glEachOcc || form.glRented || form.glMed || form.glPersAdv || form.glGenAgg || form.glProdAgg) && <QuoteEditorSection title="General liability limits" flat={compactHeader}><div className="form-grid">
         <div className="field full">
-          <h4 style={{ margin: "6px 0 0" }}>General liability limits</h4>
-          <p className="muted small" style={{ margin: "2px 0 0" }}>
-            These print on the certificate of insurance. A COI without limits
-            is of no use to the holder.
-          </p>
+          <p className="muted small">Use the carrier’s quoted terms. Leave any unconfirmed values blank.</p>
         </div>
         <Field label="Each occurrence ($)">
-          {control => <MoneyInput {...control} value={form.glEachOcc} onChange={(v) => setF("glEachOcc", v)} />}
+          {control => <CurrencyInput {...control} value={form.glEachOcc} onChange={(v) => setF("glEachOcc", v)} />}
         </Field>
         <Field label="Damage to rented premises ($)">
-          {control => <MoneyInput {...control} value={form.glRented} onChange={(v) => setF("glRented", v)} />}
+          {control => <CurrencyInput {...control} value={form.glRented} onChange={(v) => setF("glRented", v)} />}
         </Field>
         <Field label="Medical expense, any one person ($)">
-          {control => <MoneyInput {...control} value={form.glMed} onChange={(v) => setF("glMed", v)} />}
+          {control => <CurrencyInput {...control} value={form.glMed} onChange={(v) => setF("glMed", v)} />}
         </Field>
         <Field label="Personal &amp; advertising injury ($)">
-          {control => <MoneyInput {...control} value={form.glPersAdv} onChange={(v) => setF("glPersAdv", v)} />}
+          {control => <CurrencyInput {...control} value={form.glPersAdv} onChange={(v) => setF("glPersAdv", v)} />}
         </Field>
         <Field label="General aggregate ($)">
-          {control => <MoneyInput {...control} value={form.glGenAgg} onChange={(v) => setF("glGenAgg", v)} />}
+          {control => <CurrencyInput {...control} value={form.glGenAgg} onChange={(v) => setF("glGenAgg", v)} />}
         </Field>
         <Field label="Products &amp; completed ops aggregate ($)">
-          {control => <MoneyInput {...control} value={form.glProdAgg} onChange={(v) => setF("glProdAgg", v)} />}
+          {control => <CurrencyInput {...control} value={form.glProdAgg} onChange={(v) => setF("glProdAgg", v)} />}
         </Field>
         <Field label="Aggregate applies per">
           {control => <Select {...control} value={form.glAggApplies} onChange={(e) => setF("glAggApplies", e.target.value as typeof form.glAggApplies)}>
+            <option value="">Not recorded</option>
             {AGGREGATE_APPLIES_TO_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -525,21 +543,26 @@ export default function CoverageForm({
             ))}
           </Select>}
         </Field>
-        <div className="field">
-          <label>Coverage form</label>
-          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", height: 38 }}>
-            <Input
-              type="checkbox"
-              checked={form.glClaimsMade}
-              onChange={(e) => setF("glClaimsMade", e.target.checked)}
-            />
-            Claims made (otherwise occurrence)
-          </label>
-        </div>
-      </div></details>}
-      <CoverageDetailsEditor value={form.coverageDetails} lines={form.lines} disabled={isPolicy || existing?.status === "BOUND"} onChange={value => setF("coverageDetails", value)} />
+        <Field label="GL coverage form">
+          {control => <Select {...control} value={form.glClaimsMade == null ? "" : String(form.glClaimsMade)}
+            onChange={e => setF("glClaimsMade", e.target.value === "" ? null : e.target.value === "true")}>
+            <option value="">Not recorded</option>
+            <option value="false">Occurrence</option>
+            <option value="true">Claims made</option>
+          </Select>}
+        </Field>
+      </div></QuoteEditorSection>}
+{detailEditor('terms')}</>,
+    buildings:<>{detailEditor('buildings')}</>,
+    conditions:<><QuoteEditorSection title="Client conditions" flat={compactHeader}>
+          <Field label="Client conditions" help="Reviewed wording shown to the client with the quote, such as minimum earned premium, cancellation terms or coverage conditions. Keep internal notes below.">
+            {control => <Textarea {...control} aria-label="Client conditions" maxLength={6000} rows={3} disabled={isPolicy || existing?.status === "BOUND"} value={form.clientConditions} onChange={e => setF("clientConditions", e.target.value)} />}
+          </Field>
+</QuoteEditorSection>{detailEditor('conditions')}
       {(existing as Quote | null)?.coverageReviewRequired && <div className="notice"><p>This revision retains terms that were not extracted from the new PDF. Check all coverage terms, endorsements, charges and conditions against the current carrier offer.</p><label><Input type="checkbox" checked={!form.coverageReviewRequired} onChange={e => setF("coverageReviewRequired", !e.target.checked)} /> I reviewed the retained terms against the revised offer.</label></div>}
-      <details className="coverage-entry-section"><summary>Internal notes & commission</summary><div className="form-grid">
+</>,
+    internal:<>
+      <QuoteEditorSection title="Internal notes & commission" flat={compactHeader} open={false}><div className="form-grid">
         <Field label="Commission % (baked into premium)">
           {control => <PercentInput {...control}
             value={form.commissionPct}
@@ -553,7 +576,20 @@ export default function CoverageForm({
         <Field label="Notes" className="full">
           {control => <Textarea {...control} rows={2} value={form.notes} onChange={(e) => setF("notes", e.target.value)} />}
         </Field>
-      </div></details>
+      </div></QuoteEditorSection>
+</>
+  };
+  return <div className={compactHeader?'coverage-modal-form quote-workspace':'card'}>
+    {!compactHeader&&<h3>{editing?'Edit':'New'} {isPolicy?'policy':'quote'}</h3>}
+    <fieldset disabled={saving} className="quote-workspace-frame" style={{border:0,padding:0,margin:0,minWidth:0}}>
+      {compactHeader&&<><div className="quote-workspace-summary"><div><span className="quote-workspace-eyebrow">{editing?'CARRIER QUOTE':'NEW CARRIER QUOTE'}</span><strong>{carriers.find(c=>c.id===form.carrierId)?.name||'Choose a carrier'}</strong><span className="small muted">{form.lines.join(' / ')||'Select coverage lines to get started'}</span></div><div className="quote-workspace-total"><span className="small muted">Client policy total</span><strong>{clientTotal}</strong><span className="small muted">{dirty?'Unsaved changes':'Current saved terms'}</span></div></div>
+      <div className="quote-tabs-frame"><Tabs id={workspaceId} label="Quote editor sections" items={panelItems} value={visiblePanel} onChange={setActivePanel} className="quote-workspace-tabs"/></div></>}
+      <div className="quote-workspace-scroll" ref={scrollPanel}>
+        {compactHeader?<TabPanel tabsId={workspaceId} value={visiblePanel}>
+          {error&&<p className="quote-workspace-error" role="alert">{error}</p>}
+          {panels[visiblePanel]}
+        </TabPanel>:<>{panels.offer}{panels.pricing}{panels.coverage}{hasBuildings&&panels.buildings}{panels.conditions}{panels.internal}</>}
+      </div>
       <div className="form-actions">
         <Button variant="primary"  disabled={saving} onClick={() => void save()}>
           {saving ? "Saving…" : editing ? "Save changes" : "Save quote"}
@@ -564,7 +600,6 @@ export default function CoverageForm({
         </Button>
         {error && <span className="error-text">{error}</span>}
       </div>
-      </fieldset>
-    </div>
-  );
+    </fieldset>
+  </div>;
 }

@@ -5,10 +5,15 @@ import { receiptOnlyCarrierTerms, type CarrierPaymentArrangement } from '../../.
 const h = vi.hoisted(() => ({
   get: vi.fn(),
   balance: vi.fn(),
+  binding: vi.fn(),
+  handoff:vi.fn(),
   commit: vi.fn(),
   send: vi.fn(),
   rows: new Map<string, Record<string, unknown>>(),
 }));
+vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.rows.get(`Communication:${id}`)}));
+vi.mock('../../amplify/functions/communications/bindingWorkflow',()=>({confirmedBindingChecks:h.binding}));
+vi.mock('../../amplify/functions/communications/policyHandoff',()=>({newPolicyHandoff:h.handoff}));
 vi.mock('../../amplify/functions/commissions/store', () => ({
   get: h.get,
   commit: h.commit,
@@ -68,7 +73,10 @@ const event = {
   request: { headers: { 'x-crm-role': 'OWNER' } },
 };
 beforeEach(() => {
+  process.env.COMMUNICATION_TABLE='Communications';
   vi.resetAllMocks();
+  h.binding.mockResolvedValue({checks:[],binding:{}});
+  h.handoff.mockResolvedValue({writes:[]});
   vi.stubEnv('BROKER_FEE_TABLE','Fees');
   h.rows.clear();
   vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX', 'verified-account-index');
@@ -189,7 +197,22 @@ it('checks later legacy policy pages before a new bind', async () => {
   await expect(bindPolicy(event, input())).rejects.toThrow(/already has/);
   expect(h.commit).not.toHaveBeenCalled();
 });
-it('blocks a stale client selection and missing agreement setup', async () => {
+it('records signed optional membership once with conversion and rejects drifted base options',async()=>{
+  const option={id:'opt',quoteIds:['q']};
+  const plan={accountId:'a',options:[option],version:3};
+  h.rows.set('Communication:commercial:a',{data:plan,version:3});
+  const selection={selectedOptionId:'opt',selectedAt:'2026-01-02T10:00:00Z',selectedTerms:{q:packageTerms(quote),extra:'signed'},selectedOptionalQuoteIds:['extra']};
+  h.binding.mockResolvedValue({checks:[],binding:{},selection});
+  await bindPolicy(event,input());
+  const writes=h.commit.mock.calls[0][2].filter((g:any)=>(g.ConditionCheck??g.Update)?.Key?.id==='commercial:a');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].Update.ExpressionAttributeValues).toMatchObject({':previous':3,':old':plan,':next':{...selection,version:4}});
+  h.commit.mockClear();
+  option.quoteIds.push('not-signed');
+  await expect(bindPolicy(event,input())).rejects.toThrow('current package');
+  expect(h.commit).not.toHaveBeenCalled();
+});
+it('uses verified signed selections and keeps missing agreements out of payroll', async () => {
   h.rows.set('Communication:commercial:a', {
     data: {
       selectedOptionId: 'opt',
@@ -197,11 +220,13 @@ it('blocks a stale client selection and missing agreement setup', async () => {
       selectedTerms: { q: 'old' },
     },
   });
-  await expect(bindPolicy(event, input())).rejects.toThrow(/selected package/);
+  await expect(bindPolicy(event, input())).resolves.toMatchObject({commissionSetupPending:false});
+  h.commit.mockClear();
   h.rows.delete('Communication:commercial:a');
   h.get.mockResolvedValue(undefined);
-  await expect(bindPolicy(event, input())).rejects.toThrow(/assign a commission plan/);
-  expect(h.commit).not.toHaveBeenCalled();
+  await expect(bindPolicy(event, input())).resolves.toMatchObject({commissionSetupPending:true});
+  expect(h.commit.mock.calls[0][0][0]).toMatchObject({kind:'PENDING_SETUP',value:{status:'PENDING',entries:[]}});
+  expect(h.commit.mock.calls[0][0].some((c:{kind:string})=>c.kind==='POLICY')).toBe(false);
 });
 
 it.each(['NEW', 'RENEWAL'] as const)(
@@ -262,7 +287,7 @@ it.each(['NEW', 'RENEWAL'] as const)(
   },
 );
 it.each(['missing account', 'missing GIM terms'])(
-  'blocks %s without writing a policy or converting the lead',
+  'records coverage with an internal hold for %s',
   async (scenario) => {
     const fallback = h.get.getMockImplementation()!;
     h.get.mockImplementation(async (kind, id) =>
@@ -275,8 +300,10 @@ it.each(['missing account', 'missing GIM terms'])(
             }
         : fallback(kind, id),
     );
-    await expect(bindPolicy(event, input())).rejects.toThrow(scenario === "missing GIM terms" ? /No GIM rate covers/ : /Owner must/);
-    expect(h.commit).not.toHaveBeenCalled();
+    const result=await bindPolicy(event,input());
+    expect(result).toMatchObject({commissionSetupPending:true,account:{stage:'CLIENT'}});
+    expect(result.policy).not.toHaveProperty('commissionSnapshotId');
+    expect(h.commit.mock.calls[0][0][0]).toMatchObject({kind:'PENDING_SETUP',value:{entries:[]}});
   },
 );
 
@@ -369,10 +396,10 @@ it.each([
   {},
   { carrierTermsVersion: 7, carrierArrangementId: 'property-direct' },
   { carrierTermsVersion: 8, carrierArrangementId: 'other-scope' },
-])('blocks unconfirmed or changed structured carrier payment terms %#', async (confirmation) => {
+])('holds payroll setup for unconfirmed carrier payment terms %#', async (confirmation) => {
   configureStructuredCarrier();
-  await expect(bindPolicy(event, { ...input(), ...confirmation })).rejects.toThrow(/confirm/i);
-  expect(h.commit).not.toHaveBeenCalled();
+  await expect(bindPolicy(event, { ...input(), ...confirmation })).resolves.toMatchObject({commissionSetupPending:true});
+  expect(h.commit.mock.calls[0][0][0].kind).toBe('PENDING_SETUP');
 });
 it('requires an applicable carrier arrangement for the policy term rather than using an expired default', async () => {
   configureStructuredCarrier();
@@ -380,8 +407,8 @@ it('requires an applicable carrier arrangement for the policy term rather than u
   h.rows.set('Quote:q', future);
   await expect(bindPolicy(event, {
     ...input(), terms: packageTerms(future), carrierTermsVersion: 8, carrierArrangementId: 'property-direct',
-  })).rejects.toThrow(/carrier|arrangement|terms/i);
-  expect(h.commit).not.toHaveBeenCalled();
+  })).resolves.toMatchObject({commissionSetupPending:true});
+  expect(h.commit.mock.calls[0][0][0].kind).toBe('PENDING_SETUP');
 });
 
 it('binds receipt-only tracking without guessing a payment arrangement and still freezes the plan', async () => {
@@ -470,4 +497,14 @@ it('keeps live or settled HOA billing out of a new IPFS bind and preserves verif
 it('refuses binding a draft revision until retained terms have been reviewed',async()=>{
  h.rows.set('Quote:q',{...quote,status:'DRAFT',coverageReviewRequired:true});
  await expect(bindPolicy(event,input())).rejects.toThrow('retained terms');expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('keeps a missing commission percentage unknown and atomically schedules HR follow-up',async()=>{
+  const q={...quote,commissionPct:null};h.rows.set('Quote:q',q);
+  await expect(bindPolicy(event,{...input(),agencyRate:'',terms:packageTerms(q)})).resolves.toMatchObject({commissionSetupPending:true});
+  const pending=h.commit.mock.calls[0][0][0];expect(pending.kind).toBe('PENDING_SETUP');expect(pending.value.agencyRateUnits).toBeUndefined();expect(pending.value.entries).toEqual([]);expect(h.handoff).toHaveBeenCalledWith('a',expect.any(String),'q','producer',expect.any(String),true);
+});
+it('cannot record a policy without current client proof and carrier confirmation',async()=>{
+  h.binding.mockRejectedValue(new Error('Missing confirmed authorization'));
+  await expect(bindPolicy(event,input())).rejects.toThrow('Missing confirmed authorization');expect(h.commit).not.toHaveBeenCalled();
 });

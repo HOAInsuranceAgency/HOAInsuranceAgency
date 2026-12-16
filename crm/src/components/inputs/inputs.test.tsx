@@ -12,6 +12,8 @@ vi.mock("aws-amplify/data", () => ({
 }));
 
 import {
+  CurrencyInput,
+  CurrencyTermsInput,
   DateInput,
   FeinInput,
   IntegerInput,
@@ -93,6 +95,25 @@ describe("parse helpers", () => {
   it("groupDigits maps empty to empty, not to an em dash", () => {
     expect(groupDigits("")).toBe("");
     expect(groupDigits("   ")).toBe("");
+  });
+});
+
+describe("quote currency fields", () => {
+  it("keeps cents and raw amounts intact when pasting a dollar amount", async () => {
+    const user = userEvent.setup();
+    render(<Harness Component={CurrencyInput} />);
+    await user.click(field());
+    await user.paste("$45,000.50");
+    await user.tab();
+    expect(field()).toHaveValue("$45,000.50");
+    expect(stored()).toBe("45000.50");
+  });
+
+  it("formats the minimum without altering a percent or the carrier text", async () => {
+    const source = "2% of TIV, minimum $25000";
+    render(<Harness Component={CurrencyTermsInput} initial={source} />);
+    expect(field()).toHaveValue("2% of TIV, minimum $25,000");
+    expect(stored()).toBe(source);
   });
 });
 

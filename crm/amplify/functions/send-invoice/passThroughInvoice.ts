@@ -22,7 +22,9 @@ export function validateInvoiceSourceCharges(input: { invoice: { accountId: stri
     return;
   }
   const legacy = invoice.sourcePricingVersion == null;
-  const charges = legacy && !lines.some(line=>line.sourceQuoteChargeId) ? [] : normalizePassThroughCharges(source?.passThroughCharges);
+  if (source?.billType === 'DIRECT' && invoice.sourcePricingVersion === 1 && lines.some(line => line.kind !== 'BROKER_FEE'))
+    throw new Error('A direct-bill initial invoice cannot collect the carrier premium or supplier charges. Only bill the HOA fee on the reviewed source quote.');
+  const charges = source?.billType === 'DIRECT' && invoice.sourcePricingVersion === 1 || legacy && !lines.some(line=>line.sourceQuoteChargeId) ? [] : normalizePassThroughCharges(source?.passThroughCharges);
   const byId = new Map(charges.map(charge => [charge.id, charge]));
   const initial = invoice.sourcePricingVersion === 1;
   // These values come from the persisted invoice and its actual loaded Policy,

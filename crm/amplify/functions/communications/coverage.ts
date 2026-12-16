@@ -1,6 +1,6 @@
 import type { LeadWorkflow } from "../../../../shared/leadWorkflow";
 import { scopeLegacyQuotes } from "../../../../shared/renewalPolicy";
-import { alternativeQuoteIds, type CommercialPlan } from "../../../../shared/quotePackages";
+import { alternativeQuoteIds, packageForTracking, type CommercialPlan } from "../../../../shared/quotePackages";
 import { dataClient } from "./data";
 import { operationRow } from "./outbox";
 import type { ConversationLink } from "./events";
@@ -28,7 +28,8 @@ export async function reconcileAccountWork(account: Account, workflow?: Row<Lead
     all(token => related.policies({ nextToken: token, limit: 100 })),
   ]);
   const commercial = await get<CommercialPlan>(`commercial:${account.id}`), alternativeIds = alternativeQuoteIds(commercial?.data);
-  const selectedPackage = commercial?.data.options.find(o => o.id === commercial.data.selectedOptionId);
+  const selected = commercial?.data.options.find(o => o.id === commercial.data.selectedOptionId);
+  const selectedPackage = commercial && selected && packageForTracking(commercial.data, selected);
   const { quotes, ambiguous } = scopeLegacyQuotes(rawQuotes.filter(q => q.status === 'BOUND' || !alternativeIds.includes(q.id)), policies);
   if (ambiguous.length) await issue(`renewal-context:${account.id}`, "Choose which expiring policy the ambiguous renewal quotes replace", account.id); else await resolveIssue(`renewal-context:${account.id}`);
   const pendingLead = [...new Set([...quotes.filter(q => ["DRAFT", "SUBMITTED", "QUOTED", "PRESENTED"].includes(q.status) && !q.renewalPolicyId && !policies.some(p => p.quoteId === q.id)).map(q => q.id), ...(selectedPackage?.quoteIds.filter(id => !rawQuotes.some(q => q.id === id && q.status === 'BOUND') || !policies.some(p => p.quoteId === id)) ?? [])])];

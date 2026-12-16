@@ -94,11 +94,12 @@ export function permitted(event: Event) {
     role = activeRole(event.identity, event.request);
   if (!role) throw new Error('Sign in with an active CRM role.');
   const field = event.fieldName ?? event.info?.fieldName;
+  if (field === 'reviewPolicyNumber' && !['OWNER','ADMIN'].includes(role)) throw new Error('An authorized administrator must review policy numbers.');
   if (field === 'commissionAction' && role !== 'OWNER')
     throw new Error(
       'Only the active Owner role can reconcile commissions or change commission records.',
     );
-  if (!['commissionOverview', 'commissionAction', 'bindCommissionPolicy', 'carrierPaymentPreview'].includes(field ?? ''))
+  if (!['commissionOverview', 'commissionAction', 'bindCommissionPolicy', 'carrierPaymentPreview', 'reviewPolicyNumber'].includes(field ?? ''))
     throw new Error('Unknown commission request.');
   return { actor, role, field };
 }
@@ -110,6 +111,7 @@ export async function handler(event: Event) {
     await assertUserSession(event.identity);
     const args = event.arguments ?? {},
       input = object(args.input);
+    if (field === 'reviewPolicyNumber') return {ok:true,...await (await import('./policy-number')).reviewPolicyNumber(event,input)};
     if (field === 'carrierPaymentPreview')
       return { ok: true, ...(await previewCarrierPaymentTerms(event)) };
     if (field === 'bindCommissionPolicy') return { ok: true, ...(await bindPolicy(event, input)) };
@@ -186,7 +188,7 @@ export async function handler(event: Event) {
           })),
         };
       }
-      const [plans, carriers, policies, statements, batches, planDefinitions, accounts] = await Promise.all([
+      const [plans, carriers, policies, statements, batches, planDefinitions, accounts, pending] = await Promise.all([
         store.list<CommissionPlan>('PLAN'),
         store.list<CarrierCommissionTerms>('CARRIER'),
         store.list<CommissionPolicy>('POLICY'),
@@ -194,6 +196,7 @@ export async function handler(event: Event) {
         store.list<CommissionBatch>('BATCH'),
         store.list<CommissionPlanDefinition>('PLAN_DEFINITION'),
         store.list<CommissionAccount>('ACCOUNT'),
+        store.list<store.Data>('PENDING_SETUP'),
       ]);
       const earnings = await workspaceEarnings(policies);
       validateAllocationSnapshot(policies, batches, earnings);
@@ -204,6 +207,12 @@ export async function handler(event: Event) {
         plans,
         planDefinitions,
         accounts,
+        pendingSetups:pending.filter(p=>p.status==='PENDING' && !policies.some(v=>v.id===p.id)).map(p=>({
+          id:p.id, accountName:p.accountName, policyNumber:p.policyNumber, producerId:p.producerId,
+          producerName:p.producerName, effectiveDate:p.effectiveDate, expirationDate:p.expirationDate,
+          transaction:p.transaction, boundOn:p.boundAt ? agencyDay(String(p.boundAt)) : String(p.createdAt??'').slice(0,10),
+          premiumCents:p.premiumCents, agencyRateUnits:p.agencyRateUnits, issues:p.issues??[],
+        })),
         earnings,
         carriers,
         policies,
@@ -351,6 +360,7 @@ export async function handler(event: Event) {
         'Policy',
         required(input.policyId, 'an existing policy'),
       );
+      const pendingSetup=await store.get<store.Data>('PENDING_SETUP',String(policy.id));
       if (input.policyUpdatedAt !== undefined && input.policyUpdatedAt !== policy.updatedAt) throw new Error('CRM policy details changed. Reopen the policy setup before saving.');
       if (policy.commissionSnapshotId || (await store.get('POLICY', String(policy.id))))
         throw new Error('This policy already has a commission snapshot.');
@@ -414,6 +424,11 @@ export async function handler(event: Event) {
         1_000_000,
         'agency rate',
       );
+      if (pendingSetup) {
+        if(pendingSetup.status!=='PENDING'||pendingSetup.accountId!==policy.accountId||pendingSetup.producerId!==producerId||pendingSetup.transaction!==input.transaction||pendingSetup.effectiveDate!==effectiveDate||pendingSetup.expirationDate!==expirationDate||pendingSetup.premiumCents!==premiumCents||pendingSetup.boundAt && agencyDay(String(pendingSetup.boundAt))!==boundOn||pendingSetup.agencyRateUnits!=null&&pendingSetup.agencyRateUnits!==agencyRateUnits)
+          throw new Error('Complete commission setup using the original bound policy, producer, dates and premium. Servicing changes require a separate review.');
+        if(pendingSetup.issuedRenewalEvidence && pendingSetup.rateDate!==effectiveDate)throw new Error('Review the original renewal date.');
+      }
       if (input.actualReceiptsOnly === true && input.confirmed !== true)
         throw new Error('Confirm actual-receipt tracking for this historical policy before saving.');
       // Historical receipt reconciliation need not replace the carrier's forecast defaults.
@@ -422,7 +437,7 @@ export async function handler(event: Event) {
         : selectCarrierPaymentTerms(carrierTerms, {
         effectiveDate,
         lines: Array.isArray(policy.lines) ? policy.lines.filter((line): line is string => typeof line === 'string') : undefined,
-        billType: policy.billType as 'AGENCY' | 'DIRECT' | undefined,
+        billType: (pendingSetup?.carrierBillType ?? policy.carrierBillType ?? policy.billType) as 'AGENCY' | 'DIRECT' | undefined,
         transaction: input.transaction as 'NEW' | 'RENEWAL',
       });
       const { arrangements: _arrangements, ...carrierSnapshotTerms } = selectedCarrierTerms;
@@ -437,7 +452,8 @@ export async function handler(event: Event) {
         carrierName: carrierTerms.name,
         producerId,
         producerName: plan.name,
-        boundAt: boundOn, // Historical source establishes a date, not an invented time.
+        ...(pendingSetup?.issuedRenewalEvidence ? {issuedRenewalEvidence:String(pendingSetup.issuedRenewalEvidence)} : {boundAt:pendingSetup?.boundAt ? String(pendingSetup.boundAt) : boundOn}),
+        ...(pendingSetup ? Object.fromEntries(['brokerFeeCents','ipfsCollectionRef','ipfsAmountFinancedCents','ipfsFinancedBrokerFeeCents','ipfsDownPaymentBrokerFeeCents','ipfsConfirmedAt','ipfsConfirmedBy'].filter(k=>pendingSetup[k]!=null).map(k=>[k,pendingSetup[k]])) : {}),
         effectiveDate,
         expirationDate,
         transaction: input.transaction as 'NEW' | 'RENEWAL',
@@ -450,6 +466,7 @@ export async function handler(event: Event) {
       };
       await store.commit(
         [
+          ...(pendingSetup ? [change('PENDING_SETUP',{...pendingSetup,status:'COMPLETED',completedAt:new Date().toISOString(),completedBy:actor,completionEvidence:input.evidence},pendingSetup)] : []),
           change('POLICY', {
             ...snapshot,
             migrationEvidence: String(input.evidence) + (input.actualReceiptsOnly === true
@@ -511,6 +528,7 @@ export async function handler(event: Event) {
           },
         ],
       );
+      if(pendingSetup?.brokerFeeCents && !pendingSetup.ipfsCollectionRef) {try {await (await import('../broker-fees/payments')).reconcileQuotePayments(String(pendingSetup.quoteId));}catch(error){console.error('Broker fee allocation awaits durable recovery',error);}}
       return { ok: true };
     }
     if (operation === 'registerLegacyIpfsCollection') {
@@ -615,6 +633,8 @@ export async function handler(event: Event) {
       return { ok: true };
     }
     if (operation === 'updatePolicyNumber') {
+      const handoff=await (await import('../communications/store')).get(`handoff:${String(input.id)}`);
+      if(handoff)throw new Error('Propose and review the final policy number in the policy handoff so the source reference is retained.');
       const id = required(input.id, 'a policy'),
         snapshot = await store.get<CommissionPolicy>('POLICY', id);
       if (!snapshot) throw new Error('Commission policy not found.');

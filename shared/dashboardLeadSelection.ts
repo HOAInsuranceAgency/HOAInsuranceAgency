@@ -1,4 +1,4 @@
-import { alternativeQuoteIds, type CommercialPlan } from './quotePackages';
+import { alternativeQuoteIds, packageForTracking, type CommercialPlan } from './quotePackages';
 
 /** Reporting needs selected quote membership, never package reviews or signed terms. */
 export interface DashboardLeadSelection {
@@ -11,7 +11,7 @@ export function dashboardLeadSelection(plan: CommercialPlan): DashboardLeadSelec
   const selected = plan.options.find(option => option.id === plan.selectedOptionId);
   return selected ? {
     accountId: plan.accountId,
-    selectedQuoteIds: [...selected.quoteIds],
+    selectedQuoteIds: [...packageForTracking(plan, selected).quoteIds],
     alternativeQuoteIds: alternativeQuoteIds(plan),
   } : null;
 }

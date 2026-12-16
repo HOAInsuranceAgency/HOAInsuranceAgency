@@ -1,3 +1,4 @@
+import {normalizeQuotePropertySchedule, type QuotePropertySchedule} from './quotePropertySchedule';
 import { validCalendarDate } from './renewalPolicy';
 
 /** Quoted text is retained verbatim; never infer a limit, inclusion or endorsement. */
@@ -17,6 +18,7 @@ export function coverageGroups(lines: readonly string[]): CoverageGroup[] {
 export interface CoverageEndorsement { title: string; form: string; edition: string; status: 'INCLUDED' | 'OPTIONAL' | 'EXCLUDED' | 'CONFIRM'; explanation: string; source: string; page: number | null; }
 export interface CoverageRequirement { description: string; dueDate: string; responsibleParty: string; status: 'OPEN' | 'COMPLETE' | 'CONFIRM'; }
 export interface CoverageDetails {
+  propertySchedule?: QuotePropertySchedule;
   quoteReference: string; program: string; revisionDate: string;
   terms: Partial<Record<CoverageGroup, Record<string, string>>>;
   endorsements: CoverageEndorsement[]; requirements: CoverageRequirement[];
@@ -34,6 +36,8 @@ export function normalizeCoverageDetails(value: unknown): CoverageDetails {
   if (value == null || value === '') return emptyCoverageDetails();
   if (typeof value === 'string') { if (value.length > 60000) throw new Error('Coverage details are too long.'); value = JSON.parse(value); }
   const raw = object(value), terms = raw.terms == null ? {} : object(raw.terms), result = emptyCoverageDetails();
+  const schedule=normalizeQuotePropertySchedule(raw.propertySchedule);
+  if(schedule)result.propertySchedule=schedule;
   result.quoteReference = text(raw.quoteReference, 200); result.program = text(raw.program, 200); result.revisionDate = date(raw.revisionDate);
   for (const group of Object.keys(COVERAGE_FIELDS) as CoverageGroup[]) {
     if (terms[group] == null) continue;
@@ -55,11 +59,11 @@ export function normalizeCoverageDetails(value: unknown): CoverageDetails {
   if (JSON.stringify(result).length > 60000) throw new Error('Coverage details are too long.');
   return result;
 }
-export function hasCoverageDetails(details: CoverageDetails): boolean { return !!(details.quoteReference || details.program || details.revisionDate || Object.keys(details.terms).length || details.endorsements.length || details.requirements.length); }
+export function hasCoverageDetails(details: CoverageDetails): boolean { return !!(details.propertySchedule || details.quoteReference || details.program || details.revisionDate || Object.keys(details.terms).length || details.endorsements.length || details.requirements.length); }
 /** Explicit client projection excludes internal source labels and page references. */
 export function publicCoverageDetails(value: unknown) {
   const d = normalizeCoverageDetails(value);
-  return { quoteReference: d.quoteReference, program: d.program, revisionDate: d.revisionDate, terms: d.terms,
+  return { ...(d.propertySchedule ? {propertySchedule:{...d.propertySchedule,source:'',page:null as number|null}} : {}), quoteReference: d.quoteReference, program: d.program, revisionDate: d.revisionDate, terms: d.terms,
     endorsements: d.endorsements.map(({ title, form, edition, status, explanation }) => ({ title, form, edition, status, explanation })),
     requirements: d.requirements.map(({ description, dueDate, responsibleParty, status }) => ({ description, dueDate, responsibleParty, status })) };
 }

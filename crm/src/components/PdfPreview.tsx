@@ -3,10 +3,11 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-d
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { evidenceItemIndexes } from '../lib/pdfEvidence';
 import { Button, ButtonLink } from './ui/Button';
+import { Select } from './ui/Select';
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** Render locally, without a browser PDF plug-in or sending files to another service. */
-export default function PdfPreview({url,title,page=1,onPageChange,evidence}:{url:string;title:string;page?:number;onPageChange?:(page:number)=>void;evidence?:{page:number;excerpt:string}}) {
+export default function PdfPreview({url,title,page=1,onPageChange,evidence,onToggleFit,fitPage}:{onToggleFit?:()=>void;fitPage?:boolean;url:string;title:string;page?:number;onPageChange?:(page:number)=>void;evidence?:{page:number;excerpt:string}}) {
   const [document,setDocument]=useState<PDFDocumentProxy|null>(null),[current,setCurrent]=useState(page),[error,setError]=useState(''),[loading,setLoading]=useState(true),[width,setWidth]=useState(600),[text,setText]=useState('');
   const [highlighted,setHighlighted]=useState(false);
   const canvas=useRef<HTMLCanvasElement>(null),body=useRef<HTMLDivElement>(null);
@@ -51,6 +52,14 @@ export default function PdfPreview({url,title,page=1,onPageChange,evidence}:{url
     return()=>{cancelled=true;render?.cancel();};
   },[document,current,width,evidence?.page,evidence?.excerpt]);
   const number=document?Math.max(1,Math.min(current,document.numPages)):current;
-  const change=(next:number)=>{setCurrent(next);onPageChange?.(next);};
-  return <section className="pdf-preview" aria-label={title}><div className="pdf-preview-toolbar"><Button variant="secondary" disabled={!document || number<=1} onClick={()=>change(number-1)}>Previous page</Button><span aria-live="polite">{document?`Page ${number} of ${document.numPages}`:'Loading PDF…'}</span><Button variant="secondary" disabled={!document || number>=document.numPages} onClick={()=>change(number+1)}>Next page</Button></div><div className="pdf-preview-page" ref={body} aria-busy={loading}>{error?<p role="alert">Could not display this PDF. <ButtonLink href={url} target="_blank" rel="noopener noreferrer">Open original PDF</ButtonLink></p>:<><canvas ref={canvas} role="img" aria-label={`${title}, page ${number}`}/>{loading && <p role="status">Preparing page…</p>}</>}</div>{evidence?.page===number&&!loading&&!error&&<p className="muted small" role="status">{highlighted?"Source text highlighted. Confirm the surrounding terms.":"Exact source highlight unavailable. Check the page and quoted excerpt."}</p>}{text && <details className="pdf-preview-text"><summary>Page text</summary><p>{text}</p></details>}</section>;
+  const change=(next:number)=>{
+    if (body.current) body.current.scrollTop=0;
+    setCurrent(next);onPageChange?.(next);
+  };
+  return <section className="pdf-preview" aria-label={title}><div className="pdf-preview-toolbar"><Button variant="secondary" controlSize={onToggleFit?'compact':undefined} disabled={!document || number<=1} onClick={()=>change(number-1)}>Previous page</Button>{document && onToggleFit ? <div className="proposal-page-tools">
+      <Select controlSize="compact" aria-label="Go to proposal page" value={number} onChange={event=>change(Number(event.target.value))}>
+        {Array.from({length:document.numPages},(_,i)=><option key={i} value={i+1}>Page {i+1} of {document.numPages}</option>)}
+      </Select>
+      <Button variant="secondary" controlSize="compact" onClick={onToggleFit}>{fitPage?'Fit width':'Fit page'}</Button>
+    </div> : <span aria-live="polite">{document?`Page ${number} of ${document.numPages}`:'Loading PDF…'}</span>}<Button variant="secondary" controlSize={onToggleFit?'compact':undefined} disabled={!document || number>=document.numPages} onClick={()=>change(number+1)}>Next page</Button></div><div className="pdf-preview-page" ref={body} aria-busy={loading}>{error?<p role="alert">Could not display this PDF. <ButtonLink href={url} target="_blank" rel="noopener noreferrer">Open original PDF</ButtonLink></p>:<><canvas ref={canvas} role="img" aria-label={`${title}, page ${number}`}/>{loading && <p role="status">Preparing page…</p>}</>}</div>{evidence?.page===number&&!loading&&!error&&<p className="muted small" role="status">{highlighted?"Source text highlighted. Confirm the surrounding terms.":"Exact source highlight unavailable. Check the page and quoted excerpt."}</p>}{text && <details className="pdf-preview-text"><summary>Page text</summary><p>{text}</p></details>}</section>;
 }
