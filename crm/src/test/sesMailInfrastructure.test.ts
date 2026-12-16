@@ -6,7 +6,7 @@ import { Function, Code, Runtime } from "aws-cdk-lib/aws-lambda";
 import { Topic } from "aws-cdk-lib/aws-sns";
 import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 
-const config = vi.hoisted(() => ({ migrationDestination: true, migrationPreview: false, businessBranch: "main" }));
+const config = vi.hoisted(() => ({ migrationDestination: true, migrationPreview: false, businessBranch: "main", migrationExecution: { workersEnabled: true } }));
 vi.mock("../../amplify/migration-config", () => config);
 import { installTransactionalMail } from "../../amplify/transactional-mail";
 const identity = "arn:aws:ses:us-east-1:917680434255:identity/protectmyhoa.com";
@@ -38,7 +38,7 @@ function attachedSendStatements(existing: any, permissions: any, name: string): 
   return policies.flatMap((policy: any) => policy.Properties.PolicyDocument.Statement);
 }
 beforeEach(() => {
-  config.migrationDestination = true; config.migrationPreview = false; config.businessBranch = "main";
+  config.migrationExecution.workersEnabled = true; config.migrationDestination = true; config.migrationPreview = false; config.businessBranch = "main";
   vi.stubEnv("HOA_TRANSACTIONAL_MAIL_PROVIDER", "ses"); vi.stubEnv("HOA_SES_DAILY_LIMIT", "1000"); vi.stubEnv("HOA_SES_MONTHLY_LIMIT", "30000");
   vi.stubEnv("HOA_TRANSACTIONAL_MAIL_RELEASE", "true"); vi.stubEnv("HOA_TRANSACTIONAL_MAIL_RECOVERY_ENABLED", "false"); vi.stubEnv("HOA_SES_VERIFICATION_EXPIRES_AT", "");
 });
@@ -72,7 +72,12 @@ describe("SES-only transactional mail infrastructure", () => {
       const functionRole = mailFunction(existing, name).Properties.Role["Fn::GetAtt"][0];
       expect(JSON.stringify(existing.Resources[functionRole].Properties.ManagedPolicyArns)).toContain("TransactionalMailSendPermissions");
       const ss = attachedSendStatements(existing, permissions, name);
-      const allowedRecipients = name === "magicLinkVerify" ? ["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com"] : ["jake@getgim.com"];
+      const proposal = name === "communications" || name === "proposalClient";
+      const allowedRecipients = name === "magicLinkVerify" ? ["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com"]
+        : proposal ? ["jake@getgim.com", "ethanroden@getgim.com", "holly@protectmyhoa.com"] : ["jake@getgim.com"];
+      const vars = mailFunction(existing, name).Properties.Environment.Variables;
+      expect(vars.HOA_STAGING_PROPOSAL_MAIL).toBe(branch === "staging" && proposal ? name : undefined);
+      if (proposal) expect(vars.HOA_MIGRATION_WORKERS_ENABLED).toBe(branch === "staging" ? "true" : undefined);
       const boundary = ss.find(s => s.Effect === "Deny" && s.NotResource); expect(boundary.NotResource).toHaveLength(2); expect(JSON.stringify(boundary)).toContain("identity/protectmyhoa.com"); expect(JSON.stringify(boundary)).toContain(`configuration-set/hoa-transactional-${branch}`);
       expect(ss.some(s => s.Effect === "Deny" && s.Condition?.StringNotEquals?.["ses:FromAddress"]?.join() === allowedFrom.join())).toBe(true);
       const alternate = ss.find(s => s.Effect === "Deny" && Array.isArray(s.Action) && s.Action.includes("ses:SendRawEmail"));
@@ -86,15 +91,18 @@ describe("SES-only transactional mail infrastructure", () => {
       expect(JSON.stringify(ss)).not.toContain("aws:CurrentTime");
     }
   });
-  it("grants the extra staging login recipients to authentication only", () => {
+  it("keeps the two staging signing roles separate from staff login and respects worker holds", () => {
     config.businessBranch = "staging";
+    config.migrationExecution.workersEnabled = false;
     const { existing, permissions } = infra();
-    expect(resources(permissions).filter(r => r.Type === "AWS::IAM::ManagedPolicy")).toHaveLength(2);
+    expect(resources(permissions).filter(r => r.Type === "AWS::IAM::ManagedPolicy")).toHaveLength(3);
     for (const name of senders) {
       const serialized = JSON.stringify(attachedSendStatements(existing, permissions, name));
-      for (const recipient of ["ethanroden@getgim.com", "brian@protectmyhoa.com"]) {
-        expect(serialized.includes(recipient)).toBe(name === "magicLinkVerify");
-      }
+      const proposal = name === "communications" || name === "proposalClient";
+      expect(serialized.includes("brian@protectmyhoa.com")).toBe(name === "magicLinkVerify");
+      expect(serialized.includes("ethanroden@getgim.com")).toBe(proposal || name === "magicLinkVerify");
+      expect(serialized.includes("holly@protectmyhoa.com")).toBe(proposal);
+      if (proposal) expect(mailFunction(existing, name).Properties.Environment.Variables.HOA_MIGRATION_WORKERS_ENABLED).toBe("false");
     }
   });
   it("uses one independent stateless managed policy instead of repeating the boundary in sender inline policies", () => {
