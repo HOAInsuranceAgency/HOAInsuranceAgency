@@ -19,6 +19,16 @@ vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>
 vi.mock('../../amplify/functions/communications/store',async original=>{
   const actual=await original<typeof import('../../amplify/functions/communications/store')>();
   const execute=async(writes:any[])=>{
+    // DynamoDB rejects duplicate operations on a single key before evaluating conditions.
+    const keys=new Set<string>();
+    for (const op of writes) {
+      const write=op.Put??op.ConditionCheck??op.Update??op.Delete;
+      const id=write?.Item?.id??write?.Key?.id;
+      if (!id || !write.TableName) continue;
+      const key=write.TableName+':'+id;
+      if (keys.has(key)) throw new Error('Duplicate transaction target '+key);
+      keys.add(key);
+    }
     const callback=h.beforeCommit;h.beforeCommit=undefined;callback?.();
     for(const write of writes){const w=write.Put ?? write.ConditionCheck ?? write.Update;if(w.TableName==='UserAccess')continue;
       const old=w.TableName==='Communication'?h.rows.get(w.Item?.id ?? w.Key?.id):h.models.get(`${w.TableName}:${w.Key?.id}`);

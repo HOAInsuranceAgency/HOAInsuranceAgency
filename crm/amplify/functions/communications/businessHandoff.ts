@@ -237,6 +237,15 @@ export async function businessDeliveryContext(input:{accountId:string},actor:str
   return context;
 }
 /** Freeze the PDF and selected attachments once; prepare never regenerates them. */
+// A package's contact check already guards this workflow key. Ensure the
+// authorization and design reads saw the same assignment before reusing it.
+function deliveryWorkflowChecks(workflow:Row<LeadWorkflow>|undefined, design?:Awaited<ReturnType<typeof readProposalDesign>>) {
+  if (!design) return workflow ? [check(workflow)] : [];
+  if (workflow?.version!==design.workflow?.version || workflow?.data.salespersonId!==design.workflow?.data.salespersonId)
+    throw businessValidation('The account assignment changed. Review a new preview.');
+  return [];
+}
+
 export async function previewBusinessDelivery(input:BusinessDeliverySelection,actor:string,access:ServerAccess={admin:false}):Promise<BusinessDeliveryPreview> {
   const workflow=await accountAccess(input.accountId,actor,access);
   const source=await loadDeliverySource(input),identity=await sender(actor),selected=await thread(input.accountId,input.conversationId);
@@ -272,7 +281,7 @@ export async function previewBusinessDelivery(input:BusinessDeliverySelection,ac
   const preview:BusinessDeliveryPreview={id,previewId:id,previewHash:'',selection:{accountId:input.accountId,kind:input.kind,recordId:input.recordId,conversationId:selected.id,documentIds:input.documentIds ?? []},sender:identity.sender,conversationId:selected.id,conversationLabel:selected.label,subject,body,facts:source.facts,quotes:source.quotes,attachments:files.map(f=>({id:f.id,name:f.name,contentType:f.contentType,size:f.size,sha256:f.sha256})),warnings:['Nothing has been sent. Review every attachment and recipient in Front before sending.',...(input.kind==='PACKAGE'?['Use client-facing carrier quotations and required notices. Check selected source documents for private agency compensation and wholesaler payment instructions.']:[]),...(input.kind==='PACKAGE' && source.files.length===0?['No carrier quotation PDFs are selected. The proposal contains recorded terms only; review the carrier quotations before sending.']:[])],expiresAt:new Date(Date.now()+600_000).toISOString()};
   preview.previewHash=hash(canonical({actor,preview,sourceFingerprint:source.fingerprint}));
   const stored=row('BUSINESS_PREVIEW',id,{...(proposalPreparationHash?{proposalPreparationHash}:{}),...(proposalState?{proposalDesignHash:hash(canonical(proposalState.design))}:{}),actor,preview,sourceFingerprint:source.fingerprint,files,reference,memberVersion:identity.member.version,allowedRecipients:selected.allowedRecipients,commercialVersion:source.commercial?.version,contentProof} satisfies PreviewRecord,{accountId:input.accountId});
-  await commit([put(stored),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,input.recordId,proposalState):[]),...(workflow?[check(workflow)]:[]),check(identity.member),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);
+  await commit([put(stored),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,input.recordId,proposalState):[]),...deliveryWorkflowChecks(workflow,proposalState),check(identity.member),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);
   return preview;
 }
 async function freshPreview(input:PrepareBusinessDraftInput,actor:string) {
@@ -402,7 +411,7 @@ export async function prepareBusinessDraft(input:PrepareBusinessDraftInput,actor
   const data:AttemptRecord={id,requestId:input.requestId,accountId:input.accountId,kind:p.selection.kind,recordId:p.selection.recordId,state:'PREPARING',from:p.sender.senderEmail,to:recipients.to,cc:recipients.cc,conversationId:selected.id,preparedAt:new Date().toISOString(),actor,previewId:stored.id,previewHash:p.previewHash,requestHash,reference:stored.data.reference,facts:p.facts,files:stored.data.files,quoteTerms:source.quoteTerms,sender:p.sender,sourceFingerprint:source.fingerprint,contentProof:stored.data.contentProof};
   const intent=row('BUSINESS_DELIVERY',id,data,{accountId:input.accountId});
   const pointer=row('BUSINESS_TARGET',targetId,{accountId:input.accountId,kind:p.selection.kind,recordId:p.selection.recordId,attemptId:id} satisfies TargetPointer,{accountId:input.accountId,previous:target});
-  try{await commit([put(intent),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,p.selection.recordId,proposalState):[]),put(pointer,target),...(prior?[check(prior)]:[]),put(row('BUSINESS_REFERENCE',`business-reference:${data.reference}`,{attemptId:id,accountId:input.accountId},{accountId:input.accountId})),check(stored),check(identity.member),...(workflow?[check(workflow)]:[]),...(selected.link?[check(selected.link)]:[]),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);}catch(error){
+  try{await commit([put(intent),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,p.selection.recordId,proposalState):[]),put(pointer,target),...(prior?[check(prior)]:[]),put(row('BUSINESS_REFERENCE',`business-reference:${data.reference}`,{attemptId:id,accountId:input.accountId},{accountId:input.accountId})),check(stored),check(identity.member),...deliveryWorkflowChecks(workflow,proposalState),...(selected.link?[check(selected.link)]:[]),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);}catch(error){
     if(!conflict(error))throw error;existing=await get<AttemptRecord>(id);if(existing){if(existing.data.requestHash===requestHash)return attemptDto(existing.data);throw new Error('This request ID was claimed by another draft attempt. Check its status before changing it');}
     const claimed=await get<TargetPointer>(targetId);if(claimed?.data.attemptId!==target?.data.attemptId)throw new Error('Another draft attempt claimed this item. Check its history before creating another');
     throw businessValidation('The source changed while preparing the draft. Review it again');

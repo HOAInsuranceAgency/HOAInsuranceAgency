@@ -98,6 +98,17 @@ export async function bindingWorkflowOperation(operation:string,input:Record<str
   if(input.requirementsReviewed!==true)throw new Error('Review carrier requirements and confirm they are satisfied.');
   const proposalId=deliveryId(input.proposalId,'proposal'),verified=await verifiedBindingProposal(accountId,quoteId,proposalId),s=verified.proposal.data.snapshot,at=new Date().toISOString();
   let data:BindingRecord;const checks:Write[]=[...verified.checks];
+  if(operation==='recordBindingRequest' && previous?.data.state==='CONFIRMED'){
+    if(previous.data.accountId!==accountId||previous.data.quoteId!==quoteId||previous.data.proposalId===proposalId)
+      throw new Error('A carrier confirmation is already recorded. Review the existing binding before starting another request.');
+    if(input.replaceConfirmedProposalId!==previous.data.proposalId)
+      throw new Error('Review the previous confirmation and resolve it with the carrier before recording a replacement request.');
+    // Keep the immutable prior record, including its original evidence links. The version
+    // guard on the current record and this insert must both succeed in one transaction.
+    checks.push(put(row('BINDING_HISTORY',`binding-history:${quoteId}:${previous.version}`,{
+      previous:previous.data,replacedBy:actor,replacedAt:at,replacementProposalId:proposalId,
+    },{accountId})));
+  }else if(input.replaceConfirmedProposalId!==undefined)throw new Error('The prior confirmation changed. Refresh before saving.');
   const form=operation==='recordBindingRequest'?verified.proposal.data.applications?.find(f=>f.quoteId===quoteId):undefined;
   let attachment:AttachedEvidence|undefined;
   if(form?.electronic){
@@ -120,7 +131,6 @@ export async function bindingWorkflowOperation(operation:string,input:Record<str
   if(operation==='recordBindingRequest') {
     if(form&&!attachment)
       throw new Error('Attach and verify the separately signed carrier application before recording the request.');
-    if(previous?.data.state==='CONFIRMED')throw new Error('A carrier confirmation is already recorded. Review the existing binding before starting another request.');
     const {saved:settings,settings:values}=await readWorkflowSettings();
     checks.push(settings?check(settings):absent(SALES_WORKFLOW_SETTINGS_KEY));
     const carrierDeadlineAt=input.carrierDeadlineAt?externalDeadline(String(input.carrierDeadlineAt)).dueAt:undefined;

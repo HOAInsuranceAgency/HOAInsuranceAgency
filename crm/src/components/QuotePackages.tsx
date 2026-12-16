@@ -224,8 +224,6 @@ function QuotePackagesContent({
 
                   (q) =>
 
-                    !q.renewalPolicyId &&
-
                     q.status !== 'LOST' &&
 
                     q.status !== 'DECLINED',
@@ -251,8 +249,6 @@ function QuotePackagesContent({
   const selectableQuotes = quotes.filter(
 
     (q) =>
-
-      !q.renewalPolicyId &&
 
       (['QUOTED', 'PRESENTED', 'BOUND'].includes(q.status) ||
 
@@ -885,7 +881,7 @@ function QuotePackagesContent({
 
                             'Carrier not recorded'}{' '}
 
-                          · {(q.lines ?? []).join(', ')}
+                          · {(q.lines ?? []).join(', ')}{q.renewalPolicyId ? ' · Renewal' : ''}
 
                           <small>
 

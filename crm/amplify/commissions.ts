@@ -61,6 +61,16 @@ export function installCommissions(backend: typeof Backend, communicationTable: 
     roles: [fn.resources.lambda.role!],
   });
   sourcePermissions.addStatements(new PolicyStatement({actions:['dynamodb:PutItem'],resources:[communicationTable.tableArn],conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['handoff:*','policy-number:*']}}}));
+  fn.addEnvironment('QUOTE_TABLE', `Quote-${api.apiId}-NONE`);
+  const activityName = `Activity-${api.apiId}-NONE`;
+  fn.addEnvironment('ACTIVITY_TABLE', activityName);
+  sourcePermissions.addStatements(
+    new PolicyStatement({actions:['dynamodb:UpdateItem'],resources:[communicationTable.tableArn],
+      conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['commercial:*']}}}),
+    new PolicyStatement({actions:['dynamodb:PutItem'],
+      resources:[Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:activityName})],
+      conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['communication:*']}}}),
+  );
   for (const model of ['Account', 'Quote', 'Policy', 'Carrier']) {
     const name = `${model}-${api.apiId}-NONE`,
       arn = Stack.of(api).formatArn({ service: 'dynamodb', resource: 'table', resourceName: name });

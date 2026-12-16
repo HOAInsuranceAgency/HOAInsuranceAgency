@@ -11,6 +11,10 @@ import { handoffResources, packageProgress } from '../../amplify/functions/commu
 beforeEach(() => {
   vi.clearAllMocks(); h.rows.clear(); h.ready.mockResolvedValue({}); h.confirmed.mockResolvedValue({}); h.account.mockResolvedValue({ id: 'a' });
   for (const name of ['Policy', 'Quote', 'Invoice', 'InvoiceLine']) h.models[name] = { list: vi.fn().mockResolvedValue({ data: [] }) };
+  h.models.Account = { get:vi.fn(async ({id})=>({data:{id,invoices:async (args:unknown)=>{
+    const page=await h.models.Invoice.list(args);
+    return {...page,data:page.data.map((invoice:any)=>({...invoice,lines:(options:unknown)=>h.models.InvoiceLine.list(invoice.id,options)}))};
+  }}})) };
   h.models.Carrier = { get: vi.fn().mockImplementation(async ({id}) => ({data:{id,name:'Harbor Mutual'}})) };
   h.models.Document = { listDocumentByEntityId: vi.fn().mockResolvedValue({ data: [] }) };
   h.rows.set('commercial:a', { data: { accountId: 'a', requiredLines: ['Property','Liability'], selectedOptionId: 'o', options: [{ id: 'o', name: 'Package A', quoteIds: ['q1', 'q2'] }] } });
@@ -74,6 +78,9 @@ it('matches pre-bind and grouped invoice anchors without exposing another accoun
   expect(result.policies[1].invoices.map(i => i.id)).toEqual(['group', 'line-only']);
   expect(result.policies[0].documents.map(d => d.id)).toEqual(['d1']); expect(JSON.stringify(result)).not.toContain('private'); expect(JSON.stringify(result)).not.toContain('foreign');
   expect(h.models.Invoice.list).toHaveBeenCalledTimes(2);
+  expect(h.models.Account.get).toHaveBeenCalledWith({id:'a'});
+  expect(h.models.Invoice.list).toHaveBeenLastCalledWith({nextToken:'page2'});
+  expect(h.models.InvoiceLine.list.mock.calls.map(([id]:string[])=>id)).toEqual(['pre','group','line-only']);
 });
 it('does not report missing invoices when a paginated billing read fails', async () => {
   h.models.Invoice.list.mockResolvedValue({ data: [], errors: [{ message: 'Unavailable' }] });
@@ -93,4 +100,12 @@ it('does not hide a missing package quote behind the completed handoff of the ot
  const result=await packageProgress({accountId:'a',optionId:'o'});
  expect(result.items).toMatchObject([{stage:'COMPLETE'},{stage:'REVIEW'}]);
  expect(result.coverageProblems).toEqual(expect.arrayContaining(['A quote is missing','Missing Liability']));
+});
+
+it('fails closed when the next page of a linked invoice cannot be read',async()=>{
+  h.models.Invoice.list.mockResolvedValue({data:[{id:'one',accountId:'a',status:'PAID'}]});
+  h.models.InvoiceLine.list.mockResolvedValueOnce({data:[],nextToken:'next-line'})
+    .mockResolvedValueOnce({data:[],errors:[{message:'Unavailable'}]});
+  await expect(handoffResources({accountId:'a'})).rejects.toThrow('shared invoices');
+  expect(h.models.InvoiceLine.list).toHaveBeenLastCalledWith('one',{nextToken:'next-line'});
 });

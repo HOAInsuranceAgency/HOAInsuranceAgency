@@ -15,21 +15,22 @@ import {client,type CrmDocument,friendlyError} from '../lib/client';
 export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,summary}:{summary?:string;accountId:string;quoteId:string;onClose:()=>void;onConfirmed:()=>void}) {
   const state=useAsyncResource(()=>communicationRequest('bindingWorkflow',{accountId,quoteId}),[accountId,quoteId],{live:true});
   const [selected,setSelected]=useState(''),[evidence,setEvidence]=useState(''),[reviewed,setReviewed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [replaceConfirmed,setReplaceConfirmed]=useState(false);
   const [carrierDeadline,setCarrierDeadline]=useState('');
   const [attachment,setAttachment]=useState<{documentId:string;documentVersion:string}|null>(null),[attachOpen,setAttachOpen]=useState(false),[download,setDownload]=useState('');
-  useLiveUpdateBlock(busy||!!evidence||reviewed||!!attachment||!!carrierDeadline);
+  useLiveUpdateBlock(busy||replaceConfirmed||!!evidence||reviewed||!!attachment||!!carrierDeadline);
   const context=state.data,record=context?.binding,id=selected||(context?.proposals.some(p=>p.id===record?.proposalId&&p.ready)?record?.proposalId:undefined)||context?.proposals.find(p=>p.ready)?.id||context?.proposals[0]?.id||'',proposal=context?.proposals.find(p=>p.id===id),requestCurrent=record?.proposalId===id;
-  useEffect(()=>{setError('');setReviewed(false);setEvidence('');setAttachment(null);setCarrierDeadline('');setDownload('');},[context?.version,id,record?.state,proposal?.version,proposal?.ready]);
+  useEffect(()=>{setReplaceConfirmed(false);setError('');setReviewed(false);setEvidence('');setAttachment(null);setCarrierDeadline('');setDownload('');},[context?.version,id,record?.state,proposal?.version,proposal?.ready]);
   const applicationRequired=proposal?.applicationRequired&&(!record||!requestCurrent);
   const electronic=proposal?.applicationRecordId;
   const [applicationVerified,setApplicationVerified]=useState(false);
   useEffect(()=>{setApplicationVerified(false);setError('');},[attachment,id,context?.version,electronic]);
   const statusUnavailable = state.loading || !!state.error || !!state.refreshError;
   const mismatchedConfirmation = record?.state === 'CONFIRMED' && !requestCurrent;
-  async function save(){if(!context||!proposal||busy||statusUnavailable)return;setBusy(true);setError('');try{
+  async function save(){if(!context||!proposal||busy||statusUnavailable||(mismatchedConfirmation&&!replaceConfirmed))return;setBusy(true);setError('');try{
     const common={accountId,quoteId,proposalId:proposal.id,version:context.version,evidence,...attachment,...(applicationRequired?{applicationVerified,...(electronic?{applicationRecordId:electronic}:{})}:{}),requirementsReviewed:reviewed};
     if(record?.state==='REQUESTED'&&requestCurrent)await communicationRequest('recordCarrierConfirmation',{...common,effectiveAt:proposal.effectiveAt},true);
-    else await communicationRequest('recordBindingRequest',{...common,...(carrierDeadline?{carrierDeadlineAt:new Date(carrierDeadline).toISOString()}:{})},true);
+    else await communicationRequest('recordBindingRequest',{...common,...(mismatchedConfirmation&&replaceConfirmed?{replaceConfirmedProposalId:record?.proposalId}:{}),...(carrierDeadline?{carrierDeadlineAt:new Date(carrierDeadline).toISOString()}:{})},true);
     setEvidence('');setReviewed(false);setCarrierDeadline('');setAttachment(null);setAttachOpen(false);await state.refetch();
   }catch(e){setError(friendlyError(e,'Could not save binding progress.'));}finally{setBusy(false);}}
   async function prepareEvidence(intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'){setError('');try{const result=await communicationRequest('bindingEvidenceDocument',{accountId,quoteId,intent,...(intent==='APPLICATION'?{proposalId:id}:{})});
@@ -38,7 +39,7 @@ export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,s
       const link=document.createElement('a');link.href=result.url;link.download='Signed-carrier-application.pdf';link.rel='noopener';link.click();
       if(result.url.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(result.url),60000);
     }else setDownload(result.url);}catch(e){setError(friendlyError(e,'Could not retrieve retained carrier evidence.'));}}
-  const currentStep=statusUnavailable||mismatchedConfirmation||!proposal?.ready?0:!record||!requestCurrent?1:record.state==='REQUESTED'?2:3;
+  const currentStep=statusUnavailable||(mismatchedConfirmation&&!replaceConfirmed)||!proposal?.ready?0:!record||!requestCurrent?1:record.state==='REQUESTED'?2:3;
   return <Modal title="Binding progress" className="binding-dialog" onClose={()=>{if(!busy)onClose();}}>
    <section className="workflow-surface binding-progress" aria-label="Binding progress">
    {summary&&<div className="binding-summary">{summary}</div>}
@@ -46,12 +47,17 @@ export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,s
    <ol className="workflow-steps" aria-label="Binding stages">{['Client authorization','Carrier request','Carrier confirmation','Policy record'].map((label,i)=><li key={label} data-state={i<currentStep?'complete':i===currentStep?'current':'upcoming'} aria-current={i===currentStep?'step':undefined}><span aria-hidden="true">{i<currentStep?'✓':i+1}</span>{label}</li>)}</ol>
    {state.loading&&<p>Checking client authorization…</p>}{(state.error||state.refreshError)&&<p role="alert">{state.error||state.refreshError} <Button variant="link" disabled={busy||state.loading} onClick={()=>void state.refetch()}>Refresh binding status</Button></p>}
    {context&&(!context.proposals.length?<div className="workflow-empty"><h4>Client authorization needed</h4><p>Open the package’s <strong>Client review &amp; signing</strong> to obtain signed acknowledgment and separate binding authorization.</p></div>:<div className="binding-progress__layout"><div className="binding-progress__main">
-    <div className="workflow-section-heading"><h4>{mismatchedConfirmation?'Review prior carrier confirmation':!proposal?.ready?'Complete client authorization':record?.state==='CONFIRMED'?'Ready for the policy record':record&&requestCurrent?'Record the carrier confirmation':'Record the sent request'}</h4><p>{!proposal?.ready?'Resolve the signing items below before recording a carrier request.':record?.state==='CONFIRMED'?'Review the confirmation before continuing.':record&&requestCurrent?'Verify the carrier response against the signed terms.':'After sending the request, confirm it here to link the signed terms and quote.'}</p></div>
-    {context.proposals.length===1&&proposal?<p className="small muted">Signed proposal · {proposal.reference} · Version {proposal.version}</p>:<label className="field">Signed proposal<Select value={id} disabled={busy||record?.state==='CONFIRMED'} onChange={e=>{setSelected(e.target.value);setReviewed(false);setEvidence('');setAttachment(null);setCarrierDeadline('');}}><option value="">Choose a proposal</option>{context.proposals.map(p=><option value={p.id} key={p.id}>{p.reference} · Version {p.version}{!p.ready?' · Review needed':''}</option>)}</Select></label>}
+    <div className="workflow-section-heading"><h4>{mismatchedConfirmation?replaceConfirmed?'Record the replacement request':'Review prior carrier confirmation':!proposal?.ready?'Complete client authorization':record?.state==='CONFIRMED'?'Ready for the policy record':record&&requestCurrent?'Record the carrier confirmation':'Record the sent request'}</h4><p>{!proposal?.ready?'Resolve the signing items below before recording a carrier request.':mismatchedConfirmation?'A new request needs fresh carrier confirmation.':record?.state==='CONFIRMED'?'Review the confirmation before continuing.':record&&requestCurrent?'Verify the carrier response against the signed terms.':'After sending the request, confirm it here to link the signed terms and quote.'}</p></div>
+    {context.proposals.length===1&&proposal?<p className="small muted">Signed proposal · {proposal.reference} · Version {proposal.version}</p>:<label className="field">Signed proposal<Select value={id} disabled={busy||replaceConfirmed||record?.state==='CONFIRMED'&&!!context.proposals.find(p=>p.id===record.proposalId&&p.ready)} onChange={e=>{setSelected(e.target.value);setReviewed(false);setEvidence('');setAttachment(null);setCarrierDeadline('');}}><option value="">Choose a proposal</option>{context.proposals.map(p=><option value={p.id} key={p.id}>{p.reference} · Version {p.version}{!p.ready?' · Review needed':''}</option>)}</Select></label>}
     {proposal?.problems.map(p=><p key={p} role="status" className="binding-progress__warning">{p}</p>)}
     {record&&!requestCurrent&&record.state!=='CONFIRMED'&&<p className="binding-progress__warning">The previous request is for an earlier proposal. Send and record a fresh request for this authorized version.</p>}
     {mismatchedConfirmation&&<p role="status" className="binding-progress__warning">The retained carrier confirmation belongs to a different proposal. Review the changed terms and carrier confirmation before creating a policy record. The previous evidence remains unchanged.</p>}
-    {record?.state==='CONFIRMED'?<><div className="binding-progress__confirmation"><strong>Carrier confirmation recorded</strong><p>{record.confirmationEvidence}</p>{record.confirmationDocument&&<Button variant="link" onClick={()=>void prepareEvidence('CONFIRMATION')}>Prepare retained confirmation PDF</Button>}</div><div className="form-actions"><Button variant="primary" onClick={onConfirmed} disabled={!proposal?.ready||!requestCurrent||statusUnavailable||busy}>Continue to policy record</Button></div></>:<>
+    {mismatchedConfirmation&&proposal?.ready&&<label className="quote-authorization-check">
+      <Input type="checkbox" checked={replaceConfirmed} disabled={busy||statusUnavailable}
+        onChange={e=>{setReplaceConfirmed(e.target.checked);setReviewed(false);setApplicationVerified(false);setEvidence('');setAttachment(null);}}/>
+      I resolved the earlier confirmation with the carrier and need a new request for these signed terms.
+    </label>}
+    {record?.state==='CONFIRMED'&&(!mismatchedConfirmation||!replaceConfirmed)?<><div className="binding-progress__confirmation"><strong>Carrier confirmation recorded</strong><p>{record.confirmationEvidence}</p>{record.confirmationDocument&&<Button variant="link" onClick={()=>void prepareEvidence('CONFIRMATION')}>Prepare retained confirmation PDF</Button>}</div><div className="form-actions"><Button variant="primary" onClick={onConfirmed} disabled={!proposal?.ready||!requestCurrent||statusUnavailable||busy}>Continue to policy record</Button></div></>:<>
       {proposal?.ready&&<>{record && requestCurrent ?
         <label className="field">Carrier confirmation reference<Input value={evidence} maxLength={2000} disabled={busy} onChange={e=>setEvidence(e.target.value)} placeholder="Carrier message, binder or document reference"/></label>
         : <details className="workflow-optional">
@@ -74,7 +80,7 @@ export default function BindingProgress({accountId,quoteId,onClose,onConfirmed,s
       {proposal?.ready&&!statusUnavailable&&(!reviewed||applicationRequired&&!applicationVerified||record&&requestCurrent&&!evidence.trim())&&
         <p className="small muted">To continue: {applicationRequired&&!attachment&&!electronic?'choose or upload the signed application.':applicationRequired&&!applicationVerified?'verify the returned application.':record&&requestCurrent&&!evidence.trim() ?
           'enter the carrier confirmation reference.' : 'confirm the requirements review.'}</p>}
-     <div className="form-actions"><Button variant="primary" disabled={busy||statusUnavailable||!proposal?.ready||!!applicationRequired&&((!attachment&&!electronic)||!applicationVerified)||!reviewed||!!record&&requestCurrent&&!evidence.trim()} onClick={()=>void save()}>{busy?'Saving…':record&&requestCurrent?'Record carrier confirmation':'Record sent request'}</Button></div>
+     <div className="form-actions"><Button variant="primary" disabled={busy||statusUnavailable||!proposal?.ready||!!applicationRequired&&((!attachment&&!electronic)||!applicationVerified)||!reviewed||!!record&&requestCurrent&&!evidence.trim()} onClick={()=>void save()}>{busy?'Saving…':record&&requestCurrent?'Record carrier confirmation':mismatchedConfirmation?'Record replacement request':'Record sent request'}</Button></div>
     </>}
     {download&&<p className="binding-progress__download"><a href={download} target="_blank" rel="noopener noreferrer">Download retained carrier PDF</a><span className="small muted"> · Available for two minutes</span></p>}
    </div><aside className="binding-progress__aside" aria-label="Authorization and carrier record"><h4>Authorization &amp; timing</h4>

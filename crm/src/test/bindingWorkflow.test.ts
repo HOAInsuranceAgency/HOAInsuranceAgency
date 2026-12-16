@@ -166,3 +166,20 @@ it('holds the requested policy for its application and uses only the signed, ver
   await call();
   expect(h.rows.get('binding:q').data.signedApplication).toMatchObject({documentId:'application',archive:{sha256:'signed'}});
 });
+
+it('requires explicit review of the old confirmation and preserves it separately when starting over',async()=>{
+  const prior={accountId:'a',quoteId:'q',proposalId:'old',state:'CONFIRMED',confirmationEvidence:'Previous binder'};
+  h.rows.set('binding:q',row('BINDING_WORKFLOW','binding:q',prior));
+  const input={accountId:'a',quoteId:'q',proposalId:'p',version:1,requirementsReviewed:true,evidence:'New carrier request'};
+  const request=(ref?:string)=>bindingWorkflowOperation('recordBindingRequest',{...input,replaceConfirmedProposalId:ref},'rep');
+  await expect(request()).rejects.toThrow('previous confirmation');
+  await expect(request('unrelated')).rejects.toThrow('previous confirmation');
+  expect(h.commit).not.toHaveBeenCalled();
+  await request('old');
+  expect(h.rows.get('binding-history:q:1').data).toMatchObject({previous:prior,replacementProposalId:'p',replacedBy:'rep'});
+  expect(h.rows.get('binding:q').data).toMatchObject({proposalId:'p',state:'REQUESTED'});
+  expect(h.rows.get('binding:q').data).not.toHaveProperty('confirmationEvidence');
+  await expect(confirmedBindingChecks('a','q')).rejects.toThrow('carrier confirmation');
+  await bindingWorkflowOperation('recordCarrierConfirmation',{...input,version:2,effectiveAt:'2027-01-01T05:01:00Z',evidence:'Updated binder'},'rep');
+  await expect(bindingWorkflowOperation('recordBindingRequest',{...input,version:3,replaceConfirmedProposalId:'p'},'rep')).rejects.toThrow('already recorded');
+});

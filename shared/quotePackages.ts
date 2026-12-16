@@ -141,8 +141,10 @@ export function packageAssessment(
     new Set(valid.map((q) => `${q.effectiveDate}/${q.expirationDate}`)).size > 1
   )
     problems.push('The policy terms do not match');
-  if (valid.some((q) => q.renewalPolicyId))
-    problems.push('Renewal quotes belong in renewal work');
+  // Renewal alternatives use the same signatures and carrier checks as new business.
+  const renewing = valid.flatMap(q=>q.renewalPolicyId ? [q.renewalPolicyId] : []);
+  if (new Set(renewing).size !== renewing.length)
+    problems.push('Put competing renewals of one policy in separate options');
   const included = new Set(valid.flatMap((q) => linesOf(q.lines)));
   const missing = plan.requiredLines.filter(
     (line) => !included.has(coverageKey(line)),

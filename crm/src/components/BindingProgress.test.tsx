@@ -50,6 +50,14 @@ it('does not advance a retained confirmation for a different proposal into polic
  expect(screen.getByText(/retained carrier confirmation belongs to a different proposal/)).toBeVisible();
  expect(screen.getByRole('button',{name:'Continue to policy record'})).toBeDisabled();
  expect(screen.getByText('Earlier carrier binder')).toBeVisible();expect(next).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole('checkbox',{name:/resolved the earlier confirmation/}));
+ const replace=screen.getByRole('button',{name:'Record replacement request'});
+ expect(replace).toBeDisabled();
+ await userEvent.click(screen.getByRole('checkbox',{name:/I reviewed all carrier/}));
+ await userEvent.click(replace);
+ expect(h.request).toHaveBeenCalledWith('recordBindingRequest',expect.objectContaining({proposalId:'p',replaceConfirmedProposalId:'old'}),true);
+ expect(await screen.findByRole('button',{name:'Record carrier confirmation'})).toBeDisabled();
+ expect(next).not.toHaveBeenCalled();
 });
 it('blocks stale binding controls after a failed status refresh and recovers through retry',async()=>{
  const normal=h.request.getMockImplementation()!;let reads=0;
