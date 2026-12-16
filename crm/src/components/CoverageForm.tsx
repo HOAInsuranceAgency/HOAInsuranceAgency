@@ -1,4 +1,5 @@
 import { readStoredTerms } from '../lib/quoteDisplay';
+import { CLIENT_PAYS_LABELS } from '../lib/clientPaysLabels';
 import {quotePropertyScheduleIssues} from '../../../shared/quotePropertySchedule';
 import CoverageDetailsEditor from "./CoverageDetailsEditor";
 import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
@@ -217,7 +218,7 @@ function CoverageEditor({
     catch (error) { if(compactHeader)setActivePanel(validationPanel);saveStatus.markError(error instanceof Error ? error.message : "Check the broker fee."); return; }
     if (brokerFee > 0 && !collector) {
       if(compactHeader)setActivePanel("pricing");
-      saveStatus.markError("Choose HOA CRM or IPFS, or choose Carrier + HOA fee only to confirm the split.");
+      saveStatus.markError(`Choose ${CLIENT_PAYS_LABELS.AGENCY}, ${CLIENT_PAYS_LABELS.IPFS}, or ${CLIENT_PAYS_LABELS.FEE_ONLY}.`);
       return;
     }
     if (
@@ -421,10 +422,10 @@ function CoverageEditor({
               });
             }}>
             <option value="" disabled={Number(form.brokerFee) > 0}>Select…</option>
-            <option value="DIRECT" disabled={Number(form.brokerFee) > 0} hidden={Number(form.brokerFee) > 0}>Carrier</option>
-            {Number(form.brokerFee) > 0 && <option value="FEE_ONLY">Carrier + HOA fee only</option>}
-            <option value="AGENCY">HOA CRM</option>
-            {(!isPolicy || usesIpfs(existing)) && <option value="IPFS">IPFS</option>}
+            <option value="DIRECT" disabled={Number(form.brokerFee) > 0} hidden={Number(form.brokerFee) > 0}>{CLIENT_PAYS_LABELS.DIRECT}</option>
+            {Number(form.brokerFee) > 0 && <option value="FEE_ONLY">{CLIENT_PAYS_LABELS.FEE_ONLY}</option>}
+            <option value="AGENCY">{CLIENT_PAYS_LABELS.AGENCY}</option>
+            {(!isPolicy || usesIpfs(existing)) && <option value="IPFS">{CLIENT_PAYS_LABELS.IPFS}</option>}
           </Select>}
         </Field>
         {collector === "FEE_ONLY" && Number(form.brokerFee) > 0 && (

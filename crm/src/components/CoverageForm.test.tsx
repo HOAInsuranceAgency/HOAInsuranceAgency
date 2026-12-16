@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), policies: vi.fn(), buildings: vi.fn() }));
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Building: {list:h.buildings}, Policy: { update: h.update, list: h.policies }, Quote: { create: h.create, update: h.update } } }) }));
@@ -126,6 +126,10 @@ it('starts new quotes at zero broker fee and validates cents before saving', asy
 it('automatically uses agency billing for a positive HOA fee and disables direct billing', async () => {
   h.create.mockResolvedValue({ data: {} });
   render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
+  const routes = within(screen.getByRole('combobox', { name: 'Client pays' }));
+  expect(routes.getByRole('option', { name: 'Carrier billed' })).toHaveValue('DIRECT');
+  expect(routes.getByRole('option', { name: 'Agency billed' })).toHaveValue('AGENCY');
+  expect(routes.getByRole('option', { name: 'IPFS' })).toHaveValue('IPFS');
   expect(screen.getByLabelText('Client pays')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('HOA broker fee ($)'), { target: { value: '500' } });
   fireEvent.change(screen.getByRole('option', { name: 'QUOTED' }).parentElement!, { target: { value: 'QUOTED' } });
@@ -139,7 +143,7 @@ it('rejects an existing direct-bill fee combination until the quote is corrected
   render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={{ id: 'q', brokerFee: 500, billType: 'DIRECT' } as import('../lib/client').Quote} onSaved={() => {}} onCancel={() => {}} />);
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(h.update).not.toHaveBeenCalled();
-  expect(screen.getByText(/Choose HOA CRM or IPFS/)).toBeVisible();
+  expect(screen.getByText(/Choose Agency billed, IPFS, or Carrier billed/)).toBeVisible();
 });
 
 it("locks quote fields and cancellation until a pending save settles, then permits recovery", async () => {
@@ -294,6 +298,7 @@ it('allows a reviewed split between carrier premium and a separate HOA fee',asyn
   h.create.mockResolvedValue({data:{}});
   render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={()=>{}} onCancel={()=>{}} />);
   fireEvent.change(screen.getByLabelText('HOA broker fee ($)'),{target:{value:'175'}});
+  expect(screen.getByRole('option', { name: 'Carrier billed + HOA fee only' })).toHaveValue('FEE_ONLY');
   fireEvent.change(screen.getByLabelText('Client pays'),{target:{value:'FEE_ONLY'}});
   expect(screen.getByText(/Invoice only the HOA broker fee/)).toBeVisible();
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save quote'})));

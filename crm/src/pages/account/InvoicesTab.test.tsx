@@ -32,13 +32,14 @@ async function selectPolicy() {
 describe("invoice creation reliability", () => {
   it("lets staff consult the billing flowchart before choosing an invoice source", async () => {
     render(<InvoicesTab accountId="a1" />);
-    const guide = screen.getByText("Billing flowchart — carrier, HOA CRM or IPFS?");
+    const guide = screen.getByText("Billing flowchart — Carrier billed, Agency billed or IPFS?");
     const selector = await screen.findByRole("combobox");
     expect(guide.compareDocumentPosition(selector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     await userEvent.click(guide);
     expect(guide.closest("details")).toHaveAttribute("open");
     expect(screen.getByRole("link", { name: "Open printable flowchart (PDF)" })).toHaveAttribute("href");
+    expect(screen.getByText(/set Client pays to Agency billed or IPFS/)).toBeInTheDocument();
     expect(screen.getByText(/Skip the HOA CRM invoice/)).toBeInTheDocument();
     expect(screen.getByText(/set the billing address on the carrier’s bill to HOA Insurance Agency/)).toBeInTheDocument();
     expect(screen.getByText("IPFS with a broker fee above the cap → IPFS only")).toBeInTheDocument();
