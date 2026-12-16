@@ -181,3 +181,18 @@ it('requires a collector to save as quoted and keeps the unformatted reviewed am
  expect(await screen.findByText('Quote ready')).toBeVisible();
  expect(h.request).toHaveBeenCalledWith('confirmQuoteExtraction',expect.objectContaining({markQuoted:true,paymentRoute:'AGENCY',values:expect.objectContaining({premium:'15000'})}),true);
 });
+
+it('compares a prior import without cloning lazy Amplify relationships or reading broken terms',async()=>{
+ const {rerender}=await open();
+ const prior={id:'q1',account:vi.fn(),carrierId:'carrier',status:'QUOTED',premium:12000,updatedAt:'old',lines:['Commercial Property'],
+   coverageDetails:JSON.stringify(JSON.stringify({quoteReference:'PRIOR-REF'}))};
+ rerender(<QuotePdfReview accountId="a" carriers={[{id:'carrier',name:'Fictional carrier'}] as any}
+   quotes={[prior,{...prior,id:'bad',coverageDetails:'broken'}] as any} onSaved={vi.fn()}/>);
+ const select=screen.getByLabelText('Save as');
+ expect(within(select).getByRole('option',{name:/Review saved terms/})).toBeDisabled();
+ expect(within(select).getByRole('option',{name:/Ref PRIOR-REF/})).toHaveValue('q1');
+ fireEvent.change(select,{target:{value:'q1'}});
+ expect(screen.getByText(/previous quote is retained/i)).toBeVisible();
+ expect(screen.getByText(/Will be cleared/)).toBeVisible();
+ expect(prior.account).not.toHaveBeenCalled();
+});

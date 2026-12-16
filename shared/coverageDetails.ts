@@ -1,3 +1,4 @@
+import { decodeAwsJson } from './apiResponse';
 import {normalizeQuotePropertySchedule, type QuotePropertySchedule} from './quotePropertySchedule';
 import { validCalendarDate } from './renewalPolicy';
 
@@ -34,7 +35,12 @@ function date(value: unknown) { const result = text(value, 10); if (result && !v
 function list(value: unknown): unknown[] { if (value == null) return []; if (!Array.isArray(value) || value.length > 40) throw new Error('Use up to 40 endorsements or requirements.'); return value; }
 export function normalizeCoverageDetails(value: unknown): CoverageDetails {
   if (value == null || value === '') return emptyCoverageDetails();
-  if (typeof value === 'string') { if (value.length > 60000) throw new Error('Coverage details are too long.'); value = JSON.parse(value); }
+  // Earlier PDF imports wrote JSON text directly to DynamoDB. AppSync then
+  // encoded that text again. Accept both wire formats and keep schema validation.
+  if (typeof value === 'string') {
+    if (value.length > (value.startsWith('"') ? 120002 : 60000)) throw new Error('Coverage details are too long.');
+    try { value = decodeAwsJson(value); } catch { throw new Error('Review the coverage details.'); }
+  }
   const raw = object(value), terms = raw.terms == null ? {} : object(raw.terms), result = emptyCoverageDetails();
   const schedule=normalizeQuotePropertySchedule(raw.propertySchedule);
   if(schedule)result.propertySchedule=schedule;
