@@ -490,26 +490,28 @@ for (const fn of [backend.communications, backend.communicationWorker, backend.l
   fn.addEnvironment("USER_POOL_ID", backend.auth.resources.userPool.userPoolId);
   fn.resources.lambda.addToRolePolicy(new PolicyStatement({ actions: ["cognito-idp:ListUsers", "cognito-idp:AdminListGroupsForUser", "cognito-idp:ListUsersInGroup"], resources: [backend.auth.resources.userPool.userPoolArn] }));
 }
+// The interactive handler derives model names from ACCESS_API_ID, already
+// provided by installBrokerFees. Avoid duplicating them in Lambda configuration.
 for (const model of ["Account", "Contact", "PriorCarrier", "LeadReply"] as const) {
   const modelTable = backend.data.resources.tables[model];
   const envName = `${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`;
   for (const fn of [backend.leadIntake, backend.communications, backend.communicationWorker, backend.leadReply]) {
-    modelTable.grantReadWriteData(fn.resources.lambda); fn.addEnvironment(envName, modelTable.tableName);
+    modelTable.grantReadWriteData(fn.resources.lambda);
+    if (fn !== backend.communications) fn.addEnvironment(envName, modelTable.tableName);
   }
 }
 for (const model of ["Party", "PartyAffiliation", "AccountRelationship", "UploadPortal"] as const) {
   const target = backend.data.resources.tables[model];
   target.grantReadWriteData(backend.communications.resources.lambda);
-  backend.communications.addEnvironment(`${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`, target.tableName);
 }
 for (const model of ["Quote", "Certificate", "Document"] as const) for (const fn of [backend.communications, backend.communicationWorker]) {
   backend.data.resources.tables[model].grantReadWriteData(fn.resources.lambda);
-  fn.addEnvironment(`${model.toUpperCase()}_TABLE`, backend.data.resources.tables[model].tableName);
+  if (fn !== backend.communications) fn.addEnvironment(`${model.toUpperCase()}_TABLE`, backend.data.resources.tables[model].tableName);
 }
 backend.storage.resources.bucket.grantRead(backend.communicationWorker.resources.lambda, "certificates/*");
 for (const fn of [backend.communications, backend.communicationWorker, backend.leadIntake, backend.leadReply, backend.portalSweep]) {
   backend.data.resources.tables.Activity.grantReadWriteData(fn.resources.lambda);
-  fn.addEnvironment("ACTIVITY_TABLE", backend.data.resources.tables.Activity.tableName);
+  if (fn !== backend.communications) fn.addEnvironment("ACTIVITY_TABLE", backend.data.resources.tables.Activity.tableName);
 }
 backend.storage.resources.bucket.grantRead(backend.communications.resources.lambda, "documents/*");
 backend.storage.resources.bucket.grantRead(backend.communications.resources.lambda, "certificates/*");
@@ -539,7 +541,6 @@ new Policy(businessDeliveryPermissions, 'DeliveryReceiptArtifacts', {
   statements: [new PolicyStatement({ actions: ['s3:GetObject', 's3:GetObjectVersion'], resources: [deliveryBucket.arnForObjects('business-deliveries/*')] })],
 });
 const deliveryCarrierTable = backend.data.resources.tables.Carrier;
-backend.communications.addEnvironment('CARRIER_TABLE', deliveryCarrierTable.tableName);
 backend.communications.addEnvironment("DOCUMENT_BUCKET", backend.storage.resources.bucket.bucketName);
 backend.storage.resources.bucket.grantReadWrite(backend.communicationWorker.resources.lambda, "documents/*");
 backend.communicationWorker.addEnvironment("DOCUMENT_BUCKET", backend.storage.resources.bucket.bucketName);
@@ -1018,7 +1019,6 @@ backend.storage.resources.bucket.grantPut(
 backend.leadReply.addEnvironment("AGENCY_MAILBOX", leadReplyMailbox);
 // Where a lead's document-upload link points: the marketing site, not the CRM.
 backend.leadReply.addEnvironment("SITE_BASE_URL", siteBaseUrl);
-backend.communications.addEnvironment("SITE_BASE_URL", siteBaseUrl);
 
 /**
  * The document-upload notification sweep.
