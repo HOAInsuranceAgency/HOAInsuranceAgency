@@ -175,6 +175,9 @@ it('requires a collector to save as quoted and keeps the unformatted reviewed am
  fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed this offer/}));
  fireEvent.click(screen.getByRole('button',{name:'Save as quoted'}));
  expect(screen.getByLabelText('Client pays')).toHaveAttribute('aria-invalid','true');
+ const routes = within(screen.getByRole('combobox', { name: 'Client pays' }));
+ expect(routes.getByRole('option', { name: 'Carrier billed' })).toHaveValue('DIRECT');
+ expect(routes.getByRole('option', { name: 'Agency billed' })).toHaveValue('AGENCY');
  expect(h.request.mock.calls.some(([op])=>op==='confirmQuoteExtraction')).toBe(false);
  fireEvent.change(screen.getByLabelText('Client pays'),{target:{value:'AGENCY'}});
  fireEvent.click(screen.getByRole('button',{name:'Save as quoted'}));

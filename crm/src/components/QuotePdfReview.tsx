@@ -1,4 +1,5 @@
 import { readStoredTerms } from '../lib/quoteDisplay';
+import { CLIENT_PAYS_LABELS } from '../lib/clientPaysLabels';
 import QuoteExtractionHistory from './QuoteExtractionHistory';
 import QuoteExtractionFields from './QuoteExtractionFields';
 import QuoteExtractionExtras, {QuoteIdentitySources} from './QuoteExtractionExtras';
@@ -129,8 +130,8 @@ function Review({accountId,carriers,quotes,onSaved,onReviewQuote,onBusyChange,on
         <Select aria-label="Client pays" value={paymentRoute} disabled={busy} aria-required="true" aria-invalid={!!issues.paymentRoute}
           onChange={event=>setPaymentRoute(event.target.value as typeof paymentRoute)}>
           <option value="">Choose to save as quoted…</option>
-          <option value="AGENCY">HOA CRM</option>
-          <option value="DIRECT">Carrier</option>
+          <option value="AGENCY">{CLIENT_PAYS_LABELS.AGENCY}</option>
+          <option value="DIRECT">{CLIENT_PAYS_LABELS.DIRECT}</option>
         </Select>
         {issues.paymentRoute&&<span className="error-text small">{issues.paymentRoute}</span>}
       </label>}
