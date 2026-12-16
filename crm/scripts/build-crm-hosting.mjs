@@ -1,3 +1,4 @@
+import { stagingRecoveryArgs } from "./staging-job-100.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -22,7 +23,7 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
   now = Date.now } = {}) {
   if(Object.hasOwn(env,'HOA_CRM_SCOPED_RELEASE'))return buildScopedCommissionRelease({env,run,read,log,now});
   if (!Object.hasOwn(env, overrideKey)) {
-    run("node", ["scripts/assert-migration-destination.mjs"]);
+    run("node", ["scripts/assert-migration-destination.mjs", ...stagingRecoveryArgs(env, run, now)]);
     run("npm", ["ci", "--cache", ".npm", "--prefer-offline"]);
     if (env.AWS_BRANCH === "codex-hoa-staging-migration") run("node", ["scripts/check-staging-commission-ui.mjs", "check"]);
     run("npm", ["run", "typecheck:backend"]);

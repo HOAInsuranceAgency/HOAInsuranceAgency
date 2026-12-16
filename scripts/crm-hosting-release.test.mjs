@@ -138,3 +138,28 @@ for (const altered of [null, 'tree', 'baseline', 'backend', 'production']) test(
   else { buildCrmHosting(f); assert.equal(f.logs[0].sourceCommit, f.pin.sourceCommit); }
   assert.equal(f.calls.some(c => /synth:check|typecheck:backend|deploy-migration-backend|pipeline-deploy/.test(c.join(' '))), false);
 });
+
+test("only the designated staging retry requests the existing recovery preflight and retains strict verification", () => {
+  const env={ AWS_APP_ID:'d1nuh9rw1hcuxo', AWS_BRANCH:'codex-hoa-staging-migration', AWS_JOB_ID:'0000000100',
+    AWS_COMMIT_ID:id('a'), HOA_DEPLOY_ACCOUNT_ID:'917680434255', HOA_DEPLOYMENT_MODE:'steady-state', HOA_MIGRATION_PREVIEW:'false' };
+  const parent='1e2124d69141b17c85003048f9d4d86d9ffb472f';
+  const title='Run the reviewed staging recovery for CRM job 100';
+  function callsFor(changes={}, prior=parent, subject=title, date='2026-12-16T16:00:00Z') {
+    const calls=[];
+    buildCrmHosting({env:{...env,...changes},now:()=>Date.parse(date),run:(cmd,args)=>{
+      if(cmd==='git')return args[0]==='rev-parse'?id('a'):`tree ${id('f')}\nparent ${prior}\nparent ${id('e')}\n\n${subject}`;
+      calls.push([cmd,...args]);
+    }});
+    return calls;
+  }
+  const strict=['node','scripts/assert-migration-destination.mjs'];
+  const retry=callsFor();
+  assert.deepEqual(retry[0],[...strict,'--staging-only','--recover-staging-rollback']);
+  assert.deepEqual(retry.at(-1),strict);
+  for(const inputs of [{AWS_JOB_ID:'0000000101'},{AWS_BRANCH:'main'},{AWS_APP_ID:'other'},
+    {AWS_COMMIT_ID:id('b')},{HOA_DEPLOY_ACCOUNT_ID:'different'},{HOA_MIGRATION_PREVIEW:'true'}])
+    assert.deepEqual(callsFor(inputs)[0],strict);
+  assert.deepEqual(callsFor({},id('b'))[0],strict);
+  assert.deepEqual(callsFor({},parent,'Other release')[0],strict);
+  assert.deepEqual(callsFor({},parent,title,'2026-12-16T18:00:00Z')[0],strict);
+});
