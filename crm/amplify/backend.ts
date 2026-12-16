@@ -540,7 +540,6 @@ new Policy(businessDeliveryPermissions, 'DeliveryReceiptArtifacts', {
   roles: [backend.communicationWorker.resources.lambda.role!],
   statements: [new PolicyStatement({ actions: ['s3:GetObject', 's3:GetObjectVersion'], resources: [deliveryBucket.arnForObjects('business-deliveries/*')] })],
 });
-const deliveryCarrierTable = backend.data.resources.tables.Carrier;
 backend.communications.addEnvironment("DOCUMENT_BUCKET", backend.storage.resources.bucket.bucketName);
 backend.storage.resources.bucket.grantReadWrite(backend.communicationWorker.resources.lambda, "documents/*");
 backend.communicationWorker.addEnvironment("DOCUMENT_BUCKET", backend.storage.resources.bucket.bucketName);
