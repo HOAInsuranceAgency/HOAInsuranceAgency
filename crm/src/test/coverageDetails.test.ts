@@ -2,6 +2,32 @@ import { expect, it } from 'vitest';
 import { coverageGroups, emptyCoverageDetails, normalizeCoverageDetails, publicCoverageDetails } from '../../../shared/coverageDetails';
 import { authorizedQuoteTerms } from '../../../shared/quoteAuthorization';
 import { packageAssessment, emptyCommercialPlan } from '../../../shared/quotePackages';
+import { quoteExtractionStorageValues } from '../../../shared/quoteExtractionFields';
+
+it('reads the GraphQL envelope around coverage text written by a PDF import', () => {
+  const stored = quoteExtractionStorageValues({ quoteReference: 'LOCAL-IMPORT', directorsLimit: '$1,000,000' });
+  expect(typeof stored.coverageDetails).toBe('string');
+  const wire = JSON.stringify(stored.coverageDetails);
+  expect(normalizeCoverageDetails(wire)).toMatchObject({ quoteReference: 'LOCAL-IMPORT', terms: { directors: { limit: '$1,000,000' } } });
+});
+
+it.each(['null', '[]', 'true', JSON.stringify(JSON.stringify(JSON.stringify({ quoteReference: 'Too many envelopes' })))])('keeps invalid or excessive coverage envelopes closed %s', value => {
+  expect(() => normalizeCoverageDetails(value)).toThrow();
+});
+
+it('retains the original coverage text limit inside a second envelope', () => {
+  const oversized = JSON.stringify({ unused: 'x'.repeat(60000) });
+  expect(oversized.length).toBeGreaterThan(60000);
+  expect(() => normalizeCoverageDetails(oversized)).toThrow('too long');
+  expect(() => normalizeCoverageDetails(JSON.stringify(oversized))).toThrow('too long');
+});
+
+it('accepts the original maximum text size inside the second envelope', () => {
+  const shell = JSON.stringify({ quoteReference: 'LOCAL-LIMIT', unused: '' });
+  const atLimit = JSON.stringify({ quoteReference: 'LOCAL-LIMIT', unused: 'x'.repeat(60000 - shell.length) });
+  expect(atLimit).toHaveLength(60000);
+  expect(normalizeCoverageDetails(JSON.stringify(atLimit)).quoteReference).toBe('LOCAL-LIMIT');
+});
 
 it('shows only fields relevant to selected coverages', () => {
   expect(coverageGroups(['D&O', 'Crime/Fidelity'])).toEqual(['directors', 'crime']);
