@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
 import {paperAcknowledgments,assertSeparatePaperReturn,type PublishedProposal,type PaperProposalPacket} from '../../../../shared/proposalClient';
 import {assertAcceptanceCurrent,parseProposalDecision,type ProposalSignedRecord} from '../../../../shared/proposalAcceptance';
@@ -31,7 +32,7 @@ export async function paperProposalOperation(operation:string,input:Record<strin
   if(input.blankDecisions===true&&intent!=='ACKNOWLEDGMENT')throw new Error('Blank decision forms are only available for proposal acknowledgment.');
   if(intent==='BINDING_AUTHORIZATION'){
    const ack=p.signatures.find(s=>s.signerId===signer.id&&s.intent==='ACKNOWLEDGMENT');
-   if(!ack||JSON.stringify(ack.decision)!==JSON.stringify(decision)||decision.questions||decision.elections.some(e=>['UNDECIDED','REQUEST_QUOTE'].includes(e.choice)))throw new Error('Verify acknowledgment and resolve all choices before preparing separate binding authorization.');
+   if(!ack||!isDeepStrictEqual(ack.decision,decision)||decision.questions||decision.elections.some(e=>['UNDECIDED','REQUEST_QUOTE'].includes(e.choice)))throw new Error('Verify acknowledgment and resolve all choices before preparing separate binding authorization.');
   }
   const id=randomUUID(),original=await proposalPdfBytes(p.pdfKey),pdfKey=`proposals/${accountId}/${proposalId}/paper-${id}.pdf`;
   const packet:PaperProposalPacket={id,proposalId,signerId:signer.id,intent,decision,blankDecisions:input.blankDecisions===true,createdAt:now,createdBy:actor,pdfKey,documentSha256:sha(original),pdfSha256:''};
@@ -61,14 +62,14 @@ export async function paperProposalOperation(operation:string,input:Record<strin
   const evidence=existing.paperEvidence;
   if(evidence?.packetId===packet.data.id&&evidence.sourceDocumentId===documentId&&evidence.sourceSha256===source.sha256&&
      evidence.verificationEvidence===verificationEvidence&&existing.name===name&&existing.title===title&&
-     Date.parse(existing.signedAt)===Date.parse(signedAt)&&JSON.stringify(existing.decision)===JSON.stringify(decision))
+     Date.parse(existing.signedAt)===Date.parse(signedAt)&&isDeepStrictEqual(existing.decision,decision))
    return {recordId:existing.id};
   throw new Error('This intent is already signed. Existing records cannot be replaced.');
  }
  assertSeparatePaperReturn(p.signatures,source.sha256);
  if(packet.data.intent==='BINDING_AUTHORIZATION'){
   const ack=p.signatures.find(s=>s.signerId===signer.id&&s.intent==='ACKNOWLEDGMENT');
-  if(!ack||Date.parse(signedAt)<Date.parse(ack.signedAt)||JSON.stringify(ack.decision)!==JSON.stringify(decision))throw new Error('Binding authorization must follow the matching acknowledgment.');
+  if(!ack||Date.parse(signedAt)<Date.parse(ack.signedAt)||!isDeepStrictEqual(ack.decision,decision))throw new Error('Binding authorization must follow the matching acknowledgment.');
  }
  const original=await proposalPdfBytes(p.pdfKey);
  if(sha(original)!==packet.data.documentSha256)throw new Error('The original proposal no longer matches its signing packet.');

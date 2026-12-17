@@ -65,6 +65,10 @@ it('uploads a new PDF inside review and selects it without leaving the record',a
  await waitFor(()=>expect(screen.getByLabelText('Carrier PDF')).toHaveValue('new'));
  expect(h.upload).toHaveBeenCalledWith(expect.objectContaining({entityType:'ACCOUNT',entityId:'a',file}));
  expect(screen.getByRole('dialog')).toBeVisible();expect(screen.queryByText(/Open documents to upload/)).toBeNull();
+ expect(screen.getByText(/uploaded and selected/)).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Read quote PDF'}));
+ await screen.findByLabelText('Offer to review');
+ expect(screen.queryByText(/uploaded and selected/)).toBeNull();
 });
 it('rejects non-PDF uploads without creating a document',async()=>{
  await open();fireEvent.change(screen.getByLabelText('Upload carrier PDF file'),{target:{files:[new File(['x'],'notes.txt',{type:'text/plain'})]}});
