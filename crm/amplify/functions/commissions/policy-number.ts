@@ -30,17 +30,7 @@ export async function reviewPolicyNumber(event:Event,input:Data){
  const changes:Parameters<typeof commit>[0]=[];
  if(input.decision==='APPROVE'){
   if(policy.updatedAt!==request.policyVersion||(policy.policyNumber??'')!==request.previousNumber)throw new Error('The policy changed after this proposal. Return it and review a fresh correction.');
-  if(!process.env.COMMISSION_POLICY_ACCOUNT_INDEX)throw new Error('Policy duplicate checking is not configured.');
-  const peers=await collectCompletePages<Record<string,unknown>>(async cursor=>{
-   const result=await db.send(new QueryCommand({TableName:tableName('Policy'),IndexName:process.env.COMMISSION_POLICY_ACCOUNT_INDEX,KeyConditionExpression:'accountId = :id',ExpressionAttributeValues:{':id':accountId},ExclusiveStartKey:cursor,Limit:100}));
-   return {items:result.Items??[],next:result.LastEvaluatedKey};
-  },{maxPages:100,maxRows:10000,error:()=>new Error('Could not finish the duplicate policy check.')});
-  const normalized=request.proposedNumber.trim().toUpperCase();
-  if(peers.some(p=>p.id!==policyId&&p.carrierId===policy.carrierId&&p.effectiveDate===policy.effectiveDate&&String(p.policyNumber??'').trim().toUpperCase()===normalized))throw new Error('Another policy for this carrier and term already uses that number. Review the duplicate first.');
-  const claimId=`policy-number:${createHash('sha256').update(JSON.stringify([accountId,policy.carrierId,policy.effectiveDate,normalized])).digest('hex')}`;
-  const claim=await getCommunication<{policyId:string}>(claimId);
-  if(claim&&claim.data.policyId!==policyId)throw new Error('This carrier policy number is already assigned for the term.');
-  extras.push(claim?check(claim):put(row('POLICY_NUMBER',claimId,{policyId,accountId},{accountId})));
+  extras.push(await policyNumberClaim(policy,accountId,policyId,request.proposedNumber));
   const snapshot=await get<Data & {id:string;version:number}>('POLICY',policyId),pending=await get<Data & {id:string;version:number}>('PENDING_SETUP',policyId);
   if(!snapshot&&!pending||policy.commissionSnapshotId&&!snapshot)throw new Error('The tracked commission record is unavailable.');
   if(snapshot)changes.push({kind:'POLICY',value:{...snapshot,policyNumber:request.proposedNumber},previous:snapshot});
@@ -53,4 +43,19 @@ export async function reviewPolicyNumber(event:Event,input:Data){
  extras.push(put(next,handoff),audit(accountId,actor,'Reviewed final policy number',{policyId,request:data.policyNumberChange}));
  await sendCrmWrite(commit(changes,actor,extras));
  return {version:next.version};
+}
+
+/** Both ways of changing the linked number must reserve the same carrier term. */
+export async function policyNumberClaim(policy: Data, accountId: string, policyId: string, number: string) {
+  if(!process.env.COMMISSION_POLICY_ACCOUNT_INDEX)throw new Error('Policy duplicate checking is not configured.');
+  const peers=await collectCompletePages<Record<string,unknown>>(async cursor=>{
+   const result=await db.send(new QueryCommand({TableName:tableName('Policy'),IndexName:process.env.COMMISSION_POLICY_ACCOUNT_INDEX,KeyConditionExpression:'accountId = :id',ExpressionAttributeValues:{':id':accountId},ExclusiveStartKey:cursor,Limit:100}));
+   return {items:result.Items??[],next:result.LastEvaluatedKey};
+  },{maxPages:100,maxRows:10000,error:()=>new Error('Could not finish the duplicate policy check.')});
+  const normalized=number.trim().toUpperCase();
+  if(peers.some(p=>p.id!==policyId&&p.carrierId===policy.carrierId&&p.effectiveDate===policy.effectiveDate&&String(p.policyNumber??'').trim().toUpperCase()===normalized))throw new Error('Another policy for this carrier and term already uses that number. Review the duplicate first.');
+  const claimId=`policy-number:${createHash('sha256').update(JSON.stringify([accountId,policy.carrierId,policy.effectiveDate,normalized])).digest('hex')}`;
+  const claim=await getCommunication<{policyId:string}>(claimId);
+  if(claim&&claim.data.policyId!==policyId)throw new Error('This carrier policy number is already assigned for the term.');
+  return claim ? check(claim) : put(row('POLICY_NUMBER',claimId,{policyId,accountId},{accountId}));
 }

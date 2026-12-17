@@ -54,6 +54,9 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
     const review=data.tasks.find(t=>t.id==='policyReview');
     if(!admin&&actor!==p.ownerId&&actor!==review?.ownerId&&!review?.backupIds.includes(actor))throw new Error('Only the servicing owner, reviewer or administrator can propose a policy number.');
     if(p.policyNumberChange?.status==='PENDING')throw new Error('Review the pending number change before proposing another.');
+    if(input.missingNumberVersion!==undefined && (input.missingNumberVersion!==policy.updatedAt ||
+      (policy.policyNumber && policy.policyNumber!==policyId && !/^bound-|^policy number pending$/i.test(policy.policyNumber))))
+      throw new Error('This policy changed. Check the latest number before suggesting one from a statement.');
     const proposedNumber=typeof input.policyNumber==='string'?input.policyNumber.trim():'';
     const evidence=typeof input.evidence==='string'?input.evidence.trim():'';
     if(!proposedNumber||proposedNumber.length>128||/[\x00-\x1f]/.test(proposedNumber))throw new Error('Enter the carrier’s final policy number (up to 128 characters).');

@@ -6,7 +6,7 @@ import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, ty
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
 import type { CommissionRunWorkspace, CommissionRunReceiptPage } from '../../../shared/commissionRun';
 import { receiptEarningId } from '../../../shared/commissionExceptions';
-import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts } from '../../../shared/commissionRun';
+import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts, runReceiptSummary, runRoundingComparison } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
 import type { Change, Transaction } from '../../amplify/functions/commissions/store';
 const h=vi.hoisted(()=>({get:vi.fn(),getMany:vi.fn(),list:vi.fn(),page:vi.fn(),commit:vi.fn(),approved:vi.fn(),file:vi.fn(),fail:false,beforeCommit:undefined as undefined|(()=>void)}));
@@ -296,7 +296,23 @@ it('rejects equal-total stale policy evidence',async()=>{const w=await workspace
 it('guards held receipts against edits racing the final transaction',async()=>{seed('COMMISSION_DEPOSIT',{id:'deposit',version:1,status:'AWAITING_REMITTANCE',reference:'Unmatched',receivedOn:'2026-11-10',totalCents:8500,evidence:'Fictional check'});await call('holdCommissionRunItem',{id:'2026-11',version:0,kind:'deposit',itemId:'deposit',sourceVersion:1,reason:'Awaiting remittance'});const w=await workspace();h.beforeCommit=()=>seed('COMMISSION_DEPOSIT',{...get('COMMISSION_DEPOSIT','deposit'),version:2});await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow('Transaction conflict');expect(get('POLICY','p').entries).toEqual([]);});
 it('keeps an unmatched receipt blocked until explicitly held, retaining it in the immutable report',async()=>{seed('COMMISSION_DEPOSIT',{id:'deposit',version:1,status:'AWAITING_REMITTANCE',reference:'Unmatched',receivedOn:'2026-11-10',totalCents:8500,evidence:'Fictional check'});expect((await workspace()).preview!.issues.length).toBeGreaterThan(0);await call('holdCommissionRunItem',{id:'2026-11',version:0,kind:'deposit',itemId:'deposit',sourceVersion:1,reason:'Awaiting remittance'});await approve();expect(get('PAYROLL_REPORT','2026-11:1').cycle.heldItems).toEqual([expect.objectContaining({amountCents:8500,reason:'Awaiting remittance'})]);expect(get('COMMISSION_DEPOSIT','deposit').status).toBe('AWAITING_REMITTANCE');});
 it('does not move later receipts into the selected payroll cutoff',async()=>{source('later',[100000]);seed('INTAKE_SETTLEMENT',{...get('INTAKE_SETTLEMENT','receipt-later'),receivedOn:'2026-11-25'});await approve();expect(get('PAYROLL_CYCLE','2026-11').totalCents).toBe(2400);expect(get('INTAKE_SETTLEMENT','receipt-later').status).toBe('RECORDED');});
-it('requires explicit closure for a same-day cutoff and fences later receipts',async()=>{const c={...cycle(),cutoff:'2026-12-01'};seed('PAYROLL_CYCLE',c);expect((await workspace()).preview!.issues.some(i=>i.message.includes('cutoff'))).toBe(true);const w=await call('commissionRunWorkspace',{id:c.id,closeToday:true}) as CommissionRunWorkspace;expect(w.preview!.issues).toEqual([]);await call('approveCommissionRun',{id:c.id,token:w.preview!.token,closeToday:true,confirmed:true});expect(get('PAYROLL_CYCLE',c.id).cutoffClosedAt).toBeDefined();});
+it('requires explicit closure for a same-day cutoff and fences later receipts',async()=>{const c={...cycle(),cutoff:'2026-12-01'};seed('PAYROLL_CYCLE',c);expect((await workspace()).preview!.issues.some(i=>i.action==='schedule'&&i.message.includes('cutoff'))).toBe(true);const w=await call('commissionRunWorkspace',{id:c.id,closeToday:true}) as CommissionRunWorkspace;expect(w.preview!.issues).toEqual([]);await call('approveCommissionRun',{id:c.id,token:w.preview!.token,closeToday:true,confirmed:true});expect(get('PAYROLL_CYCLE',c.id).cutoffClosedAt).toBeDefined();});
+it('prevents a group decision from overriding a renewal conflict or reusing an earlier rate decision',async()=>{
+  const first=source('source',[10000],{reviewStatus:'PENDING'});
+  const g=(await workspace()).groups[0];
+  const evidence={carrierId:'c',policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',note:'Checked',evidence:'Original',confirmed:true};
+  await call('reviewCommissionRowGroup',{...evidence,key:g.key,rowsToken:g.token});
+  const duplicate=source('second',[10000],{reviewStatus:'PENDING',raw:['POL-1','second-transaction-0','100.00','2026-01-01','RENEWAL']});
+  const w=await workspace();
+  expect(w.preview!.issues.some(issue=>issue.message.includes('renewal'))).toBe(true);
+  expect(w.preview!.calculations.map(c=>c.intakeId)).toEqual([first.intake.id]);
+  const pending=w.groups.find(group=>group.rows.some(ref=>ref.intakeId===duplicate.intake.id))!;
+  await expect(call('reviewCommissionRowGroup',{...evidence,key:pending.key,rowsToken:pending.token})).rejects.toThrow(/individual statement row/);
+  await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow(/renewal/);
+  expect(get(intakeRowsKind(duplicate.intake.id),'row0').reviewStatus).toBe('PENDING');
+  expect(list('BATCH')).toHaveLength(0);
+});
+
 it('updates matching rows across statements in one confirmed group and saves a scoped alias',async()=>{source('second',[10000],{policyId:'',policyNumber:'SHORT-1',reviewStatus:'PENDING'});const first=source('source',[10000],{policyId:'',policyNumber:'SHORT-1',reviewStatus:'PENDING'});const w=await workspace(),g=w.groups.find(g=>g.key===rowDecisionKey('c',first.rows[0]))!;await call('reviewCommissionRowGroup',{carrierId:'c',key:g.key,rowsToken:g.token,policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',note:'Confirmed carrier shortened policy number',evidence:'Original policy',confirmed:true});expect(h.commit).toHaveBeenCalledTimes(1);expect(get(intakeRowsKind('source'),'row0').policyId).toBe('p');expect(get(intakeRowsKind('second'),'row0').reviewStatus).toBe('ELIGIBLE');source('future',[12000],{policyId:'',policyNumber:'SHORT-1',reviewStatus:'PENDING'});expect((await workspace()).sources.find(s=>s.intake.id==='future')!.rows[0].suggestedPolicyId).toBe('p');});
 it('keeps an alias applicable after receipts post but invalidates it for a changed agreement',()=>{const p=commissionPolicy();expect(policyFactKey(p)).toBe(policyFactKey({...p,version:9,entries:[{} as any]}));expect(policyFactKey(p)).not.toBe(policyFactKey({...p,agreement:'Revised agreement'}));});
 it('rejects a changed or unconfirmed row group before saving any rows',async()=>{const s=source('source',[10000],{reviewStatus:'PENDING'}),w=await workspace(),g=w.groups[0];await expect(call('reviewCommissionRowGroup',{carrierId:'c',key:g.key,rowsToken:g.token,policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',evidence:'Source'})).rejects.toThrow('Confirm');seed(intakeRowsKind(s.intake.id),{...s.rows[0],version:2});await expect(call('reviewCommissionRowGroup',{carrierId:'c',key:g.key,rowsToken:g.token,policyId:'p',policyVersion:1,reviewStatus:'ELIGIBLE',evidence:'Source',confirmed:true})).rejects.toThrow('changed');expect(h.commit).not.toHaveBeenCalled();});
@@ -337,7 +353,7 @@ it('uses a saved partial allocation and proposes only the remaining balance',asy
 it('cannot approve when every receipt has been held',async()=>{
   const s=get('INTAKE_SETTLEMENT','receipt-source');
   await call('holdCommissionRunItem',{id:'2026-11',version:0,kind:'settlement',itemId:s.id,sourceVersion:s.version,reason:'Awaiting confirmation'});
-  expect((await workspace()).preview!.issues.some(i=>i.message.includes('No employee earnings'))).toBe(true);
+  expect((await workspace()).preview!.issues.some(i=>i.action==='runs'&&i.message.includes('No employee earnings'))).toBe(true);
 });
 it('fences receipts arriving after the workspace source discovery',async()=>{
   const w=await workspace();h.beforeCommit=()=>seed('PAYROLL_STATE',{id:'reconciliation',version:1});
@@ -672,4 +688,214 @@ it('returns receipt pages accepted by the CRM response decoder',async()=>{
   h.page.mockResolvedValue({items:[],cursor:'next'});
   const empty=await call('commissionRunReceiptChoices');
   expect(decodeApiRecord({data:JSON.stringify(empty)},{fallback:'Commission request failed.'})).toEqual({ok:true,choices:[],cursor:'next'});
+});
+
+it('excludes the seven already-paid November lines on every December recalculation',async()=>{
+  // Seven fictional receipts test that a recorded payment stays closed across later runs.
+  seed('POLICY',{...commissionPolicy(),producerBps:1000});
+  source('source',[70000,70000,70000,70000,70000,76500,76500]);
+  const reviewed=await approve();
+  expect(reviewed.preview!.totalCents).toBe(50300);
+  expect(reviewed.preview!.calculations).toHaveLength(7);
+  const run=get('PAYROLL_CYCLE','2026-11');
+  const report=get('PAYROLL_REPORT','2026-11:1') as PayrollReport;
+  const base={id:run.id,reportHash:report.contentHash,confirmed:true};
+  await call('recordCommissionRunEvent',{...base,version:run.version,kind:'SUBMISSION',occurredOn:'2026-11-23',reference:'Historical submission'});
+  const payment={...base,version:get('PAYROLL_CYCLE',run.id).version,kind:'PAYMENT',batchId:run.batchIds[0],amountCents:50300,occurredOn:'2026-11-27',reference:'Historical confirmation'};
+  await call('recordCommissionRunEvent',payment);
+  await call('recordCommissionRunEvent',payment);
+  expect(get('PAYROLL_CYCLE',run.id).status).toBe('PAID');
+  expect(list('PAYROLL_EVENT#'+run.id)).toHaveLength(2);
+  for(const month of ['2026-10','2026-11']) seed('PAYROLL_CYCLE',{...cycle(),...suggestPayrollDates(month),id:'unused-'+month,status:'CANCELLED'});
+  seed('PAYROLL_CYCLE',{...cycle(),...suggestPayrollDates('2026-12')});
+  vi.setSystemTime(new Date('2026-12-21T15:00:00Z'));
+  const december=()=>call('commissionRunWorkspace',{id:'2026-12'}) as Promise<CommissionRunWorkspace>;
+  const opened=await december();
+  expect(currentRun(opened.payroll.cycles)?.id).toBe('2026-12');
+  expect(opened.preview).toMatchObject({calculations:[],totalCents:0});
+  source('fresh',[10000]);
+  for(const preview of [(await december()).preview!, (await december()).preview!]) {
+    expect(preview).toMatchObject({totalCents:1000,issues:[]});
+    expect(preview.calculations.map(line=>line.intakeId)).toEqual(['fresh']);
+    expect(runReceiptSummary(await december(),currentRun(opened.payroll.cycles)!)).toMatchObject({totalCents:10000,agencyOnlyCents:0});
+  }
+  expect(get('PAYROLL_REPORT',report.id)).toEqual(report);
+  expect(list('BATCH')).toHaveLength(1);
+  expect(list('PAYROLL_DELIVERY')).toEqual([]);
+});
+
+it('keeps the owner receipt and its evidence while a 20% policy pays no employee commission on that receipt',async()=>{
+  const policy={...commissionPolicy(),id:'owner-policy',policyNumber:'DEMO-OWNER',producerBps:2000};
+  seed('POLICY',policy);
+  const owner=source('agency-only',[71240],{policyNumber:policy.policyNumber,policyId:policy.id,reviewStatus:'PENDING',note:''});
+  const group=(await workspace()).groups.find(g=>g.rows.some(r=>r.intakeId===owner.intake.id))!;
+  await call('reviewCommissionRowGroup',{carrierId:'c',key:group.key,rowsToken:group.token,policyId:policy.id,policyVersion:policy.version,
+    reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.',evidence:'Original statement',confirmed:true});
+  const reviewed=await approve();
+  expect(reviewed.preview!.totalCents).toBe(2400); // Only the unrelated, ordinary $150 receipt at 16%.
+  expect(reviewed.preview!.calculations.every(line=>line.intakeId==='source')).toBe(true);
+  expect(get('INTAKE_SETTLEMENT',owner.settlement.id)).toMatchObject({status:'POSTED',totalCents:71240,evidence:owner.settlement.evidence});
+  expect(get('POLICY',policy.id)).toMatchObject({producerId:policy.producerId,producerBps:2000,entries:[{agencyCents:71240,producerCents:0,eligible:false}]});
+  expect(list('BATCH')).toHaveLength(1);
+  expect(list('PAYROLL_DELIVERY')).toEqual([]);
+});
+
+it('reconciles five statements, the receipt cutoff and line-level rounding without a second deposit',async()=>{
+  // Synthetic sources use the walkthrough's amounts with separate policies and no client data.
+  seed('PAYROLL_CYCLE',{...cycle(),...suggestPayrollDates('2026-12')});
+  vi.setSystemTime(new Date('2026-12-21T15:00:00Z'));
+  const inputs=[
+    source('source',[4306,13149,36234]),
+    source('second',[21386]),
+    source('third',[51231,36218,543296]),
+    source('fourth',[83915]),
+    source('owner',[71240],{reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.'}),
+  ];
+  for(const {intake,rows,settlement} of inputs) {
+    for (const row of rows) {
+      const policyId=intake.id+'-'+row.id,policyNumber='TEST-'+policyId;
+      seed('POLICY',{...commissionPolicy(),id:policyId,policyNumber,accountId:policyId,producerBps:intake.id==='owner'?2000:1000});
+      seed(intakeRowsKind(intake.id),{...row,policyId,policyNumber});
+    }
+    seed('INTAKE_SETTLEMENT',{...settlement,receivedOn:intake.id==='fourth'?'2026-11-25':'2026-12-16'});
+  }
+  const third=inputs[2].settlement;
+  const december=()=>call('commissionRunWorkspace',{id:'2026-12'}) as Promise<CommissionRunWorkspace>;
+  seed('INTAKE_SETTLEMENT',{...third,receivedOn:'2026-12-21'});
+  const later=await december();
+  expect(later.payroll.cycles.find(c=>c.id==='2026-12')?.cutoff).toBe('2026-12-18');
+  expect(later.preview).toMatchObject({agencyCents:158990,totalCents:15900,issues:[]});
+  seed('INTAKE_SETTLEMENT',{...third,receivedOn:'2026-12-18'});
+  const current=await december(), preview=current.preview!;
+  const active=current.payroll.cycles.find(c=>c.id==='2026-12')!;
+  expect(runReceiptSummary(later,active)).toMatchObject({totalCents:230230,blockedCents:0,agencyOnlyCents:71240});
+  expect(runReceiptSummary(current,active)).toMatchObject({totalCents:860975,blockedCents:0,agencyOnlyCents:71240});
+  expect(runRoundingComparison(preview.calculations)).toEqual({total:78975,once:78974,difference:1,producerBps:1000,count:8});
+  expect(runRoundingComparison([...preview.calculations,{...preview.calculations[0],source:'ADJUSTMENT'}])).toBeUndefined();
+  expect(preview).toMatchObject({agencyCents:789735,totalCents:78975,issues:[]});
+  expect(preview.calculations).toHaveLength(8);
+  expect(inputs.map(entry=>preview.calculations.filter(line=>line.intakeId===entry.intake.id)
+    .reduce((total,line)=>total+line.amountCents,0))).toEqual([5369,2139,63075,8392,0]);
+  expect(preview.totalCents-Math.round(preview.agencyCents/10)).toBe(1);
+  await call('approveCommissionRun',{id:'2026-12',token:preview.token,confirmed:true});
+  expect(list('INTAKE_SETTLEMENT')).toHaveLength(5);
+  expect(list('INTAKE_SETTLEMENT').filter(r=>r.status==='POSTED').reduce((n,r)=>n+r.totalCents,0)).toBe(860975);
+  expect(list('BATCH').map(b=>b.totalCents)).toEqual([78975]);
+  expect(list('PAYROLL_DELIVERY')).toEqual([]);
+});
+
+it('identifies the source row that reuses a previously claimed reference and recalculates after correction',async()=>{
+  const details=source('correctable',[51231,36218,543296]);
+  const row=details.rows[1];
+  const claimId=createHash('sha256').update('c|'+row.lineRef.toLowerCase()).digest('hex');
+  seed('INTAKE_TRANSACTION',{id:claimId,version:1,intakeId:'prior',rowId:'prior-line'});
+  const blockedWorkspace=await workspace(),blocked=blockedWorkspace.preview!;
+  expect(runReceiptSummary(blockedWorkspace,cycle())).toMatchObject({totalCents:645745,blockedCents:630745,agencyOnlyCents:0});
+  expect(blocked.issues).toContainEqual(expect.objectContaining({intakeId:'correctable',settlementId:'receipt-correctable',rowId:row.id,field:'reference',
+    conflict:{intakeId:'prior',rowId:'prior-line',reference:row.lineRef}}));
+  expect(blocked.agencyCents).toBe(15000);
+  expect(h.commit).not.toHaveBeenCalled();
+  await intakeAction({},'owner','saveIntakeRows',{id:'correctable',version:1,confirmed:true,rows:[{...row,lineRef:'verified-corrected-reference'}]});
+  const corrected=(await workspace()).preview!;
+  expect(corrected.issues).toEqual([]);
+  expect(corrected.agencyCents).toBe(15000+630745);
+  expect(get('INTAKE_SETTLEMENT',details.settlement.id)).toEqual(details.settlement);
+  expect(get('INTAKE_TRANSACTION',claimId).intakeId).toBe('prior');
+});
+
+it('leaves previously reviewed owner and employee receipts alone when a new row needs a decision',async()=>{
+  const owner=source('owner-only',[71240],{reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.'});
+  const pending=source('pending',[10000],{reviewStatus:'PENDING',note:''});
+  const original=get(intakeRowsKind('source'),'row0');
+  const group=(await workspace()).groups.find(g=>g.key===rowDecisionKey('c',pending.rows[0]))!;
+  expect(group.rows).toEqual([{intakeId:'pending',rowId:'row0'}]);
+  await call('reviewCommissionRowGroup',{carrierId:'c',key:group.key,rowsToken:group.token,policyId:'p',policyVersion:1,
+    reviewStatus:'ELIGIBLE',evidence:'Original statement',confirmed:true});
+  expect(get(intakeRowsKind('owner-only'),'row0')).toEqual(owner.rows[0]);
+  expect(get(intakeRowsKind('source'),'row0')).toEqual(original);
+  expect(get(intakeRowsKind('pending'),'row0').reviewStatus).toBe('ELIGIBLE');
+  const next=await workspace();
+  expect(next.preview!.totalCents).toBe(4000);
+  expect(next.groups).toHaveLength(0);
+});
+it.each(['CARRIER_TRANSACTION','INTAKE_TRANSACTION'])('checks existing %s reference claims on group confirmation',async kind=>{
+  source('pending',[10000],{reviewStatus:'PENDING',note:''});
+  const group=(await workspace()).groups.find(g=>g.rows.some(r=>r.intakeId==='pending'))!;
+  seed(kind,{id:createHash('sha256').update('c|pending-transaction-0').digest('hex'),intakeId:'earlier',rowId:'another',version:1});
+  await expect(call('reviewCommissionRowGroup',{carrierId:'c',key:group.key,rowsToken:group.token,policyId:'p',policyVersion:1,
+    reviewStatus:'ELIGIBLE',evidence:'Original statement',confirmed:true})).rejects.toThrow(/pending-transaction-0.*already linked/);
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(get(intakeRowsKind('pending'),'row0').reviewStatus).toBe('PENDING');
+});
+
+it('explains the agency-only portion of a mixed receipt before allocation is saved',async()=>{
+  const mixed=source('source',[10000,71240]);
+  seed(intakeRowsKind('source'),{...mixed.rows[1],reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.'});
+  const w=await workspace();
+  expect(w.preview).toMatchObject({agencyCents:10000,totalCents:1600,issues:[]});
+  expect(runReceiptSummary(w,cycle())).toMatchObject({totalCents:81240,agencyOnlyCents:71240,blockedCents:0});
+  expect(get('INTAKE_SETTLEMENT',mixed.settlement.id).allocations).toEqual([]);
+});
+
+it('blocks a receipt when a carrier ID is reused under a new reference in the monthly run',async()=>{
+  source('second',[21386],{lineRef:'corrected',sourceDetails:{transactionId:'source-transaction-0'}});
+  const w=await workspace();
+  expect(w.preview!.issues).toContainEqual(expect.objectContaining({field:'reference',rowId:'row0'}));
+  await expect(call('approveCommissionRun',{id:'2026-11',token:w.preview!.token,confirmed:true})).rejects.toThrow('duplicate');
+  expect(h.commit).not.toHaveBeenCalled();
+});
+it('reserves the original transaction ID even after monthly approval with an edited reference',async()=>{
+  source('second',[21386],{lineRef:'TX-EDIT',sourceDetails:{transactionId:'TX-OLD'}});
+  await approve();
+  for(const id of ['tx-edit','tx-old'])expect(get('INTAKE_TRANSACTION',createHash('sha256').update('c|'+id).digest('hex'))).toMatchObject({intakeId:'second',rowId:'row0'});
+});
+it('separates decision groups for different insureds with the same number and term',async()=>{
+  source('first-insured',[10000],{policyId:'',reviewStatus:'PENDING',sourceDetails:{insured:'Oak Ridge'}});
+  source('second-insured',[10000],{policyId:'',reviewStatus:'PENDING',sourceDetails:{insured:'Pine Hill'}});
+  expect((await workspace()).groups.map(group=>group.rows.length)).toEqual([1,1]);
+});
+
+it('links the original statement when a renamed carrier ID conflicts with an earlier reconciliation',async()=>{
+  source('later',[9000],{lineRef:'local-reference',sourceDetails:{transactionId:'REAL-1'}});
+  seed('CARRIER_TRANSACTION',{id:createHash('sha256').update('c|real-1').digest('hex'),version:1,statementId:'original-statement'});
+  const w=await workspace();
+  expect(w.preview!.issues).toContainEqual(expect.objectContaining({rowId:'row0',field:'reference',
+    conflict:{reference:'REAL-1',statementId:'original-statement'}}));
+  expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('records the earlier term once with evidence and reviewer, and never carries the exception to the next receipt',async()=>{
+  const policy={...commissionPolicy(),effectiveDate:'2026-07-20',producerBps:1000,
+    assignment:{id:'one',planId:'plan',planVersion:1,planName:'New business',planReference:'Signed plan',from:'2026-10-05'}};
+  seed('POLICY',policy);
+  const pending={effectiveDate:policy.effectiveDate,reviewStatus:'PENDING' as const,note:''};
+  const first=source('source',[51231],pending);
+  const group=(await workspace()).groups[0];
+  const input={carrierId:'c',key:group.key,rowsToken:group.token,policyId:'p',policyVersion:1,
+    reviewStatus:'ELIGIBLE',evidence:'Signed direction for this receipt',confirmed:true};
+  await expect(call('reviewCommissionRowGroup',input)).rejects.toThrow('earlier policy start');
+  const note='Earlier policy start accepted for this one receipt';
+  await call('reviewCommissionRowGroup',{...input,note});
+  expect(get(intakeRowsKind('source'),'row0')).toMatchObject({
+    reviewedBy:'owner',reviewedAt:expect.any(String),reviewEvidence:input.evidence,note,reviewStatus:'ELIGIBLE'});
+  const reviewed=await workspace();
+  expect(reviewed.groups).toHaveLength(0);
+  expect(reviewed.preview!.totalCents).toBe(5123);
+  expect(get('POLICY','p').assignment.from).toBe('2026-10-05');
+  expect(list('COMMISSION_ROW_DECISION')).toHaveLength(0);
+  seed('COMMISSION_ROW_DECISION',{id:'legacy',version:1,key:rowDecisionKey('c',first.rows[0]),policyId:'p',
+    policyFact:policyFactKey(policy),reviewStatus:'ELIGIBLE',note,evidence:input.evidence});
+  source('later',[20000],pending);
+  const next=await workspace();
+  expect(next.groups[0].rows).toEqual([{intakeId:'later',rowId:'row0'}]);
+  expect(next.sources.find(s=>s.intake.id==='later')!.rows[0]).toMatchObject({reviewStatus:'PENDING',note:''});
+});
+it('does not group rows pinned to different tracked policies or without a term',async()=>{
+  source('source',[10000],{reviewStatus:'PENDING'});
+  seed('POLICY',{...commissionPolicy(),id:'second',accountId:'elsewhere'});
+  source('different',[10000],{reviewStatus:'PENDING',policyId:'second'});
+  source('incomplete',[10000,5000],{reviewStatus:'PENDING',effectiveDate:''});
+  const groups=(await workspace()).groups;
+  expect(groups).toHaveLength(4);
+  expect(groups.every(g=>g.rows.length===1)).toBe(true);
 });

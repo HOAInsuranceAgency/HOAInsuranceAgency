@@ -1,0 +1,338 @@
+/* Shared by the monthly run, the secondary owner pages and the employee ledger. */
+.commissions.commissions-section-page {
+  max-width: none;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+.commissions .commission-section-header {
+  display: block;
+  background: var(--card, #fff);
+  border: 1px solid var(--border, #dce4ef);
+  border-top: 3px solid var(--gold, #c2a261);
+  border-radius: 10px;
+  padding: 0;
+  margin: 0 0 20px;
+  scroll-margin-top: 80px;
+}
+.commissions .commission-module-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border, #dce4ef);
+}
+.commission-module-nav .ui-button[data-variant="link"] {
+  color: var(--navy, #152d4d);
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 7px 10px;
+  line-height: 1.35;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: normal;
+}
+.commission-module-nav .ui-button:last-child {
+  margin-inline-start: auto;
+  border-color: var(--border, #dce4ef);
+  font-weight: 600;
+}
+.commission-module-nav .ui-button[data-variant="link"]:hover:not(:disabled),
+.commission-module-nav .ui-button[data-variant="link"][aria-current="page"] {
+  background: #edf4fc;
+  color: #174872;
+  text-decoration: none;
+}
+.commission-module-nav .ui-button[data-variant="link"][aria-current="page"] {
+  font-weight: 700;
+  box-shadow: inset 0 -3px var(--gold, #c2a261);
+}
+.commissions .commission-module-nav .ui-button:focus-visible {
+  outline: 2px solid #185b94;
+  outline-offset: 1px;
+}
+.commissions .crm-payroll-title .lead-workspace-eyebrow {
+  font-size: 11px;
+  line-height: 1.35;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  font-weight: 700;
+  color: var(--muted);
+}
+.commissions .commission-page-description, .commissions .commission-active-context {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.commissions .commission-active-context { margin: -6px 22px 16px; }
+.commissions-section-page .commission-workspace { min-width: 0; }
+.commissions-section-page .commission-workspace .card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border, #dce4ef);
+  border-radius: 10px;
+  background: var(--card, #fff);
+  box-shadow: 0 2px 7px #152d4d04;
+}
+.commissions-section-page .commission-workspace > :first-child { margin-top: 0; }
+.commissions-section-page .commission-workspace :is(h2, h3, h4) {
+  color: var(--navy, #152d4d);
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 0 0 10px;
+}
+.commissions-section-page .commission-workspace h2 { font-size: 18px; }
+.commissions-section-page .commission-workspace h3 { font-size: 16px; }
+.commissions-section-page .commission-workspace h4 { font-size: 14px; }
+.commissions-section-page .commission-workspace :is(.commission-scroll, .ui-table-scroll) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.commissions-section-page .commission-workspace :is(th, td) { font-variant-numeric: tabular-nums; }
+@media (max-width: 1200px) {
+  .commissions .commission-module-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: stretch;
+    padding: 8px;
+  }
+  .commission-module-nav .ui-button[data-variant="link"] { margin: 0; padding: 6px; }
+}
+@media (max-width: 680px) {
+  .commissions .commission-module-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .commissions .commission-module-nav .ui-button[data-variant="link"] { font-size: 12px; min-height: 38px; }
+  .commissions .crm-payroll-title { padding: 15px 14px; }
+  .commissions .crm-payroll-title h1 { font-size: 21px; }
+  .commissions .commission-active-context { margin-inline: 14px; }
+  .commissions-section-page .commission-workspace .card { padding: 14px; }
+}
+
+.commission-queue-filters, .commission-ledger-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+.commissions :is(.commission-work-queue,.commission-ledger-toolbar) :is(.intake-actions,.field) {
+  margin: 0;
+  max-width: 100%;
+}
+.commissions .commission-ledger-toolbar { margin-top: 18px; }
+.commissions .commission-ledger-toolbar .commission-asof { margin-inline-start: auto; }
+.commissions .commission-queue-filters .field, .commissions .commission-ledger-toolbar .field:first-child {
+  flex: 1 1 275px;
+  min-width: 0;
+}
+.commissions .commission-queue-filters .intake-actions { gap: 6px; }
+.commissions :is(.commission-queue-filters,.commission-statement-steps) .ui-button:is([aria-pressed="true"],[aria-current="step"]) {
+  background: #edf4fc;
+  border-color: #86adc9;
+  color: #174872;
+  font-weight: 650;
+}
+.commissions .commission-work-item, .commissions .commission-run-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-top: 1px solid var(--border, #dce4ef);
+  padding: 15px 0;
+  font-size: 14px;
+}
+.commissions :is(.commission-work-item, .commission-run-choice)>div {
+  min-width: 0;
+  flex: 1 1 250px;
+  overflow-wrap: anywhere;
+}
+.commissions :is(.commission-work-item,.commission-run-choice) p { margin: 4px 0; line-height: 1.45; }
+.commissions :is(.commission-work-item,.commission-run-choice) small { color: var(--muted); font-size: 12px; }
+.commissions .commission-ledger-summary .stat-row { margin: 12px 0; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.commissions .commission-ledger-summary .stat {
+  padding: 12px 14px;
+  background: var(--bg, #f4f6fa);
+  color: var(--navy);
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+}
+.commissions .commission-ledger-summary .stat .l { color: var(--muted); font-size: 12px; }
+.commissions .commission-ledger-summary .stat strong { font-size: 18px; }
+.commissions .commission-workspace table .commission-money,
+.commissions .commission-ipfs table tr > :is(td,th):nth-child(n+4) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.commissions .commission-ipfs > .field { margin-top: 20px; max-width: 750px; }
+.commissions .commission-ipfs > .field select { max-width: 100%; }
+.commissions .commission-setup-intro, .commissions .commission-target { scroll-margin-top: 80px; }
+.commissions-section-page .commission-workspace > .commission-intake {
+  background: var(--card, #fff);
+  border-radius: 10px;
+  border: 1px solid var(--border, #dce4ef);
+  padding: 20px;
+  min-width: 0;
+}
+.commissions-section-page .commission-workspace .commission-section-heading { flex-wrap: wrap; }
+.commissions :is(.commission-work-queue,.commission-ledger-toolbar,.commission-ipfs) :is(input,select) { min-width: 0; }
+@media (max-width: 840px) {
+  .commissions .commission-ledger-summary .stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .commissions .commission-ledger-summary .stat { padding: 10px; }
+  .commissions .commission-ledger-summary .stat strong { font-size: 16px; }
+  .commissions .commission-ledger-toolbar .commission-asof { margin-inline-start: 0; }
+  .commissions-section-page .commission-workspace > .commission-intake { padding: 12px; }
+}
+
+.commissions .commission-focused-record .commission-intake,
+.commissions .commission-intake .intake-detail {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+.commissions .commission-focused-record .intake-detail { gap: 12px; }
+.commissions .commission-focused-record .intake-detail > .commission-section-heading,
+.commissions .commission-focused-record .commission-section-heading > .intake-actions,
+.commissions .commission-focused-record .commission-statement-steps { margin: 0; }
+.commissions .commission-statement-steps {
+  padding: 12px 0;
+  border-top: 1px solid var(--border, #dce4ef);
+  border-bottom: 1px solid var(--border, #dce4ef);
+}
+.commissions .commission-focused-record .intake-detail h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.commissions .commission-focused-record .commission-section-heading { flex-wrap: wrap; }
+.commissions .commission-focused-record .commission-section-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.commissions-section-page .commission-intake > :is(.commission-section-heading,.intake-filters,.commission-deposits) { margin-block: 0; }
+.commissions-section-page .commission-intake > .intake-stats > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--bg, #f4f6fa);
+}
+.commissions-section-page .commission-intake > .intake-stats strong { font-size: 18px; }
+.commissions .commission-statement-steps + .intake-completion-note { margin-top: 12px; }
+.commissions .commission-list-table td { vertical-align: top; }
+.commissions .commission-list-table .commission-row-note { overflow-wrap: anywhere; white-space: normal; }
+.commissions .commission-list-table .ui-button { overflow-wrap: normal; word-break: normal; white-space: normal; }
+.commissions .commission-list-table td[data-label="Statement dates"] { white-space: nowrap; }
+@media (min-width: 1121px) {
+  .commissions .commission-intake .commission-list-table :is(td,th) { padding-inline: 10px; }
+  .commissions .commission-intake .commission-list-table td:last-child .ui-button { white-space: nowrap; }
+}
+.commissions .commission-workspace .commission-list-table td .ui-button[data-variant="link"] {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.commissions .commission-setting-section:focus-visible, .commissions .commission-target:focus-visible,
+.commissions .commission-module-nav:focus-visible { outline: 2px solid #185b94; outline-offset: 2px; }
+
+/* Keep the same controls and reading order as the desktop tables.
+   On narrow screens the column headings remain in the accessibility tree. */
+@media (max-width: 1120px) {
+  .commissions .commission-workspace table.commission-list-table,
+  .commissions .commission-workspace .commission-list-table tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .commissions .commission-workspace .commission-list-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .commissions .commission-workspace .commission-list-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 12px;
+    border: 1px solid var(--border, #dce4ef);
+    border-radius: 8px;
+    margin-block: 0 12px;
+    padding: 12px;
+    min-width: 0;
+  }
+  .commissions .commission-workspace .commission-list-table tr td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+    border: none;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .commissions .commission-workspace .commission-list-table tr td:first-child,
+  .commissions .commission-workspace .commission-list-table tr td:last-child,
+  .commissions .commission-workspace .commission-list-table tr td[data-label="Status"] { grid-column: 1 / -1; }
+  .commissions .commission-workspace .commission-list-table tr td:first-child {
+    border-bottom: 1px solid var(--border, #dce4ef);
+    padding-bottom: 8px;
+    color: var(--navy);
+    font-weight: 600;
+  }
+  .commissions .commission-workspace .commission-list-table tr td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    margin-bottom: 4px;
+  }
+  .commissions .commission-workspace .commission-list-table td:last-child > .ui-button {
+    width: 100%;
+    min-height: 38px;
+    margin-block: 2px;
+  }
+  .commissions .commission-workspace .commission-list-table td small { white-space: normal; }
+}
+@media (min-width: 841px) and (max-width: 1120px) {
+  .commissions .commission-workspace .commission-intake .commission-list-table tbody tr {
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    align-items: start;
+  }
+  .commissions .commission-workspace .commission-intake .commission-list-table tr td[data-label="Status"] { grid-column: 1 / 3; }
+  .commissions .commission-workspace .commission-intake .commission-list-table tr td:last-child { grid-column: 3; align-self: center; }
+}
+@media (max-width: 540px) {
+  .commissions-section-page .commission-intake > .intake-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .commissions-section-page .commission-intake > .intake-stats > div {
+    padding: 3px 8px;
+    gap: 6px;
+    border: none;
+  }
+  .commissions-section-page .commission-intake > .intake-stats strong { font-size: 14px; }
+  .commissions .commission-workspace .commission-list-table tr td[data-label="Statement dates"],
+  .commissions .commission-workspace .commission-list-table tr td[data-label="Reference"] { grid-column: 1 / -1; }
+}
+
+.commissions .commission-settings-compact :is(#commission-add-payroll-month, #commission-report-delivery) {
+  scroll-margin-top: 86px;
+}
+@media (min-width: 821px) {
+  .commissions .commission-settings .commission-setup-nav { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+@media (max-width: 600px) {
+  .commissions .commission-settings .commission-setup-nav { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
+  .commissions .commission-settings .commission-setup-nav a { padding: 8px; font-size: 13px; }
+  .commissions .commission-settings .commission-setup-nav small { font-size: 11px; }
+  .commissions .commission-workspace .commission-list-table input { min-width: 0; width: 100%; }
+}

@@ -129,7 +129,7 @@ export async function depositAction(actor: string, operation: string, input: sto
         reference:old.reference.slice(0,100)+' / '+id.slice(0,12),receivedOn:old.receivedOn,totalCents:a.amountCents,settlementType:'DEPOSIT',
         evidence:old.evidence,status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:new Date().toISOString(),createdBy:actor};
       portions.push({intakeId:intake.id,settlementId:id,amountCents:a.amountCents});
-      writes.push(change('INTAKE_SETTLEMENT',portion),change('SETTLEMENT',{id,intakeId:intake.id,intakeSettlementId:id,amount:a.amountCents}),change('STATEMENT_INTAKE',intake,intake));
+      writes.push(change('INTAKE_SETTLEMENT',portion),change('SETTLEMENT',{id,intakeId:intake.id,intakeSettlementId:id,amount:a.amountCents}),change('STATEMENT_INTAKE',{...intake,pendingBankActivity:undefined},intake));
     }
     const remaining=depositRemainingCents(old)-allocated;
     const result={ok:true,remainingCents:remaining,portions};

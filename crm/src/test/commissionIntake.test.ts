@@ -15,8 +15,10 @@ import {
 } from "../../../shared/commissions";
 import { createHash } from "node:crypto";
 import {
+  businessTypeConflict,
   intakePayrollStatements,
   intakeRowsKind,
+  statementSummaryLabel,
   type IntakeRow,
   type IntakeSettlement,
   type StatementIntake,
@@ -247,6 +249,7 @@ async function payment(
   ref = "BANK-1",
   amount = 10000,
   receivedOn = "2026-10-03",
+  settlementType: IntakeSettlement['settlementType'] = "DEPOSIT",
 ) {
   const result = await call("recordIntakeSettlement", {
     id: "inbox",
@@ -254,7 +257,7 @@ async function payment(
     reference: ref,
     totalCents: amount,
     receivedOn,
-    settlementType: "DEPOSIT",
+    settlementType,
     evidence: "TEST bank evidence",
     confirmed: true,
   });
@@ -300,11 +303,14 @@ it.each([
   "saveStatementIntake",
   "saveIntakeRows",
   "recordIntakeSettlement",
+  "correctIntakeSettlement",
+  "setIntakeBankPending",
   "allocateIntakeSettlement",
   "postIntakeSettlement",
   "extractIntakeDocument",
   "policyIntakeContext",
   "saveCarrierImportTemplate",
+  "saveCarrierAliases",
   "voidIntakeSettlement",
   "voidStatementIntake",
 ])("restricts %s to active Owners before private reads", async (op) => {
@@ -366,6 +372,41 @@ it("saves missing matches and bad amounts and requires explicit extraction revie
     }),
   ).toMatchObject({ ok: false });
 });
+it('keeps a rate exception on its original row and rejects stale or missing confirmation',async()=>{
+  const raw=['POL-1','TX-1','100.00','2026-01-01','RENEWAL'];
+  const pending=row({raw,reviewStatus:'PENDING'});
+  expect(await save([pending])).toMatchObject({ok:true});
+  const reviewed=row({version:1,raw,note:'Confirmed first bind against the original policy.'});
+  const confirmation=businessTypeConflict(reviewed,commissionPolicy())!.key;
+  for(const invalid of [
+    {...reviewed,raw:undefined},
+    {...reviewed,raw:[...raw.slice(0,4),'NEW']},
+    {...reviewed,businessTypeReview:confirmation,note:''},
+    {...reviewed,businessTypeReview:businessTypeConflict({...reviewed,id:'another'},commissionPolicy())!.key},
+    {...reviewed,businessTypeReview:businessTypeConflict(reviewed,{...commissionPolicy(),producerBps:500})!.key}
+  ]) expect(await save([invalid])).toMatchObject({ok:false,error:expect.stringMatching(/renewal.*new business/i)});
+  expect(await save([{...reviewed,businessTypeReview:confirmation}])).toMatchObject({ok:true});
+  expect(get<IntakeRow>(intakeRowsKind('inbox'),'row1')).toMatchObject({
+    raw,reviewStatus:'ELIGIBLE',businessTypeReview:confirmation,note:reviewed.note,reviewedBy:expect.any(String)
+  });
+  const s=await allocate(await payment());
+  expect(await post(s)).toMatchObject({ok:true,complete:true});
+  expect(get<CommissionPolicy>('POLICY','p').entries[0].producerCents).toBe(1600);
+});
+
+it.each(['DEPOSIT','RETAINED'])('rejects zero and negative %s amounts before reserving the payment reference',async settlementType=>{
+  await save();
+  const prior=version();
+  for(const totalCents of [0,-500]){
+    expect(await call('recordIntakeSettlement',{id:'inbox',version:prior,settlementType,totalCents,reference:'BAD-1',
+      receivedOn:'2026-10-03',evidence:'Bank receipt',confirmed:true})).toMatchObject({ok:false,error:expect.stringMatching(/positive deposit/)});
+    expect(all('INTAKE_SETTLEMENT')).toHaveLength(0);
+    expect(all('SETTLEMENT')).toHaveLength(0);
+    expect(version()).toBe(prior);
+  }
+  expect(await payment('BAD-1',10000,'2026-10-03',settlementType as IntakeSettlement['settlementType'])).toMatchObject({status:'RECORDED'});
+});
+
 it("posts partial payments once and retains cumulative cents rounding", async () => {
   seed("STATEMENT_INTAKE", intake({ totalCents: 8 }));
   expect(await save([row({ agencyCents: 8 })])).toMatchObject({ ok: true });
@@ -609,7 +650,7 @@ it("handles zero-net partial settlements without unlocking the original statemen
       note: "TEST carrier offset",
     }),
   ]);
-  const s = await allocate(await payment("NET", 0), [
+  const s = await allocate(await payment("NET", 0, "2026-10-03", "NET_SETTLEMENT"), [
     { rowId: "row1", amountCents: 5000 },
     { rowId: "reversal", amountCents: -5000 },
   ]);
@@ -1068,4 +1109,185 @@ it.each([false,true])('preserves a resolved noncommissionable remainder when a p
   expect(await call('voidIntakeSettlement',{id:'b',settlementId:b.id,version:b.version,reason:'Remittance corrected again',confirmed:true})).toMatchObject({ok:true});
   expect(depositRemainingCents(get<CommissionDeposit>('COMMISSION_DEPOSIT',d.id))).toBe(60000);
   expect(all('EARNING')).toEqual([]);
+});
+
+it('checks earlier transaction claims before reviewed rows are saved, leaving a draft possible',async()=>{
+  seed('INTAKE_TRANSACTION',{id:hash('c|tx-1'),intakeId:'earlier',rowId:'other'});
+  const initial=version();
+  expect(await save()).toMatchObject({ok:false});
+  expect(version()).toBe(initial);
+  expect(await save([row({reviewStatus:'PENDING'})])).toMatchObject({ok:true});
+});
+it('rejects a policy number assigned to another account even when a note is present',async()=>{
+  seed('POLICY',{...commissionPolicy(),id:'other',accountId:'other-account',policyNumber:'POL-2'});
+  const initial=version();
+  expect(await save([row({policyNumber:'POL-2',note:'General exception'})])).toMatchObject({ok:false});
+  expect(version()).toBe(initial);
+});
+
+it('requires a separate number explanation and explicit eligibility for owner-written corrections',async()=>{
+  const note='Owner-written business. No employee commission.';
+  expect(await save([row({reviewStatus:'INELIGIBLE',policyNumber:'MISMATCH',note})])).toMatchObject({ok:false});
+  expect(await save([row({reviewStatus:'ELIGIBLE',note})])).toMatchObject({ok:false});
+  expect(await save([row({reviewStatus:'INELIGIBLE',note})])).toMatchObject({ok:true});
+});
+
+it('recognizes GNY totals without excluding a real policy or a non-date reference',()=>{
+  const mapping={policy:0,reference:1,amount:2,effective:-1,transaction:-1};
+  expect(statementSummaryLabel(['AGENT TOTALS','11/30/26','100'],mapping)).toBe('AGENT TOTALS');
+  expect(statementSummaryLabel(['REPORT TOTALS','','100'],mapping)).toBe('REPORT TOTALS');
+  expect(statementSummaryLabel(['AGENT TOTALS','TX-120','100'],mapping)).toBeUndefined();
+  expect(statementSummaryLabel(['POL-1','REPORT TOTALS','100'],mapping)).toBeUndefined();
+});
+it('stores the canonical reason and reviewer, validates custom text and keeps original source values',async()=>{
+  expect(await save([row({reviewStatus:'PENDING',raw:['Original','TX-1'],sourceRow:5})])).toMatchObject({ok:true});
+  const pending=get<IntakeRow>(intakeRowsKind('inbox'),'row1');
+  const excluded={...pending,deleted:true,note:'Existing source review',raw:['edited'],sourceRow:42};
+  expect(await save([{...excluded,exclusion:{code:'other',label:'Other',custom:'  '}}])).toMatchObject({ok:false});
+  expect(await save([{...excluded,exclusion:{code:'unknown' as never,label:'Other'}}])).toMatchObject({ok:false});
+  expect(await save([{...excluded,exclusion:{code:'total',label:'incorrect supplied label'}}])).toMatchObject({ok:true});
+  const stored=get<IntakeRow>(intakeRowsKind('inbox'),'row1');
+  expect(stored).toMatchObject({exclusion:{code:'total',label:'Total or subtotal'},reviewedBy:expect.any(String),
+    reviewedAt:expect.any(String),note:'Existing source review',raw:['Original','TX-1'],sourceRow:5,deleted:true});
+  expect(await save([{...stored,deleted:false}])).toMatchObject({ok:true});
+  expect(get<IntakeRow>(intakeRowsKind('inbox'),'row1').exclusion).toBeUndefined();
+});
+
+it.each([{transactionId:'TX-1'},{invoice:'99001',invoiceLine:'99001 / POL-1'}])('retains the original carrier transaction across drafts and rejects a renamed duplicate %j',async sourceDetails=>{
+  const reference=sourceDetails.transactionId||sourceDetails.invoiceLine!;
+  seed('INTAKE_TRANSACTION',{id:hash('c|'+reference.toLowerCase()),intakeId:'earlier',rowId:'other'});
+  expect(await save([row({lineRef:'edited',reviewStatus:'PENDING',sourceDetails})])).toMatchObject({ok:true});
+  const stored=get<IntakeRow>('INTAKE_ROWS#inbox','row1');
+  expect(stored.sourceDetails).toEqual(sourceDetails);
+  expect(await save([{...stored,sourceDetails:undefined,reviewStatus:'ELIGIBLE',lineRef:'different'}])).toMatchObject({ok:false});
+  expect(all('EARNING')).toHaveLength(0);
+});
+it('checks the carrier ID again at posting if another transaction arrives during review',async()=>{
+  expect(await save([row({lineRef:'corrected',sourceDetails:{transactionId:'TX-1'}})])).toMatchObject({ok:true});
+  const settlement=await allocate(await payment());
+  seed('CARRIER_TRANSACTION',{id:hash('c|tx-1')});
+  expect(await post(settlement)).toMatchObject({ok:false});
+  expect(all('EARNING')).toHaveLength(0);
+});
+it('claims both the original ID and the corrected reference on successful posting',async()=>{
+  expect(await save([row({lineRef:'corrected',sourceDetails:{transactionId:'TX-1'}})])).toMatchObject({ok:true});
+  expect(await post(await allocate(await payment()))).toMatchObject({ok:true});
+  for(const reference of ['corrected','tx-1']) expect(get('INTAKE_TRANSACTION',hash('c|'+reference))).toMatchObject({rowId:'row1',intakeId:'inbox'});
+  expect(get<CommissionPolicy>('POLICY','p').entries).toHaveLength(1);
+  expect(all('INTAKE_TRANSACTION')).toHaveLength(2);
+});
+
+const correctionInput=(receipt:IntakeSettlement)=>({
+  id:'inbox',version:version(),settlementId:receipt.id,settlementVersion:receipt.version,reference:receipt.reference,
+  receivedOn:'2026-10-26',totalCents:8500,settlementType:'DEPOSIT',evidence:'Reviewed bank receipt',
+  reason:'Bank confirmed the actual amount and posting date',confirmed:true,
+});
+it('corrects a direct unposted receipt with one transaction, preserving evidence and moving it past cutoff',async()=>{
+  await save();
+  const original=await payment();
+  const input=correctionInput(original);
+  const priorCalls=h.commit.mock.calls.length;
+  expect(await call('correctIntakeSettlement',input)).toMatchObject({ok:true,settlementId:original.id});
+  expect(h.commit).toHaveBeenCalledTimes(priorCalls+1);
+  const corrected=get<IntakeSettlement>('INTAKE_SETTLEMENT',original.id);
+  expect(corrected).toMatchObject({reference:original.reference,receivedOn:input.receivedOn,totalCents:8500,
+    createdAt:original.createdAt,createdBy:original.createdBy,status:'RECORDED',
+    correction:{by:'producer',reason:input.reason,previous:{receivedOn:original.receivedOn,totalCents:10000,evidence:original.evidence}}});
+  expect(get<{amount:number}>('SETTLEMENT',original.id).amount).toBe(8500);
+  expect(all('INTAKE_SETTLEMENT')).toHaveLength(1);
+  expect(all('BATCH')).toHaveLength(0);
+  expect(await call('correctIntakeSettlement',input)).toMatchObject({ok:false});
+  expect(await paymentAttempt(original.reference)).toMatchObject({ok:false});
+});
+function paymentAttempt(reference:string){
+  return call('recordIntakeSettlement',{id:'inbox',version:version(),reference,totalCents:10000,receivedOn:'2026-10-03',
+    settlementType:'DEPOSIT',evidence:'Bank receipt',confirmed:true});
+}
+it('replaces a mistaken reference once and keeps both reference numbers reserved',async()=>{
+  const original=await payment();
+  const result=await call('correctIntakeSettlement',{...correctionInput(original),reference:'FIXED'});
+  expect(result.ok).toBe(true);
+  expect(get<IntakeSettlement>('INTAKE_SETTLEMENT',original.id).status).toBe('VOID');
+  expect(all<IntakeSettlement>('INTAKE_SETTLEMENT').filter(r=>r.status!=='VOID')).toHaveLength(1);
+  expect(get<IntakeSettlement>('INTAKE_SETTLEMENT',result.settlementId!).correction?.previous.id).toBe(original.id);
+  for(const ref of ['FIXED',original.reference]) expect(await paymentAttempt(ref)).toMatchObject({ok:false});
+});
+it('rejects stale, unsupported, unverified, duplicate and allocated payment corrections without changing either receipt',async()=>{
+  await save();
+  const original=await payment(), other=await payment('BANK-2');
+  const input=correctionInput(original);
+  for(const patch of [{settlementVersion:0},{version:0},{reason:''},{confirmed:false},{reference:other.reference},
+      {receivedOn:'2099-12-01'},{totalCents:0},{settlementId:'other'},{depositId:'another'}])
+    expect(await call('correctIntakeSettlement',{...input,...patch})).toMatchObject({ok:false});
+  expect(get<IntakeSettlement>('INTAKE_SETTLEMENT',original.id)).toEqual(original);
+  expect(get<IntakeSettlement>('INTAKE_SETTLEMENT',other.id)).toEqual(other);
+  for(const patch of [{status:'POSTED'},{postedRows:['row1']},{allocations:[{rowId:'row1',amountCents:10000}]},
+    {status:'VOID'},{depositId:'linked'},{bankReference:'split'},{status:'POSTING'}]) {
+    seed('INTAKE_SETTLEMENT',{...original,...patch});
+    expect(await call('correctIntakeSettlement',input)).toMatchObject({ok:false});
+  }
+});
+
+it('keeps bank follow-up separate from earnings and clears it only when a receipt is recorded or the user clears it',async()=>{
+  const flag=(pending:boolean)=>call('setIntakeBankPending',{id:'inbox',version:version(),pending});
+  await save();
+  expect(await flag(true)).toMatchObject({ok:true});
+  expect(get<StatementIntake>('STATEMENT_INTAKE','inbox').pendingBankActivity?.by).toBe('producer');
+  expect(all('INTAKE_SETTLEMENT')).toHaveLength(0);
+  expect(all('SETTLEMENT')).toHaveLength(0);
+  expect(all('BATCH')).toHaveLength(0);
+  expect(await flag(false)).toMatchObject({ok:true});
+  expect(get<StatementIntake>('STATEMENT_INTAKE','inbox').pendingBankActivity).toBeUndefined();
+  await flag(true);
+  await payment();
+  expect(get<StatementIntake>('STATEMENT_INTAKE','inbox').pendingBankActivity).toBeUndefined();
+  expect(await flag(true)).toMatchObject({ok:false});
+  expect(all('INTAKE_SETTLEMENT')).toHaveLength(1);
+});
+
+it('prevents exclusion of a posted row even if the historical allocation is unavailable',async()=>{
+  await save();
+  const saved=get<IntakeRow>(intakeRowsKind('inbox'),'row1');
+  seed(intakeRowsKind('inbox'),{...saved,postedCents:10000});
+  const result=await call('saveIntakeRows',{id:'inbox',version:version(),confirmed:true,
+    rows:[{...saved,deleted:true,exclusion:{code:'total',label:'Total or subtotal'}}]});
+  expect(result).toMatchObject({ok:false});
+  expect(get<IntakeRow>(intakeRowsKind('inbox'),'row1').deleted).toBeUndefined();
+});
+
+it('keeps old layouts alongside new ones and never overwrites a stale saved mapping',async()=>{
+  const first={id:'c',version:2,carrierId:'c',headers:['Policy','ID','Amount'],mapping:{policy:0,reference:1,amount:2,effective:-1,transaction:-1}};
+  seed('CARRIER_IMPORT_TEMPLATE',first);
+  const second={...first,headers:['Policy','Transaction ID','Commission'],version:0};
+  expect(await call('saveCarrierImportTemplate',second)).toMatchObject({ok:true});
+  expect(await call('saveCarrierImportTemplate',second)).toMatchObject({ok:false});
+  expect(await call('saveCarrierImportTemplate',first)).toMatchObject({ok:true});
+  expect(all('CARRIER_IMPORT_TEMPLATE')).toHaveLength(2);
+  expect(get('CARRIER_IMPORT_TEMPLATE','c')).toMatchObject({headers:first.headers,version:3});
+});
+it('versions saved carrier descriptions and rejects generic or stale updates',async()=>{
+  const input={carrierId:'c',version:0,names:['GNY','Empire Ins']};
+  expect(await call('saveCarrierAliases',{...input,names:['ACH']})).toMatchObject({ok:false});
+  expect(await call('saveCarrierAliases',input)).toMatchObject({ok:true});
+  expect(await call('saveCarrierAliases',{...input,names:[]})).toMatchObject({ok:false});
+  expect(get('CARRIER_ALIASES','c')).toMatchObject({version:1,names:input.names});
+});
+it('preserves printed metadata without creating a payment and clears pending bank activity on an actual saved match',async()=>{
+  const update={...intake(),statementPeriod:'September 2026',statementDate:'2026-09-30'};
+  expect(await call('saveStatementIntake',update)).toMatchObject({ok:true});
+  expect(get('STATEMENT_INTAKE','inbox')).toMatchObject({statementPeriod:update.statementPeriod,statementDate:update.statementDate,documentReceivedOn:'2026-10-02'});
+  expect(all('INTAKE_SETTLEMENT')).toHaveLength(0);
+  expect(await call('setIntakeBankPending',{id:'inbox',version:version(),pending:true})).toMatchObject({ok:true});
+  const deposit=await recordDeposit();
+  expect(await call('matchCommissionDeposit',{id:deposit.id,version:deposit.version,requestId:'new-match',confirmed:true,
+    allocations:[{intakeId:'inbox',version:version(),amountCents:10000}]})).toMatchObject({ok:true});
+  expect(get<StatementIntake>('STATEMENT_INTAKE','inbox').pendingBankActivity).toBeUndefined();
+  expect(all('EARNING')).toHaveLength(0);
+});
+
+it('rejects a consolidated confirmation when the displayed rate or designation is stale',async()=>{
+  const input={id:'inbox',version:version(),rows:[row()],confirmed:true,extractionReviewed:true};
+  expect(await call('saveIntakeRows',{...input,reviewVersions:{p:0}})).toMatchObject({ok:false,error:expect.stringMatching(/terms changed/)});
+  expect(version()).toBe(1);
+  expect(await call('saveIntakeRows',{...input,reviewVersions:{p:1}})).toMatchObject({ok:true});
 });

@@ -188,7 +188,26 @@
 .intake-original img { width:100%;height:auto; }
 .intake-original .commission-scroll { max-height:65vh;overflow:auto; }
 .intake-mobile-picker,.intake-mobile-only { display:none; }
-@media(min-width:1200px) { .intake-review-layout { display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,2fr);gap:1rem;align-items:start; }.intake-original { position:sticky;top:160px; }.intake-row-table { min-width:730px; } }
+.intake-original:not(.intake-original-open) { padding:.45rem .85rem; margin-bottom:.8rem; }
+.intake-original:not(.intake-original-open) .commission-section-heading { margin:0; }
+.intake-original:not(.intake-original-open) h3 { font-size:.9rem; margin:0; }
+.intake-import-table td { overflow-wrap:anywhere; vertical-align:top; }
+.intake-import-table td[data-label="Agency amount"] { font-variant-numeric:tabular-nums; }
+@media(min-width:1200px) {
+  .intake-review-layout:has(> .intake-original-open) { display:grid; grid-template-columns:minmax(0,3fr) minmax(300px,2fr); gap:1rem; align-items:start; }
+  .intake-original-open { order:2; position:sticky; top:90px; max-height:calc(100dvh - 110px); overflow:auto; }
+  .intake-row-table { min-width:730px; }
+}
+@container statement-review (max-width:700px) {
+  .intake-review-main .intake-import-table { min-width:0; width:100%; }
+  .intake-import-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .intake-import-table tbody { display:grid; gap:.75rem; padding:.5rem; }
+  .intake-import-table tr { display:grid; grid-template-columns:minmax(0,1fr); gap:.45rem; border:1px solid var(--border); padding:.8rem; border-radius:6px; }
+  .intake-import-table td { display:grid; grid-template-columns: minmax(5rem,28%) minmax(0,1fr); gap:.25rem .5rem; padding:0; border:0; white-space:normal; }
+  .intake-import-table td::before { content:attr(data-label); font-weight:600; }
+  .intake-import-table td > * { grid-column:2; }
+  .intake-import-table .intake-evidence { margin:0; }
+}
 @container statement-review (max-width:780px) {
  .intake-mobile-picker { display:grid; }
  .intake-row-table { min-width:0;width:100%; }
@@ -256,3 +275,107 @@
 .commission-deposits .deposit-review > button { justify-self: start; }
 .commission-deposits details { margin-top: 1rem; }
 .commission-deposits p, .commission-deposits strong { overflow-wrap: anywhere; }
+
+.intake-expanded-row .intake-row-table td.commission-source-fields::before { display:none; }
+.commission-source-fields label { display:grid; gap:4px; margin:0 0 5px; font-size:13px; font-weight:600; color:var(--navy); }
+.commission-source-fields input { font-weight:400; }
+.intake-expanded-row :is(input,select,textarea)[aria-invalid="true"] { border-color:#b1362b; background:#fff8f7; }
+.commission-source-fields small { display:block; line-height:1.4; margin:0 0 10px; overflow-wrap:anywhere; }
+.preview-modal.commission-policy-dialog { width:min(960px,calc(100vw - 32px)); height:auto; max-height:90dvh; }
+.preview-modal.commission-policy-dialog > .preview-body {
+  display:block; padding:clamp(.8rem,2vw,1.25rem); min-height:0; overflow:auto;
+  background:var(--panel,#fff); line-height:1.45; color:var(--navy);
+}
+.commission-policy-dialog .preview-title { font-size:1rem; font-weight:650; }
+.commission-policy-dialog .preview-body p:first-child { margin-top:0; }
+.commission-policy-dialog .preview-body .monthly-actions { display:flex; flex-wrap:wrap; gap:.5rem; justify-content:flex-end; margin-top:1rem; }
+.commission-policy-dialog .commission-scroll th { white-space:normal; }
+.commission-policy-dialog .commission-scroll td { vertical-align:top; overflow-wrap:anywhere; }
+.commission-policy-dialog .commission-scroll th[scope="row"] { color:var(--navy); text-align:left; }
+.commission-policy-dialog .commission-scroll table[aria-label="Transactions using this reference"] td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+.commission-policy-dialog .intake-actions .field { flex:1 1 220px; }
+.commission-policy-dialog .intake-policy-link .commission-account-search { max-height: min(45vh,370px); overflow:auto; }
+.commission-policy-dialog .commission-modal-context { margin:0 0 14px; background:#f1f5fa; padding:12px; overflow-wrap:anywhere; }
+.intake-draft-status:not(:empty) { color:var(--navy); margin-bottom:6px; }
+.commission-intake .intake-actions { flex-wrap:wrap; }
+.commission-intake .commission-statement-body { margin:0; padding:0; border:0; min-width:0; display:grid; gap:1rem; }
+.intake-row-table .intake-exclusion .form-grid { grid-template-columns:minmax(0,1fr); }
+.intake-row-table .commission-notice strong { display:block; overflow-wrap:anywhere; margin-bottom:.5rem; }
+.intake-excluded.intake-focused-row { opacity:1; }
+.intake-receipt-history { margin:12px 0; padding:12px 16px; border:1px solid var(--border); border-radius:8px; background:var(--bg); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.intake-receipt-history p { margin:.3rem 0; }
+.intake-receipt-history > div { padding:.35rem 0; border-bottom:1px solid var(--border); }
+
+.intake-mapping-sample { color:var(--muted); font-size:.8rem; font-weight:400; overflow-wrap:anywhere; }
+.intake-evidence { display:grid; gap:.18rem; margin:.35rem 0 .55rem; font-weight:400; font-size:.81rem; line-height:1.4; color:var(--muted); white-space:normal; overflow-wrap:anywhere; }
+.intake-invoice-review { background:var(--bg); color:var(--navy); padding:1rem; margin:.75rem 0; border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:8px; }
+.intake-invoice-review p,.intake-invoice-review details { margin:.45rem 0; font-size:.875rem; }
+.intake-invoice-review summary { cursor:pointer; }
+.intake-invoice-review details div { padding:.4rem; border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.intake-invoice-review .intake-check { display:flex; align-items:center; gap:.6rem; margin-top:.75rem; cursor:pointer; }
+
+.commission-account-search { margin:.75rem 0; padding:.75rem; background:var(--bg); border:1px solid var(--border); border-radius:8px; }
+.commission-account-search summary { font-size:.9rem; color:var(--navy); cursor:pointer; font-weight:600; }
+.commission-account-search[open] summary { margin-bottom:.65rem; }
+.commission-term-match { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; padding:.7rem 0; border-top:1px solid var(--border); }
+.commission-term-match > div { min-width:0; overflow-wrap:anywhere; }
+
+.intake-import-totals { display:flex; gap:.5rem 1.25rem; flex-wrap:wrap; padding:.6rem .8rem; margin:.5rem 0 1rem; background:var(--bg); font-size:.85rem; border-radius:6px; }
+.intake-import-totals strong { margin-left:.25rem; color:var(--navy); font-variant-numeric:tabular-nums; }
+
+.commission-agreement-summary,.commission-receipt-impact {
+  display:grid;gap:.25rem;padding:.6rem 0;font-size:.85rem;line-height:1.45;
+  overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+}
+.commission-receipt-impact { border-top:1px solid var(--border); }
+.commission-earlier-term { color:var(--warning-text,#805314); }
+.monthly-decision td:nth-child(n+3),.monthly-decision th:nth-child(n+3) {
+  text-align:right;font-variant-numeric:tabular-nums;
+}
+
+.commission-policy-dialog .commission-change-preview td:last-child { white-space:nowrap; }
+.commission-policy-dialog .commission-change-actions {
+  position:sticky; bottom:0; justify-content:flex-end; gap:12px;
+  padding:14px 0 2px; border-top:1px solid var(--border); background:var(--panel,#fff);
+}
+.intake-review-overview td:nth-child(3), .intake-import-table td[data-label="Agency amount"] {
+  font-variant-numeric:tabular-nums;
+}
+.intake-review-overview td:nth-child(3) strong { white-space:nowrap; }
+
+.commission-intake .commission-suggestion {
+  display: grid;
+  align-items: start;
+  gap: .65rem;
+  border: 1px solid var(--border, #d7e0ea);
+  border-radius: .6rem;
+  background: var(--surface-subtle, #f5f8fb);
+  padding: 1rem;
+  margin-block: .75rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.commission-intake .commission-suggestion legend { font-weight: 650; padding: 0 .35rem; }
+.commission-intake .commission-suggestion p { margin: 0; }
+.commission-intake .commission-suggestion button { justify-self: start; }
+.commission-intake .commission-manual-receipt { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+.intake-review-summary {
+  border: 1px solid var(--border, #d8e1ea);
+  border-left: 3px solid var(--brand, #255581);
+  background: var(--surface, #fff);
+  border-radius: 8px;
+  padding: 1rem;
+  margin: .75rem 0;
+  overflow-wrap: anywhere;
+}
+.intake-review-summary h4 { margin: 0 0 .5rem; }
+.intake-review-summary p, .commission-term-writer p { margin: .5rem 0; }
+.intake-review-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .75rem; }
+.intake-review-metrics span { display: block; color: var(--muted, #495e73); font-size: .875rem; }
+.intake-review-summary summary, .commission-term-writer summary { cursor:pointer; font-weight:600; }
+.intake-review-summary ul {max-height: 14rem; overflow:auto; padding-inline-start: 1.3rem;}
+.commission-term-writer { margin: .5rem 0; font-size: .875rem; }
+
+.intake-group-options { display:grid; gap:.6rem; margin:.75rem 0; max-height:16rem; overflow:auto; }
+.intake-group-options label { display:flex; align-items:center; gap:.5rem; }

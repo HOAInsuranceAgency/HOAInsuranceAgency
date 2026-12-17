@@ -32,7 +32,7 @@ import { isAuthorizationError } from "../../../shared/authorizationError";
 import { useEditProtection,useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
 import { sourcePayrollHandoff } from "../lib/commissionPayrollHandoff";
 import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
-import { useCommissionPreference,useCommissionWorkflow } from '../lib/commissionWorkflow';
+import { useCommissionPreference,useCommissionWorkflow,type CommissionSection } from '../lib/commissionWorkflow';
 import { useAsyncResource } from "../lib/useAsyncResource";
 import CommissionJourney from "./CommissionJourney";
 import CommissionPanel from "./CommissionPanel";
@@ -120,22 +120,7 @@ function Panel({
   return <CommissionPanel id={id} title={title} hint={hint} danger={danger} open={open}>{children}</CommissionPanel>;
 }
 const PayrollAccessContext = createContext<(error: unknown) => void>(() => {});
-export default function CommissionPayroll({
-  owner,
-  refreshLedger,
-  onAccessDenied,
-  reviewStatements,
-}: {
-  owner: boolean;
-  refreshLedger: () => Promise<void>;
-  onAccessDenied?: (error: unknown) => void;
-  reviewStatements?: () => void;
-}) {
-  const [auditOpen, setAuditOpen] = useState(false), [historyQuery,setHistoryQuery]=useState('');
-  const { target, navigate, remember } = useCommissionWorkflow();
-  const [selectedCycle, saveSelectedCycle] = useCommissionPreference('payroll-cycle','');
-  const setSelectedCycle=(id:string)=>{saveSelectedCycle(id);remember?.({cycleId:id,intakeId:undefined,intakeReference:undefined,intakeStep:undefined});};
-  const { requestLeave } = useEditProtection();
+function usePayrollWorkspace(owner: boolean, refreshLedger: () => Promise<void>, onAccessDenied?: (error: unknown) => void) {
   const resource = useAsyncResource(
     async () => {
       try {
@@ -156,6 +141,67 @@ export default function CommissionPayroll({
     await resource.refetch();
     await refreshLedger();
   };
+  return { resource, refresh };
+}
+
+// Mounted on demand inside the Owner's settings. Use the same versioned forms
+// as payroll without opening history, approval or payment actions.
+export function PayrollScheduleSettings({ refreshLedger, onAccessDenied, jump }: {
+  jump?: {id?: CommissionSection};
+  refreshLedger: () => Promise<void>;
+  onAccessDenied: (error: unknown) => void;
+}) {
+  const { resource, refresh } = usePayrollWorkspace(true, refreshLedger, onAccessDenied);
+  const workspace = resource.data?.workspace;
+  const error = resource.error || resource.refreshError;
+  useEffect(()=>{
+    if (jump?.id!=='commission-add-payroll-month' && jump?.id!=='commission-report-delivery') return;
+    const destination=document.getElementById(jump.id);
+    if (!destination) return;
+    if (destination instanceof HTMLDetailsElement) destination.open=true;
+    (destination.querySelector('summary')??destination).focus({preventScroll:true});
+    destination.scrollIntoView?.({block:'start'});
+  },[jump,!!workspace]);
+  if (error) return <div role="alert">{error} <Button onClick={() => void resource.refetch()}>Retry schedules</Button></div>;
+  if (!workspace) return <p role="status">Loading payroll dates…</p>;
+  if (!workspace.owner) return <p role="alert">Only an Owner can manage payroll schedules.</p>;
+  const monthly = workspace.cycles.filter(c => c.status === 'OPEN' && c.cycleType !== 'OFF_CYCLE')
+    .sort((a, b) => a.payDate.localeCompare(b.payDate));
+  return <PayrollAccessContext.Provider value={error => { resource.invalidate(error); onAccessDenied(error); }}>
+    <div className="payroll-workspace">
+      <p>Open a month to change its dates. Completed reports and off-cycle runs stay in History.</p>
+      {!monthly.length && <p className="muted">No open monthly payrolls.</p>}
+      {monthly.map(cycle => <Panel key={cycle.id + ':' + cycle.version} title={displayMonth(cycle.id)}
+        hint={'Receipts through ' + displayDate(cycle.cutoff) + ' · Payday ' + displayDate(cycle.payDate)}>
+        <CycleForm cycle={cycle} refresh={refresh} />
+      </Panel>)}
+      <Panel id="commission-add-payroll-month" title="Add a payroll month"><CycleForm refresh={refresh} /></Panel>
+      {workspace.settings ? <Panel id="commission-report-delivery" title="Report delivery settings" hint={workspace.settings.enabled ? 'Automatic delivery enabled' : 'Automatic delivery off'}>
+        <SettingsForm key={workspace.settings.version} settings={workspace.settings} environment={workspace.environment} refresh={refresh} />
+      </Panel> : <p id="commission-report-delivery" tabIndex={-1} className="commission-notice">
+        Report delivery settings are available after the payroll calendar is prepared in History.
+      </p>}
+    </div>
+  </PayrollAccessContext.Provider>;
+}
+
+export default function CommissionPayroll({
+  owner,
+  refreshLedger,
+  onAccessDenied,
+  reviewStatements,
+}: {
+  owner: boolean;
+  refreshLedger: () => Promise<void>;
+  onAccessDenied?: (error: unknown) => void;
+  reviewStatements?: () => void;
+}) {
+  const [auditOpen, setAuditOpen] = useState(false), [historyQuery,setHistoryQuery]=useState('');
+  const { target, navigate, remember } = useCommissionWorkflow();
+  const [selectedCycle, saveSelectedCycle] = useCommissionPreference('payroll-cycle','');
+  const setSelectedCycle=(id:string)=>{saveSelectedCycle(id);remember?.({cycleId:id,intakeId:undefined,intakeReference:undefined,intakeStep:undefined});};
+  const { requestLeave } = useEditProtection();
+  const { resource, refresh } = usePayrollWorkspace(owner, refreshLedger, onAccessDenied);
   const data = resource.data;
   const cycles = data?.workspace.cycles ?? [];
   useEffect(()=>{
@@ -219,7 +265,7 @@ export default function CommissionPayroll({
             {owner && !source && !!cycles.length && <label className="field payroll-cycle-picker">
               <span>Review payroll cycle</span>
               <Select value={focused?.id ?? ""} onChange={e => requestLeave(() => setSelectedCycle(e.target.value))}>
-                {cycles.map(c => <option key={c.id} value={c.id}>{displayMonth(c.id)} · {c.cycleType === "OFF_CYCLE" ? "Off-cycle" : "Monthly"} · {c.status.toLowerCase()}</option>)}
+                {cycles.map(c => <option key={c.id} value={c.id}>{displayMonth(c.id)} · {c.cycleType === "OFF_CYCLE" ? "Off-cycle" : "Monthly"} · {c.status==='CANCELLED'?'canceled':c.status.toLowerCase()}</option>)}
               </Select>
               <small className="muted">One cycle at a time. Earlier reports and payment history remain available.</small>
             </label>}
@@ -451,7 +497,7 @@ function PayrollReadiness({ workspace, cycle, reviewStatements }: { workspace: P
       <div><span>Statement preparation</span><strong>{readiness.statementsNeedingReview} to review</strong><small>{readiness.unmatchedRows} unmatched rows · {readiness.activeStatements} active statements</small></div>
       <div><span>Received by cutoff</span><strong>{pending.length} settlements to post</strong><small>Unpaid statements do not block payroll</small></div>
       <div><span>{cycle.status === 'OPEN' ? 'Eligible earnings in preview' : 'Approved commission'}</span><strong>{money(cycle.preview?.totalCents ?? cycle.totalCents)}</strong><small>{reviewIssues.length ? reviewIssues.length + ' review item' + (reviewIssues.length === 1 ? '' : 's') + ' to resolve' : cutoffWait ? 'No reconciliation issues' : cycle.status === 'OPEN' ? 'Ready for Owner review' : 'Revision ' + cycle.revision}</small></div>
-      <div><span>Approval</span><strong>{cycle.status === 'OPEN' ? reviewIssues.length ? 'Needs review' : cutoffWait ? 'Waiting for cutoff' : 'Ready for your approval' : cycle.status.toLowerCase()}</strong><small>{reviewIssues[0] ?? (cutoffWait ? 'Approval opens ' + approvalOpensOn(cycle.cutoff) + ' after the inclusive receipt cutoff ends.' : 'Review the selected cycle')}</small></div>
+      <div><span>Approval</span><strong>{cycle.status === 'OPEN' ? reviewIssues.length ? 'Needs review' : cutoffWait ? 'Waiting for cutoff' : !cycle.preview ? 'Check receipts' : cycle.preview.entryCount===0 ? 'No earnings in preview' : 'Ready for your approval' : cycle.status.toLowerCase()}</strong><small>{reviewIssues[0] ?? (cutoffWait ? 'Approval opens ' + approvalOpensOn(cycle.cutoff) + ' after the inclusive receipt cutoff ends.' : 'Review the selected cycle')}</small></div>
       <div><span>Report delivery</span><strong>{delivery}</strong><small>Delivery is separate from approval and payment</small></div>
       <div><span>Employee payment</span><strong>{money(paid)} paid</strong><small>{money(Math.max(0,cycle.totalCents-paid))} approved balance</small></div>
     </div>
@@ -694,15 +740,12 @@ function CycleForm({
       }}
     >
       <p>
-        All employees share the same schedule: monthly commissions on the last
-        regular Friday payday, processed Monday morning. Carrier receipts must
-        arrive by EOD the preceding Friday. Approved reports are emailed Monday
-        at 8 AM Eastern.
+        Standard monthly payroll uses the last regular Friday payday. The receipt cutoff is
+        the preceding Friday, with payroll processing on Monday.
       </p>
       <p>
-        Suggested dates include the Friday cutoff. Approval opens after that day
-        ends. Any Owner can approve before Monday delivery; otherwise the report
-        waits for approval and the configured Owner receives a reminder.
+        An Owner reviews and approves the report after the cutoff. If automatic delivery
+        is enabled, approved reports are scheduled for Monday at 8 AM Eastern.
       </p>
       {cycle?.cycleType !== "OFF_CYCLE" && (
         <Button
@@ -831,6 +874,7 @@ function CycleCard({
               : "Monthly commission payroll"}
           </p>
           <h3>{displayMonth(c.id)}</h3>
+          {c.reason&&c.cycleType!=='OFF_CYCLE'&&<p className="small muted">{c.reason}</p>}
           <span className="small muted">
             {c.id} · Revision {c.revision}
           </span>
@@ -903,8 +947,8 @@ function CycleCard({
       )}
       {c.status === "OPEN" && c.preview?.entryCount === 0 && (
         <p>
-          No payable commissions are currently recorded. Approve a zero report
-          only after checking that all carrier receipts have been reconciled.
+          This preview has no payable earnings. If the month was unused, check prior payment records and choose Cancel cycle.
+          Keep it open if receipts are still due. Approve a zero report only after checking that every receipt is reconciled and a zero report is needed.
         </p>
       )}
       <div className="commission-action-bar"><Button variant="secondary" onClick={nextReview}>{nextLabel}</Button></div>

@@ -32,7 +32,7 @@ import {
   sum,
   validatePlan,
   validateCommissionAccount,
-  selectCommissionTerms,
+  selectCommissionTerms, ownerTerms,
   selectCarrierPaymentTerms,
   validateCarrierPaymentTerms,
   receiptOnlyCarrierTerms,
@@ -114,7 +114,7 @@ export async function handler(event: Event) {
     if (field === 'reviewPolicyNumber') return {ok:true,...await (await import('./policy-number')).reviewPolicyNumber(event,input)};
     if (field === 'carrierPaymentPreview')
       return { ok: true, ...(await previewCarrierPaymentTerms(event)) };
-    if (field === 'bindCommissionPolicy') return { ok: true, ...(await bindPolicy(event, input)) };
+    if (field === 'bindCommissionPolicy') return { ok: true, ...(await bindPolicy(event, input, role === 'OWNER')) };
     if (field === 'commissionOverview') {
       const asOf = agencyToday();
       if (role !== 'OWNER') {
@@ -188,7 +188,7 @@ export async function handler(event: Event) {
           })),
         };
       }
-      const [plans, carriers, policies, statements, batches, planDefinitions, accounts, pending] = await Promise.all([
+      const [plans, carriers, policies, statements, batches, planDefinitions, accounts, pending, carrierAliases] = await Promise.all([
         store.list<CommissionPlan>('PLAN'),
         store.list<CarrierCommissionTerms>('CARRIER'),
         store.list<CommissionPolicy>('POLICY'),
@@ -197,6 +197,7 @@ export async function handler(event: Event) {
         store.list<CommissionPlanDefinition>('PLAN_DEFINITION'),
         store.list<CommissionAccount>('ACCOUNT'),
         store.list<store.Data>('PENDING_SETUP'),
+        store.list<import('../../../../shared/commissions').CarrierAliases>('CARRIER_ALIASES'),
       ]);
       const earnings = await workspaceEarnings(policies);
       validateAllocationSnapshot(policies, batches, earnings);
@@ -207,8 +208,11 @@ export async function handler(event: Event) {
         plans,
         planDefinitions,
         accounts,
+        carrierAliases,
         pendingSetups:pending.filter(p=>p.status==='PENDING' && !policies.some(v=>v.id===p.id)).map(p=>({
           id:p.id, accountName:p.accountName, policyNumber:p.policyNumber, producerId:p.producerId,
+          accountId:p.accountId,carrierId:p.carrierId,version:p.version,carrierBillType:p.carrierBillType,lines:p.lines,
+          originalWriter:p.originalWriter, ownerWritten:p.ownerWritten,
           producerName:p.producerName, effectiveDate:p.effectiveDate, expirationDate:p.expirationDate,
           transaction:p.transaction, boundOn:p.boundAt ? agencyDay(String(p.boundAt)) : String(p.createdAt??'').slice(0,10),
           premiumCents:p.premiumCents, agencyRateUnits:p.agencyRateUnits, issues:p.issues??[],
@@ -376,10 +380,19 @@ export async function handler(event: Event) {
         throw new Error('Confirm the original transaction type.');
       const plan = await store.get<CommissionPlan>('PLAN', producerId),
         carrierTerms = await store.get<CarrierCommissionTerms>('CARRIER', String(policy.carrierId));
-      if (!plan || !carrierTerms)
+      const ownerWritten = pendingSetup?.ownerWritten as CommissionPolicy['ownerWritten'];
+      if ((!plan && !ownerWritten) || !carrierTerms)
         throw new Error('Configure the original producer agreement and carrier terms first.');
       const rateDate = input.transaction === 'RENEWAL' ? effectiveDate : boundOn;
       const commissionAccount = await store.get<CommissionAccount>('ACCOUNT', String(account.id));
+      if (input.setupVersions!==undefined) {
+        const reviewed=data(input.setupVersions);
+        if(!pendingSetup || !commissionAccount || !reviewed || pendingSetup.carrierId!==policy.carrierId ||
+           reviewed.pending!==pendingSetup.version || reviewed.plan!==(ownerWritten ? 0 : plan?.version) ||
+           reviewed.account!==commissionAccount.version || reviewed.carrier!==carrierTerms.version ||
+           !input.policyUpdatedAt || policy.effectiveDate!==effectiveDate || policy.expirationDate!==expirationDate)
+          throw new Error('Commission setup changed during review. Reopen it to confirm the latest terms.');
+      }
       let earliestKnown: string | undefined;
       if (commissionAccount?.firstBoundOn) {
         await collectCompletePages<never>(async cursor => {
@@ -400,8 +413,8 @@ export async function handler(event: Event) {
         }, { maxPages: 100, error: () => new Error('Could not finish checking account policy history.') });
       }
       const accountFirstBoundOn = firstBindDate(commissionAccount, boundOn, true, earliestKnown);
-      const selectedTerms = selectCommissionTerms(
-        plan,
+      const selectedTerms = ownerWritten ? ownerTerms(commissionAccount,rateDate) : selectCommissionTerms(
+        plan!,
         commissionAccount,
         rateDate,
         input.transaction as 'NEW' | 'RENEWAL',
@@ -424,6 +437,9 @@ export async function handler(event: Event) {
         1_000_000,
         'agency rate',
       );
+        if(input.setupVersions!==undefined && (Math.round(Number(policy.premium)*100)!==premiumCents ||
+           (policy.commissionPct!=null && Math.round(Number(policy.commissionPct)*10000)!==agencyRateUnits)))
+          throw new Error('The premium or agency rate changed. Review the linked policy.');
       if (pendingSetup) {
         if(pendingSetup.status!=='PENDING'||pendingSetup.accountId!==policy.accountId||pendingSetup.producerId!==producerId||pendingSetup.transaction!==input.transaction||pendingSetup.effectiveDate!==effectiveDate||pendingSetup.expirationDate!==expirationDate||pendingSetup.premiumCents!==premiumCents||pendingSetup.boundAt && agencyDay(String(pendingSetup.boundAt))!==boundOn||pendingSetup.agencyRateUnits!=null&&pendingSetup.agencyRateUnits!==agencyRateUnits)
           throw new Error('Complete commission setup using the original bound policy, producer, dates and premium. Servicing changes require a separate review.');
@@ -451,7 +467,9 @@ export async function handler(event: Event) {
         carrierId: String(policy.carrierId),
         carrierName: carrierTerms.name,
         producerId,
-        producerName: plan.name,
+        producerName: ownerWritten ? String(pendingSetup!.producerName || producerId) : plan!.name,
+        ...(pendingSetup?.originalWriter ? {originalWriter:pendingSetup.originalWriter as CommissionPolicy['originalWriter']} : {}),
+        ...(ownerWritten ? {ownerWritten} : {}),
         ...(pendingSetup?.issuedRenewalEvidence ? {issuedRenewalEvidence:String(pendingSetup.issuedRenewalEvidence)} : {boundAt:pendingSetup?.boundAt ? String(pendingSetup.boundAt) : boundOn}),
         ...(pendingSetup ? Object.fromEntries(['brokerFeeCents','ipfsCollectionRef','ipfsAmountFinancedCents','ipfsFinancedBrokerFeeCents','ipfsDownPaymentBrokerFeeCents','ipfsConfirmedAt','ipfsConfirmedBy'].filter(k=>pendingSetup[k]!=null).map(k=>[k,pendingSetup[k]])) : {}),
         effectiveDate,
@@ -460,7 +478,7 @@ export async function handler(event: Event) {
         premiumCents,
         agencyRateUnits,
         ...selectedTerms,
-        planVersion: plan.version,
+        planVersion: ownerWritten ? 0 : plan!.version,
         carrierTerms: carrierSnapshotTerms,
         entries: [],
       };
@@ -499,15 +517,15 @@ export async function handler(event: Event) {
               },
             },
           },
-          {
+          ...(ownerWritten ? [] : [{
             ConditionCheck: {
               TableName: store.table(),
               Key: { kind: 'PLAN', id: producerId },
               ConditionExpression: '#v = :v',
               ExpressionAttributeNames: { '#v': 'version' },
-              ExpressionAttributeValues: { ':v': plan.version },
+              ExpressionAttributeValues: { ':v': plan!.version },
             },
-          },
+          }]),
           {
             ConditionCheck: {
               TableName: store.table(),
@@ -632,20 +650,55 @@ export async function handler(event: Event) {
       await store.commit([change('POLICY', { ...snapshot, receiptForecast }, snapshot)], actor);
       return { ok: true };
     }
-    if (operation === 'updatePolicyNumber') {
-      const handoff=await (await import('../communications/store')).get(`handoff:${String(input.id)}`);
-      if(handoff)throw new Error('Propose and review the final policy number in the policy handoff so the source reference is retained.');
-      const id = required(input.id, 'a policy'),
-        snapshot = await store.get<CommissionPolicy>('POLICY', id);
+    if (operation === 'setTermOwnerWritten') {
+      const snapshot = await store.get<CommissionPolicy>('POLICY', required(input.policyId,'a policy term'));
       if (!snapshot) throw new Error('Commission policy not found.');
       currentVersion(input, snapshot);
+      if (input.confirmed !== true || typeof input.ownerWritten !== 'boolean')
+        throw new Error('Confirm the owner-written designation for this term.');
+      if (snapshot.allocations?.length || snapshot.reviewHolds?.some(h=>h.status==='OPEN'))
+        throw new Error('Resolve shared production or open reviews before changing this term.');
+      if (!!snapshot.ownerWritten === input.ownerWritten) throw new Error('This term already has that designation.');
+      if (!input.ownerWritten && !snapshot.planVersion) throw new Error('Set up an employee agreement before changing this owner-only term.');
+      const reason=required(input.reason,'the reason for changing this term',1000);
+      const {ownerWritten:previous,...term}=snapshot;
+      const decision={by:actor,at:new Date().toISOString(),reason};
+      await store.commit([change('POLICY',{...term,
+        ...(input.ownerWritten ? {ownerWritten:decision} : {ownerWrittenRemoved:decision})},snapshot)],actor);
+      return {ok:true};
+    }
+    if (operation === 'updatePolicyNumber') {
+      const id = required(input.id, 'a policy');
+      const { get, absent } = await import('../communications/store');
+      if (await get(`handoff:${id}`))
+        throw new Error('Propose and review the final policy number in the policy handoff so the source reference is retained.');
+      const snapshot = await store.get<CommissionPolicy>('POLICY', id);
+      if (!snapshot) throw new Error('Commission policy not found.');
+      const fromPolicies = input.policyUpdatedAt !== undefined;
+      if (!fromPolicies || input.version !== undefined) currentVersion(input, snapshot);
       const policy = await new AccountAccess(
         event.identity,
         undefined,
         event.request,
       ).requireRecord('Policy', id);
+      if (policy.commissionSnapshotId !== id || policy.accountId !== snapshot.accountId ||
+          policy.carrierId !== snapshot.carrierId || policy.effectiveDate !== snapshot.effectiveDate)
+        throw new Error('The linked account, carrier or policy term differs. Check the policy and commission tracking before changing its number.');
+      // The policy editor has the CRM revision. The ledger has the private revision.
+      // The transaction below checks both records, including concurrent financial edits.
+      if (fromPolicies && (input.accountId !== policy.accountId || !policy.updatedAt || input.policyUpdatedAt !== policy.updatedAt))
+        throw new Error('This policy changed. Refresh the linked number and check the latest details.');
+      const numberEvidence=input.missingOnly===true ? required(input.evidence,'the carrier verification reference',2000) : undefined;
+      if (numberEvidence && (!fromPolicies || !input.version || [policy.policyNumber,snapshot.policyNumber].some(value=>
+            value && value!==id && !/^bound-|^policy number pending$/i.test(String(value)))))
+        throw new Error('A number is already recorded or the policy changed. Review the latest policy before continuing.');
       const policyNumber = required(input.policyNumber, 'the carrier policy number', 200);
-      await store.commit([change('POLICY', { ...snapshot, policyNumber }, snapshot)], actor, [
+      if (policyNumber === id || /^bound-/i.test(policyNumber) || /^policy number pending$/i.test(policyNumber))
+        throw new Error('Enter the number issued by the carrier.');
+      const { policyNumberClaim } = await import('./policy-number');
+      const claim = await policyNumberClaim(policy, snapshot.accountId, id, policyNumber);
+      const updatedAt = new Date().toISOString();
+      await store.commit([change('POLICY', { ...snapshot, policyNumber, ...(numberEvidence ? {numberEvidence} : {}) }, snapshot)], actor, [
         {
           Update: {
             TableName: tableName('Policy'),
@@ -654,14 +707,15 @@ export async function handler(event: Event) {
             ConditionExpression: 'updatedAt = :old',
             ExpressionAttributeValues: {
               ':number': policyNumber,
-              ':at': new Date().toISOString(),
+              ':at': updatedAt,
               ':actor': actor,
               ':old': policy.updatedAt,
             },
           },
         },
+        claim, absent(`handoff:${id}`), absent(`deleted-account:${snapshot.accountId}`),
       ]);
-      return { ok: true };
+      return fromPolicies ? { ok: true, policyUpdatedAt: updatedAt } : { ok: true };
     }
     if (operation === 'file') {
       const Bucket = process.env.COMMISSION_BUCKET;

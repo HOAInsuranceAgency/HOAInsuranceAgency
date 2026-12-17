@@ -2,11 +2,18 @@
 .commissions.commissions-run-page{max-width:none;width:100%;margin:0}
 .monthly-commissions{min-width:0;max-width:none;width:100%;margin:0}
 .monthly-commissions .crm-payroll-header{display:block;padding:0;margin:0 0 20px;border:1px solid var(--border,#dce4ef);border-top:3px solid var(--gold,#c2a261);border-radius:10px;background:var(--card,#fff);overflow:hidden}
-.crm-payroll-title{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 22px 18px}
-.crm-payroll-title>div{min-width:0}.crm-payroll-title h1{font-size:24px;line-height:1.25;margin:6px 0 0;color:var(--navy)}
-.crm-payroll-title .monthly-actions{margin:0;flex-shrink:0}.crm-payroll-title .lead-workspace-eyebrow{margin:0}
+.crm-payroll-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;padding:20px 22px 18px}
+.crm-payroll-title>div{min-width:0;max-width:100%}
+@media(min-width:1051px){.crm-payroll-title>div:first-child{flex:1 1 280px}}.crm-payroll-title h1{font-size:24px;line-height:1.25;margin:6px 0 0;color:var(--navy)}
+.crm-payroll-title .monthly-actions{margin:0;flex:0 1 auto;display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px}
+.crm-payroll-title .monthly-actions .btn-link { padding-inline:8px; }.crm-payroll-title .lead-workspace-eyebrow{margin:0}
 .crm-payroll-facts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;margin:0;padding:0 22px 20px}
-.crm-payroll-facts div{min-width:0}.crm-payroll-facts dt{font-size:12px;color:var(--muted);margin-bottom:8px}.crm-payroll-facts dd{margin:0;font-size:15px;color:var(--navy);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.crm-payroll-facts div{min-width:0}
+@supports (grid-template-rows:subgrid) {
+  .crm-payroll-facts > div { display:grid; grid-row:span 2; grid-template-rows:subgrid; row-gap:0; }
+  .crm-payroll-facts > div > dt { align-self:end; }
+}
+.crm-payroll-facts dt{font-size:12px;color:var(--muted);margin-bottom:8px}.crm-payroll-facts dd{margin:0;font-size:15px;color:var(--navy);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .monthly-commissions .monthly-steps{display:flex;gap:16px;margin:0;padding:0 12px;background:var(--bg,#f4f6fa);border-top:1px solid var(--border,#dce4ef);border-bottom:0}
 .crm-phase-number{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid var(--border,#dce4ef);border-radius:50%;background:var(--card,#fff);font-size:12px;font-weight:400}
 .crm-workspace-body{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(270px,1fr);gap:24px;align-items:start}
@@ -27,7 +34,7 @@
 .crm-record-inspector{min-width:0;outline-offset:4px}.crm-record-inspector.card{margin:0;padding:20px;border-top:3px solid var(--gold,#c2a261)}
 .crm-inspector-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--border,#dce4ef);margin-bottom:16px;padding-bottom:14px}.crm-inspector-heading h3{margin:0}
 .crm-record-inspector .commission-intake,.crm-record-inspector .commission-payroll{max-width:100%}.crm-record-inspector .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
-.crm-record-links{display:grid;justify-items:start;gap:6px}.commission-record-navigation{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.crm-record-links{display:grid;justify-items:start;gap:6px}.commission-record-navigation{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:20px}
 .monthly-commissions .monthly-actions .field{min-width:0;max-width:100%}.monthly-commissions select{max-width:100%}
 @media(min-width:1900px){.crm-workspace-body{grid-template-columns:minmax(0,3fr) minmax(320px,1fr)}}
 @media(max-width:1200px){.crm-payroll-facts{grid-template-columns:repeat(3,minmax(0,1fr))}.crm-workspace-body.has-inspector{grid-template-columns:1fr}.crm-record-inspector{grid-row:1}}
@@ -50,3 +57,105 @@
   .crm-employee-review>.commission-scroll th{font-size:11px;letter-spacing:0}
   .crm-employee-review>.commission-scroll td{font-size:13px}
 }
+
+.monthly-commissions .card :is(h2,h3,h4), .monthly-commissions .crm-decisions > h2,
+.commissions .commission-settings .card h2 {
+  color:var(--navy); font-size:17px; font-weight:650; line-height:1.35; margin:0 0 10px;
+}
+.monthly-commissions .card :is(h3,h4) { font-size:15px; }
+.monthly-commissions .crm-inspector-heading h2, .crm-section-heading h2 { margin-bottom:0; }
+.crm-inspector-heading, .crm-section-heading { flex-wrap:wrap; }
+.monthly-commissions .monthly-change > .monthly-source:last-child { padding-bottom:0; }
+.monthly-commissions .monthly-source > p { margin:0; }
+.monthly-commissions .crm-decisions { scroll-margin-top:85px; }
+.monthly-commissions .monthly-decision { scroll-margin-top:85px; }
+.monthly-commissions .crm-safeguards summary { color:var(--navy); font-weight:600; }
+.crm-employee-review > .commission-scroll :is(td,th):not(:first-child),
+.crm-employee-review > details table :is(td,th):last-child,
+.monthly-decision > .commission-scroll table :is(td,th):nth-last-child(-n+2),
+.commission-change-preview :is(td,th):last-child {
+  text-align:right; font-variant-numeric:tabular-nums;
+}
+.crm-context-link span, .monthly-commissions .monthly-change { font-variant-numeric:tabular-nums; }
+.crm-context-link button { text-align:left; overflow-wrap:anywhere; }
+.monthly-commissions .monthly-coverage > .monthly-source {
+  display:grid; grid-template-columns:minmax(0,1fr) 174px 184px;
+  align-items:center; gap:12px 18px;
+}
+.monthly-coverage > .monthly-source > div { min-width:0; }
+.monthly-coverage > .monthly-source > button { justify-self:end; max-width:100%; white-space:normal; }
+.monthly-coverage .crm-source-amount { text-align:right; font-variant-numeric:tabular-nums; }
+.commissions .commission-settings, .commissions .commission-settings .commission-plan-settings {
+  grid-template-columns:minmax(0,1fr);
+}
+.commission-settings-compact :is(.commission-plan-settings,.commission-setting-section,.commission-inline-editor,.payroll-workspace,.commission-panel) {
+  min-width:0; max-width:100%;
+}
+.commission-settings-compact .commission-section-heading { flex-wrap:wrap; }
+.commission-settings-compact .commission-section-heading > * { min-width:0; max-width:100%; }
+.commission-settings-compact .commission-scroll { overflow-x:auto; max-width:100%; }
+/* Keep visually hidden column labels inside the table's horizontal scroll area. */
+.commissions .ui-table-scroll { position:relative; }
+.commissions .commission-settings .commission-setup-nav {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;
+}
+.commissions .commission-setup-nav a {
+  display:flex; flex-direction:column; gap:5px; font-size:14px; line-height:1.35;
+  padding:12px 14px; border-radius:8px; overflow-wrap:anywhere;
+}
+.commission-setup-nav a small { color:var(--muted); font-weight:400; font-size:12px; }
+.commission-setup-nav a:hover, .commission-record-navigation [aria-current=page] { background:var(--blue-bg,#eef5fc); }
+.commission-settings .commission-setting-section { scroll-margin-top:85px; }
+.commission-settings .commission-setting-section:focus, .monthly-decision:focus,
+.commissions :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible {
+  outline:3px solid var(--accent-dark,#15589a); outline-offset:3px;
+}
+@media(max-width:1150px) {
+  .monthly-commissions .monthly-coverage > .monthly-source { grid-template-columns:minmax(0,1fr) minmax(150px,auto); }
+  .monthly-coverage > .monthly-source > button { grid-column:1/-1; }
+}
+@media(max-width:820px) {
+  .commissions .commission-settings .commission-setup-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:600px) {
+  .commission-settings-compact .commission-setup-totals { gap:6px 14px; }
+  .commission-settings-compact .form-grid { grid-template-columns:minmax(0,1fr); }
+  .commission-settings-compact .commission-section-heading { gap:10px; }
+  .monthly-commissions .monthly-coverage > .monthly-source,
+  .commissions .commission-settings .commission-setup-nav { grid-template-columns:minmax(0,1fr); }
+  .monthly-coverage .crm-source-amount { text-align:left; }
+  .monthly-coverage > .monthly-source > button { justify-self:stretch; }
+}
+.monthly-commissions .commission-blocked { border-left:4px solid #b86a0c; background:#fffbf2; }
+.commission-source-status { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:14px; line-height:1.6; font-variant-numeric:tabular-nums; }
+.commission-decision-impact { background:#edf7f2; color:#16543d; border-left:3px solid #318468; padding:12px; }
+.commission-decision-impact strong { display:block; }
+.commission-past-runs, .commission-outside summary { color:var(--navy); font-size:14px; }
+.commission-past-runs { margin-block:1rem; }
+.monthly-commissions summary { cursor:pointer; }
+@media(max-width:1050px){
+  .crm-payroll-title { align-items:flex-start; flex-direction:column; gap:12px; }
+  .crm-payroll-title .monthly-actions { justify-content:flex-start; }
+}
+
+@media (min-width:1201px) {
+  .crm-payroll-facts.has-receipts { grid-template-columns:repeat(7,minmax(0,1fr)); }
+}
+.crm-receipt-summary { display:flex; flex-wrap:wrap; gap:6px 20px; padding:0 22px 14px; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.crm-receipt-summary strong { color:#8d460e; }
+.crm-statement-totals :is(td,th):not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+.crm-statement-totals td:first-child button { text-align:left; padding-inline:0; }
+.crm-statement-totals td small { display:block; font-size:12px; color:var(--muted); line-height:1.55; }
+.crm-statement-totals td small.error-text { color:#963f22; }
+.crm-statement-totals .crm-rounding { margin:12px 0 0; padding:12px 14px; background:#f2f7fc; line-height:1.55; border-radius:6px; }
+.commission-blocked .monthly-source>.monthly-actions { flex:0 1 auto; }
+.monthly-decision .monthly-carried > strong { display:block; color:var(--navy); font-variant-numeric:tabular-nums; }
+.monthly-commissions .monthly-decision .monthly-carried p { margin:.25rem 0; }
+
+.statement-payroll-impact { padding:1rem; margin:.85rem 0; border:1px solid var(--border); border-radius:8px; background:var(--bg); }
+.statement-payroll-impact h3 { margin:0; }
+.statement-impact-facts { display:flex; gap:.6rem 2rem; flex-wrap:wrap; margin:.6rem 0; }
+.statement-impact-facts strong { margin-left:.3rem; }
+.statement-payroll-impact :is(td,th):not(:first-child) { text-align:right; }
+.statement-payroll-impact { font-variant-numeric:tabular-nums; }
+.statement-payroll-impact summary { cursor:pointer; color:var(--navy); font-weight:600; }

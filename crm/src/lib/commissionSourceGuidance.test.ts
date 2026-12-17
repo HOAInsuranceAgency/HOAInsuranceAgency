@@ -29,3 +29,19 @@ it("finds a unique header behind cover rows and preserves ambiguity across works
   expect(suggestImportTable([{rows:[["Policy","Reference","Premium"],["P1","R1","1500"]]}])).toBeUndefined();
   expect(suggestImportTable([{rows:[["Policy","Reference","Amount","Commission Amount"],["P1","R1","1500","100"]]}])).toBeUndefined();
 });
+
+it("prefers unique transaction IDs and policy dates over references, invoices and general dates",()=>{
+  expect(suggestImportMapping(["Policy","Invoice #","Reference","Transaction ID","Amount","Effective","Invoice date","Policy effective date","Payment date"]))
+    .toMatchObject({reference:3,effective:7});
+  expect(suggestImportMapping(["Policy","Invoice #","Amount","Insured name","Invoice date","Payment date"]))
+    .toMatchObject({reference:1,effective:-1});
+  expect(suggestImportMapping(["Reference","Transaction ID","Transaction #"])).toMatchObject({reference:-1});
+});
+it("requires a mapping review when a previous format would select an insured, an invoice date or skip the carrier transaction ID",()=>{
+  const headers=["Policy","Reference","Amount","Insured name","Invoice date","Transaction ID","Policy effective date"];
+  const table={rows:[headers,["P1","R1","10","Association","10/19/2026","ID","10/13/2026"]]};
+  for (const [reference,effective] of [[3,6],[5,4],[1,6],[5,-1]]) {
+    const template={carrierId:"c",headers,mapping:{policy:0,reference,amount:2,effective,transaction:-1}} as CarrierImportTemplate;
+    expect(prepareSavedStatementFormat([table],template,"i","c",[])).toBeUndefined();
+  }
+});

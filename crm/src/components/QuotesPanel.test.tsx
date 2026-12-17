@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listAllPages } from "../../../shared/pagination";
 import type { Account } from "../lib/client";
-import { AdminContext } from "../lib/auth";
+import { AdminContext, OwnerContext } from "../lib/auth";
 
 const h = vi.hoisted(() => ({ preview: vi.fn(), fee: vi.fn(), bind: vi.fn(), quotes: vi.fn(), update: vi.fn(), remove:vi.fn(), carriers: vi.fn(), getQuote: vi.fn(), policies: vi.fn(), createPolicy: vi.fn(), accountUpdate: vi.fn(), request: vi.fn(), children: vi.fn(), invoiceUpdate: vi.fn(), documentUpdate: vi.fn(), finance: vi.fn(),
   permissions: { assigned: true, level: 'OWN', edit: true, collaborate: true, send: true, invoice: true, bind: true } }));
@@ -403,4 +403,29 @@ it('confirms and deletes an unused quote, then refreshes the list',async()=>{
  render(<AdminContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()}/></AdminContext.Provider>);
  fireEvent.click(await screen.findByRole('button',{name:'Delete quote'}));expect(h.remove).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Delete quote permanently'}));
  await waitFor(()=>expect(h.remove).toHaveBeenCalledWith({id:quote.id}));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('offers the Owner an independent original writer and resets consent after changing attribution',async()=>{
+  h.quotes.mockResolvedValue({data:[quote]});
+  const fallback=h.request.getMockImplementation()!;
+  h.request.mockImplementation((operation,args)=>operation==='team'?{team:[
+    {userId:'servicing',enabled:true,name:'Service team'}, {userId:'writer',enabled:true,name:'Agency owner'},
+    {userId:'former',enabled:false,name:'Former staff'}]}:operation==='commercialTable'?
+    {items:[{accountId:account.id,salespersonId:'servicing'}]}:fallback(operation,args));
+  render(<OwnerContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()}/></OwnerContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Record policy'}));
+  await screen.findByRole('option',{name:'Agency owner'});
+  expect(screen.queryByRole('option',{name:'Former staff'})).toBeNull();
+  const consent=screen.getByLabelText('I confirmed the premium and any recorded commission percentage.');
+  fireEvent.click(consent);
+  fireEvent.change(screen.getByLabelText('Original writer'),{target:{value:'writer'}});
+  expect(consent).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(/Owner-written · agency only/));
+  fireEvent.change(screen.getByLabelText('Bill type (required)'),{target:{value:'DIRECT'}});
+  fireEvent.click(consent);
+  const submit=screen.getByRole('button',{name:'Confirm bind'});
+  await waitFor(()=>expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  await waitFor(()=>expect(h.bind).toHaveBeenCalledOnce());
+  expect(JSON.parse(h.bind.mock.calls[0][0].input)).toMatchObject({originalWriterId:'writer',expectedSalespersonId:'servicing',ownerWritten:true});
 });

@@ -127,7 +127,11 @@ export interface CommissionEntry {
   eligible: boolean;
   batchId?: string;
 }
-export interface CommissionPolicy {
+interface TermAttribution {
+  originalWriter?: {id:string; name:string; servicingId:string; recordedBy:string; recordedAt:string};
+  ownerWritten?: {by:string; at:string; reason:string};
+}
+export interface CommissionPolicy extends TermAttribution {
   allocations?: import('./commissionExceptions').CommissionAllocation[];
   reviewHolds?: CommissionReviewHold[];
   id: string;
@@ -255,12 +259,20 @@ export interface CommissionBatch {
   }[];
 }
 /** Owner-only setup facts from the original bind. This is never an earnings row. */
-export interface PendingPolicySetup {
+export interface PendingPolicySetup extends TermAttribution {
+  accountId?:string; carrierId?:string; version?:number;
+  carrierBillType?:'AGENCY'|'DIRECT'; lines?:string[];
   id: string; accountName: string; policyNumber: string; producerId: string; producerName?: string;
   effectiveDate: string; expirationDate: string; boundOn:string; transaction: 'NEW'|'RENEWAL';
   premiumCents: number; agencyRateUnits?:number; issues:string[];
 }
+export interface CarrierAliases {
+  id: string;
+  version: number;
+  names: string[];
+}
 export interface CommissionOverview {
+  carrierAliases?: CarrierAliases[];
   pendingSetups?: PendingPolicySetup[];
   isTest?: boolean;
   /** Owner-only saved account settings; never part of an employee projection. */
@@ -402,14 +414,7 @@ export function selectCommissionTerms(
   transaction: 'NEW' | 'RENEWAL',
   accountFirstBoundOn?: string,
 ) {
-  day(rateDate);
-  const classification = account?.periods.find(
-    (t) => t.from <= rateDate && (!t.to || t.to >= rateDate),
-  );
-  if (!classification || !Object.hasOwn(ACCOUNT_COMMISSION_CLASSES, classification.classification))
-    throw new Error(
-      `An Owner must classify this account as Standard or GIM Property Management for ${rateDate} in Agreements & carriers.`,
-    );
+  const classification = termClassification(account, rateDate);
   // Legacy producer agreements remain readable. New assignment terms keep
   // eligibility boundaries with the selected plan instead of on the employee.
   let term = plan.terms.find(t => t.from <= rateDate && (!t.to || t.to >= rateDate));
@@ -470,6 +475,8 @@ export function appendEntry<T extends Pick<CommissionStatement, 'receivedOn' | '
   if (line.kind === 'RECEIPT') {
     if (line.agencyCents < 0 || line.originalId)
       throw new Error('Receipts must be positive and have no reversal link.');
+    if (policy.ownerWritten && line.eligible && (line.revenueKind ?? 'CARRIER_COMMISSION') === 'CARRIER_COMMISSION')
+      throw new Error('This term is owner-written. Review it as agency only before posting.');
     if (!allocation && line.eligible && policy.eligibility?.eligible === false)
       throw new Error(
         'This account was first bound before the producer agreement cutoff. New business and later renewals are noncommissionable. Record the agency receipt as ineligible.',
@@ -949,4 +956,22 @@ export function carrierReconciliationBalances(
     status: adjustmentReview ? 'ADJUSTMENT_REVIEW' : !forecast.complete ? 'PARTIAL_FORECAST' : forecast.confirmed ? 'CONFIRMED' : 'ESTIMATED',
     adjustmentReview,
   };
+}
+
+function termClassification(account: CommissionAccount | undefined, rateDate: string) {
+  day(rateDate);
+  const classification = account?.periods.find(
+    (t) => t.from <= rateDate && (!t.to || t.to >= rateDate),
+  );
+  if (!classification || !Object.hasOwn(ACCOUNT_COMMISSION_CLASSES, classification.classification))
+    throw new Error(
+      `An Owner must classify this account as Standard or GIM Property Management for ${rateDate} in Agreements & carriers.`,
+    );
+  return classification;
+}
+
+// An owner who takes no commission need not be enrolled in an employee plan.
+export function ownerTerms(account: CommissionAccount | undefined, rateDate:string) {
+  return {producerBps:0, agreement:'Owner-written · agency only',
+    accountClassification:{...termClassification(account,rateDate), version:account!.version}};
 }

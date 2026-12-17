@@ -37,3 +37,22 @@ it('preserves an existing rate and disables stale setup',async()=>{
   expect(screen.getByRole('button',{name:'Review setup'})).toBeDisabled();
   expect(screen.getByRole('button',{name:'Save reviewed terms'})).toBeDisabled();
 });
+
+it('rechecks a linked policy, carries forward its agency rate and blocks saving after a plan revision',async()=>{
+  const {commissionPolicy,commissionAccount}=await import('../../test/commissionFixtures');
+  const bound=commissionPolicy();
+  const item={...setup,version:1,accountId:'a',carrierId:'c',producerId:bound.producerId,issues:['Missing plan']};
+  const data={carriers:[bound.carrierTerms],accounts:[commissionAccount()],policies:[],statements:[],batches:[],
+    plans:[{id:'producer',producerId:bound.producerId,name:'Avery',version:5,terms:[{from:'2026-01-01',newBps:1000,renewalBps:500,agreement:'Signed'}]}]};
+  call.mockReset().mockResolvedValueOnce({...item,updatedAt:'v2',agencyRate:12.5,premium:45000});
+  const props={items:[item],refresh:vi.fn(),stale:false,data};
+  const {rerender}=render(<CommissionSetupQueue {...props}/>);
+  await userEvent.click(screen.getByRole('button',{name:'Review setup'}));
+  expect(await screen.findByText(/Agency rate from/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Agency commission (%)')).toHaveValue('12.5');
+  expect(screen.queryByText('Missing plan')).toBeNull();
+  expect(screen.getByRole('button',{name:'Save reviewed terms'})).toBeEnabled();
+  rerender(<CommissionSetupQueue {...props} data={{...data,plans:[{...data.plans[0],version:6}]}}/>);
+  expect(screen.getByRole('button',{name:'Save reviewed terms'})).toBeDisabled();
+  expect(call).toHaveBeenCalledOnce();
+});

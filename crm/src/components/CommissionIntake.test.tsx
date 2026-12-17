@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommissionOverview } from "../../../shared/commissions";
 import { commissionPolicy } from "../test/commissionFixtures";
+import { decemberExample } from "../../scripts/connected-commissions-preview/december-preview";
 const h = vi.hoisted(() => ({
   action: vi.fn(),
   attach: vi.fn(),
@@ -103,6 +104,7 @@ it("logs an arrival without requesting policy matches or bank payment details", 
       files: [new File(["test"], "carrier.pdf", { type: "application/pdf" })],
     },
   });
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Confirm file details & prepare statements"})).toBeEnabled());
   fireEvent.change(screen.getByLabelText("Carrier for carrier.pdf"), {target: { value: "c" }});
   fireEvent.change(screen.getByLabelText("Statement reference"), {target: { value: "TEST-ARRIVAL" }});
   expect(screen.queryByLabelText("Actual commission receipt date")).toBeNull();
@@ -152,7 +154,7 @@ it("requires review confirmation to save routine rows as eligible", async () => 
     ),
   );
 });
-it("does not reset an unsaved amount while opening inline policy setup", async () => {
+it("preserves unsaved edits and returns focus when the policy lookup closes", async () => {
   renderInbox();
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   await screen.findByText("Policy matches & eligibility");
@@ -160,9 +162,12 @@ it("does not reset an unsaved amount while opening inline policy setup", async (
   fireEvent.change(screen.getByLabelText("Agency amount r1"), {
     target: { value: "123.45" },
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Find in CRM / add tracking" }),
-  );
+  const trigger=screen.getByRole("button",{name:"Find in CRM / add tracking"});
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog",{name:"Find in CRM / add tracking"})).toHaveTextContent("POL-1");
+  fireEvent.click(screen.getByRole('button',{name:'Close policy setup'}));
+  expect(trigger).toHaveFocus();
   expect(screen.getByLabelText("Agency amount r1")).toHaveValue("$123.45");
 });
 
@@ -388,7 +393,18 @@ it("saves only a confirmed payment and advances to the settlement review",async(
   fireEvent.change(screen.getByLabelText("Actual commission receipt date"),{target:{value:"2026-10-03"}});
   const amount=screen.getByLabelText("Agency commission received / retained ($)");
   fireEvent.change(amount,{target:{value:"100"}});
+  const evidenceType=screen.getByLabelText("Evidence type");
+  expect(evidenceType).toHaveValue('');
+  fireEvent.change(evidenceType,{target:{value:'Check deposit transaction ID included'}});
+  expect(screen.getByLabelText("Payment evidence")).toHaveValue('Check deposit transaction ID included');
+  fireEvent.change(evidenceType,{target:{value:'other'}});
+  expect(screen.getByLabelText("Payment evidence")).toHaveValue('');
   fireEvent.change(screen.getByLabelText("Payment evidence"),{target:{value:"Fictional bank receipt"}});
+  fireEvent.change(evidenceType,{target:{value:'Wire transfer confirmed'}});
+  fireEvent.change(evidenceType,{target:{value:'ACH credit verified against bank activity'}});
+  expect(screen.getByLabelText("Payment evidence")).toHaveValue('ACH credit verified against bank activity Fictional bank receipt');
+  fireEvent.change(evidenceType,{target:{value:'other'}});
+  expect(screen.getByLabelText("Payment evidence")).toHaveValue('Fictional bank receipt');
   const confirmation=screen.getByLabelText(/I verified that this settlement occurred/);
   fireEvent.click(confirmation);
   fireEvent.change(amount,{target:{value:"100.00"}});
@@ -491,14 +507,70 @@ it("lets existing imports exclude selected non-transaction rows with an explanat
   fireEvent.click(await screen.findByLabelText('Select source row old-summary'));
   const exclude=screen.getByRole('button',{name:'Exclude selected non-transaction rows'});
   expect(exclude).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Reason for excluding selected non-transaction rows'),{target:{value:'Statement total, not another receipt'}});
+  fireEvent.change(screen.getByLabelText('Reason for excluding selected non-transaction rows'),{target:{value:'other'}});
+  expect(exclude).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Custom exclusion reason'),{target:{value:'Statement total, not another receipt'}});
   fireEvent.click(exclude);
   fireEvent.click(screen.getByLabelText(/I checked changed source values/));
   fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
-    confirmed:true,rows:[expect.objectContaining({id:'old-summary',deleted:true,note:'Statement total, not another receipt'})]
+    confirmed:true,rows:[expect.objectContaining({id:'old-summary',deleted:true,note:'Statement total, not another receipt',exclusion:{code:'other',label:'Other',custom:'Statement total, not another receipt'}})]
   })));
 });
+it('shows the rate conflict and requires an explicit receipt decision plus a reason',async()=>{
+  const rows=[{...row,raw:['POL-1','T1','100.00','2026-01-01','RENEWAL']}];
+  h.action.mockImplementation(async op=>op==='getStatementIntake'?{...detail,rows}:op==='intakeWorkspace'?
+    {intakes:[intake],settlements:[],templates:[]}:{ok:true});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  expect(await screen.findByText(/statement says renewal.*new business.*16%.*Check/)).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Confirm routine rows'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Edit details T1'}));
+  const verify=screen.getByLabelText(/I verified the CRM classification/);
+  expect(verify).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Eligibility r1'),{target:{value:'ELIGIBLE'}});
+  fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value:'Original binder shows first term'}});
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/confirm the CRM classification/);
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(verify);
+  fireEvent.change(screen.getByLabelText('Eligibility r1'),{target:{value:'INELIGIBLE'}});
+  expect(verify).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText('Eligibility r1'),{target:{value:'ELIGIBLE'}});
+  fireEvent.click(verify);
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,rows:[expect.objectContaining({reviewStatus:'ELIGIBLE',businessTypeReview:expect.any(String),note:'Original binder shows first term'})]
+  })));
+});
+
+it('keeps new deposits and retained commissions positive while allowing net offsets',async()=>{
+  h.action.mockImplementation(async op=>op==='getStatementIntake'?{...detail,intake:{...intake,needsReview:0},rows:[{...row,reviewStatus:'ELIGIBLE'}]}:
+    op==='intakeWorkspace'?{intakes:[intake],settlements:[],templates:[]}:{ok:true});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.change(await screen.findByLabelText('Deposit / settlement reference'),{target:{value:'BANK-A'}});
+  fireEvent.change(screen.getByLabelText('Actual commission receipt date'),{target:{value:'2026-10-03'}});
+  fireEvent.change(screen.getByLabelText('Payment evidence'),{target:{value:'Test bank record'}});
+  const amount=screen.getByLabelText('Agency commission received / retained ($)');
+  const button=screen.getByRole('button',{name:'Save payment & continue'});
+  for(const [type,value] of [['DEPOSIT','0.00'],['RETAINED','-50.00'],['DEPOSIT','(10.00)']]){
+    fireEvent.change(screen.getByLabelText('Settlement type'),{target:{value:type}});
+    fireEvent.change(amount,{target:{value}});
+    fireEvent.click(screen.getByLabelText(/I verified that this settlement/));
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a positive deposit');
+    expect(button).toBeDisabled();
+    fireEvent.submit(button.closest('form')!);
+  }
+  expect(h.action.mock.calls.some(([op])=>op==='recordIntakeSettlement')).toBe(false);
+  fireEvent.change(screen.getByLabelText('Settlement type'),{target:{value:'NET_SETTLEMENT'}});
+  fireEvent.click(screen.getByLabelText(/I verified that this settlement/));
+  expect(screen.queryByText(/Enter a positive deposit/)).toBeNull();
+  expect(button).toBeEnabled();
+});
+
 it('returns to the monthly review without a separate posting step', async () => {
   const navigate = vi.fn();
   const receipt = {id:'receipt',version:1,intakeId:'inbox',reference:'BANK-1',receivedOn:'2026-10-03',totalCents:10000,status:'RECORDED',allocations:[],postedRows:[],statementIds:[],evidence:'Bank record'};
@@ -525,4 +597,524 @@ it('opens monthly statement intake without unrelated inbox controls and returns 
   fireEvent.click(screen.getByRole('button',{name:'Back to payroll workspace'}));
   expect(navigate).toHaveBeenCalledWith({tab:'payroll',cycleId:'2026-11'});
   expect(h.action.mock.calls.every(([op])=>op==='intakeWorkspace')).toBe(true);
+});
+
+it('shows both term dates and blocks a reference in the policy field even with an unrelated note',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  fireEvent.change(screen.getByLabelText('Source effective date r1'),{target:{value:'2026-01-07'}});
+  expect(screen.getByRole('table',{name:'Source row review'})).toHaveTextContent('Source effective date 2026-01-07, CRM effective date 2026-01-01');
+  fireEvent.change(screen.getByLabelText('Source effective date r1'),{target:{value:'2026-01-01'}});
+  fireEvent.change(screen.getByLabelText('Source policy r1'),{target:{value:'GNY-202611-POL-1'}});
+  fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value:'General note'}});
+  fireEvent.change(screen.getByLabelText('Review decision r1'),{target:{value:'ELIGIBLE'}});
+  expect(screen.getByLabelText('Source policy r1')).toHaveAttribute('aria-invalid','true');
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('transaction reference');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+it('keeps owner-written receipts in the agency control total and saves a receipt-only decision',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.change(await screen.findByLabelText('Review decision r1'),{target:{value:'OWNER_ONLY'}});
+  expect(screen.getByRole('table',{name:'Source row review'})).toHaveTextContent('Agency only · $0.00 employee earnings');
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    rows:[expect.objectContaining({agencyCents:10000,reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.'})]
+  })));
+});
+
+it('can repair the mapped references in place without reimporting amounts, matches or exclusions',async()=>{
+  const original={...row,id:'import-0-2',sourceRow:2,lineRef:'shared invoice',reviewStatus:'ELIGIBLE',raw:['POL-1','shared invoice','100.00']};
+  const existing={...detail,intake:{...intake,filename:'review.csv'},rows:[original]};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>'Policy,Reference,Amount,Effective,Transaction\nPOL-1,corrected,1000.00,2026-01-01,RECEIPT'}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[existing.intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?existing:op==='file'?{url:'local-test'}:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox'},navigate:vi.fn()}}>
+    <CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Review column mapping'}));
+  const apply=await screen.findByRole('button',{name:/Review 1 reference correction/});
+  expect(screen.getByRole('button',{name:'Confirm mapping & prepare review'})).toBeDisabled();
+  apply.focus();
+  fireEvent.click(apply);
+  const review=screen.getByRole('dialog',{name:'Confirm transaction references'});
+  expect(within(review).getByRole('table')).toHaveTextContent('shared invoice');
+  expect(within(review).getByRole('table')).toHaveTextContent('$100.00');
+  fireEvent.keyDown(review,{key:'Escape'});
+  expect(apply).toHaveFocus();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(apply);
+  fireEvent.click(screen.getByRole('button',{name:'Apply 1 reference correction'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    rows:[expect.objectContaining({...original,lineRef:'corrected',reviewStatus:'PENDING'})]
+  })));
+  expect(h.action.mock.calls.some(([op])=>op==='saveCarrierImportTemplate'||op==='recordIntakeSettlement')).toBe(false);
+});
+
+it('requires a fresh decision after correcting an owner-written row and skips it during bulk approval',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const decision=await screen.findByLabelText('Review decision r1');
+  fireEvent.change(decision,{target:{value:'OWNER_ONLY'}});
+  fireEvent.click(screen.getByRole('button',{name:'Edit details T1'}));
+  fireEvent.change(screen.getByLabelText('Transaction reference r1'),{target:{value:'corrected'}});
+  fireEvent.click(screen.getByText('Group review tools'));
+  fireEvent.click(screen.getByLabelText('Select source row r1'));
+  fireEvent.click(screen.getByRole('button',{name:'Mark selected routine rows eligible'}));
+  expect(decision).toHaveValue('PENDING');
+  expect(screen.getByLabelText('Review notes r1')).toHaveValue('Owner-written business. No employee commission.');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('keeps unsaved edits when reviewing the column mapping and prevents an overwrite',async()=>{
+  const existing={...detail,intake:{...intake,filename:'review.csv'},rows:[{...row,id:'import-0-2',sourceRow:2}]};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>'Policy,Reference,Amount,Effective,Transaction\nPOL-1,changed,100.00,2026-01-01,RECEIPT'}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[existing.intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?existing:op==='file'?{url:'local-test'}:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox'},navigate:vi.fn()}}>
+    <CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  fireEvent.change(screen.getByLabelText('Transaction reference import-0-2'),{target:{value:'manual'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review column mapping'}));
+  expect(await screen.findByRole('button',{name:/Review 1 reference correction/})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Confirm mapping & prepare review'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Source rows'}));
+  expect(screen.getByLabelText('Transaction reference import-0-2')).toHaveValue('manual');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('preserves the open editor through a failed read and refuses to overwrite a newer statement on retry',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  const ref=screen.getByLabelText('Transaction reference r1');
+  fireEvent.change(ref,{target:{value:'mine'}});
+  let changed=false;
+  h.action.mockImplementation(async op=>{
+    if(op==='getStatementIntake'){
+      if(!changed) throw new Error('Connection lost');
+      return {...detail,intake:{...intake,version:2},rows:[{...row,version:2,lineRef:'theirs'}]};
+    }
+    return op==='intakeWorkspace'?{intakes:[intake],settlements:[],templates:[]}:{draft:null};
+  });
+  fireEvent.click(screen.getByRole('button',{name:'Refresh statement'}));
+  expect(await screen.findByText(/Statement updates paused/)).toHaveTextContent('Connection lost');
+  expect(ref).toHaveValue('mine');expect(ref).toBeDisabled();
+  changed=true;
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh statement'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'Refresh statement'}));
+  expect(await screen.findByText(/Another view changed this statement/)).toBeVisible();
+  expect(screen.getByLabelText('Transaction reference r1')).toBe(ref);
+  expect(ref).toHaveValue('mine');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('opens the affected reference beyond the first ten rows, keeps the payment and avoids a second receipt',async()=>{
+  const rows=Array.from({length:12},(_,i)=>({...row,id:'row-'+i,lineRef:'TX-'+i,reviewStatus:'ELIGIBLE'}));
+  const existing={...detail,intake:{...intake,needsReview:0,rowCount:12,totalCents:120000,rowTotalCents:120000},rows,
+    settlements:[{id:'receipt',intakeId:'inbox',reference:'Bank receipt',version:1,receivedOn:'2026-10-02',status:'RECORDED',totalCents:120000,allocations:[],postedRows:[],statementIds:[]}]};
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[existing.intake],settlements:existing.settlements,templates:[]}:
+    op==='getStatementIntake'?existing:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox',intakeStep:1,intakeRow:{id:'row-11',version:1,field:'reference'}},navigate:vi.fn()}}>
+    <CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  const field=await screen.findByLabelText('Transaction reference row-11');
+  await waitFor(()=>expect(field).toHaveFocus());
+  expect(field).toHaveAttribute('aria-invalid','true');
+  expect(screen.getByText(/Another receipt uses this reference/)).toBeVisible();
+  expect(screen.queryByText('All row decisions are saved.')).toBeNull();
+  expect(screen.queryByText('Source review complete')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Review notes row-11'),{target:{value:'Unrelated note'}});
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
+  expect(await screen.findByText(/Check the repeated transaction reference/)).toBeVisible();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.change(field,{target:{value:'TX-11-corrected'}});
+  expect(field).toHaveAttribute('aria-invalid','false');
+  fireEvent.change(screen.getByLabelText('Review decision row-11'),{target:{value:'ELIGIBLE'}});
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save correction & recalculate'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    rows:[expect.objectContaining({id:'row-11',lineRef:'TX-11-corrected'})]
+  })));
+  expect(h.action.mock.calls.some(([op])=>op==='recordIntakeSettlement')).toBe(false);
+});
+
+it('previews single-row exclusions, allows undo and preserves the review note',async()=>{
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  const open=()=>{
+    fireEvent.click(screen.getByText('Exclude non-transaction row'));
+    const reason=screen.getByLabelText('Reason for excluding this row');
+    const apply=screen.getByRole('button',{name:'Exclude this row'});
+    expect(reason).toHaveValue('');
+    expect(apply).toBeDisabled();
+    expect(screen.getByText(/1 selected · Control total \$100.00 → \$0.00/)).toBeVisible();
+    fireEvent.change(reason,{target:{value:'total'}});
+    fireEvent.click(apply);
+  };
+  open();
+  fireEvent.click(screen.getByRole('button',{name:'Restore source row'}));
+  expect(screen.getByLabelText('Review notes r1')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value:'Verified against original page'}});
+  open();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,rows:[expect.objectContaining({deleted:true,exclusion:{code:'total',label:'Total or subtotal'},note:'Verified against original page'})]
+  })));
+});
+
+it('shows actual timing, evidence and balance before offering an additional payment',async()=>{
+  const receipt={id:'paid',version:1,intakeId:'inbox',reference:'Deposit 1',receivedOn:'2026-12-21',totalCents:10000,
+    status:'RECORDED',allocations:[],postedRows:[],statementIds:[],evidence:'Verified bank deposit'};
+  const source={...intake,needsReview:0};
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[source],settlements:[receipt],templates:[]}:
+    op==='getStatementIntake'?{intake:source,rows:[{...row,reviewStatus:'ELIGIBLE'}],settlements:[receipt]}:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox'},navigate:vi.fn(),receiptCutoff:'2026-12-18'}}>
+    <CommissionIntake monthly data={data} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  expect(await screen.findByRole('heading',{name:'Payment recorded for a later payroll'})).toBeVisible();
+  expect(screen.getByText(/Payment recorded after cutoff/)).toBeVisible();
+  expect(screen.queryByText(/approve all statements together/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Carrier payment'}));
+  expect(screen.getByText(/Received after the 2026-12-18 cutoff/)).toBeVisible();
+  expect(screen.getByText(/Remaining balance/)).toHaveTextContent('$0.00');
+  expect(screen.queryByLabelText('Actual commission receipt date')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Record another receipt'}));
+  fireEvent.change(screen.getByLabelText('Actual commission receipt date'),{target:{value:'2026-12-18'}});
+  expect(screen.getByText(/This date is within cutoff/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Actual commission receipt date'),{target:{value:'2026-12-21'}});
+  expect(screen.getByText(/This payment falls after cutoff/)).toBeVisible();
+  expect(h.action.mock.calls.some(([op])=>op==='recordIntakeSettlement')).toBe(false);
+});
+
+it('previews a shared invoice, keeps payment information separate and applies suggestions only after an explicit choice',async()=>{
+  const current={intake:{...intake,carrierName:'CAIS',filename:'policies.csv',rowCount:0,rowTotalCents:0,totalCents:17455},rows:[],settlements:[]};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>[
+    'Policy,Invoice #,Amount,Policy effective date,Invoice date,Payment date,Insured',
+    'POL-1,99001,43.06,01/01/2026,10/19/2026,12/16/2026,Oak Ridge',
+    'POL-2,99001,131.49,10/13/2026,10/19/2026,12/16/2026,Cedar Hill'
+  ].join('\n')}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[current.intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?current:op==='file'?{url:'local-test'}:{draft:null});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const toggle=await screen.findByRole('checkbox',{name:/Use invoice and policy/});
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByText('Repeated transaction references')).toBeInTheDocument();
+  expect(screen.getByText(/2 rows need matching or correction/)).toBeInTheDocument();
+  expect(screen.getAllByText('Invoice date · 10/19/2026')).toHaveLength(2);
+  expect(screen.getAllByText('Payment date on statement · 12/16/2026')).toHaveLength(2);
+  fireEvent.click(toggle);
+  expect(screen.queryByText('Repeated transaction references')).toBeNull();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.change(screen.getByLabelText('Policy effective date'),{target:{value:'4'}});
+  expect(screen.getByText(/Invoice and payment dates cannot establish/)).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:/Prepare pending rows/})).toBeNull();
+  fireEvent.change(screen.getByLabelText('Policy effective date'),{target:{value:'3'}});
+  expect(screen.getByRole('checkbox',{name:/Use invoice and policy/})).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox',{name:/Use invoice and policy/}));
+  fireEvent.click(screen.getByRole('button',{name:/Prepare pending rows without saving format/}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({confirmed:false,rows:[
+    expect.objectContaining({lineRef:'99001 / POL-1',agencyCents:4306,sourceDetails:expect.objectContaining({invoice:'99001'}),reviewStatus:'PENDING'}),
+    expect.objectContaining({lineRef:'99001 / POL-2',agencyCents:13149,reviewStatus:'PENDING'})
+  ]})));
+  expect(h.action.mock.calls.some(([op])=>['saveCarrierImportTemplate','recordIntakeSettlement','postIntakeSettlement'].includes(op))).toBe(false);
+});
+
+it('repairs just the two remaining shared-invoice lines and leaves an already corrected match intact',async()=>{
+  const amounts=[4306,13149,36234];
+  const rows=amounts.map((agencyCents,i)=>({
+    ...row,id:'import-0-'+(i+2),sourceRow:i+2,policyId:'tracked-'+i,policyNumber:'P'+i,
+    lineRef:i?'IN-5':'verified-individual',raw:['P'+i,'IN-5',(agencyCents/100).toFixed(2)],
+    reviewStatus:i?'PENDING':'ELIGIBLE',agencyCents
+  }));
+  const existing={intake:{...intake,carrierName:'CAIS',rowCount:3,totalCents:53689,rowTotalCents:53689,filename:'statement.csv'},rows,settlements:[]};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>[
+    'Policy,Invoice #,Amount',...rows.map(entry=>entry.raw.join(','))
+  ].join('\n')}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[existing.intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?existing:op==='file'?{url:'local-test'}:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox'},navigate:vi.fn()}}>
+    <CommissionIntake monthly data={data} refreshLedger={async()=>{}} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Review column mapping'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Use invoice and policy/}));
+  expect(screen.getByRole('button',{name:/Prepare pending rows/})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Review 2 reference corrections'}));
+  const changes=screen.getByRole('table',{name:'Proposed changes'});
+  expect(changes).toHaveTextContent('IN-5 / P1');
+  expect(changes).not.toHaveTextContent('IN-5 / P0');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'Apply 2 reference corrections'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:false,rows:[1,2].map(i=>expect.objectContaining({...rows[i],lineRef:'IN-5 / P'+i,reviewStatus:'PENDING'}))
+  })));
+  expect(h.action.mock.calls.some(([op])=>['saveCarrierImportTemplate','recordIntakeSettlement','postIntakeSettlement'].includes(op))).toBe(false);
+});
+
+it('explains an earlier start, keeps it out of routine decisions and shows the source and projected earnings before saving',async()=>{
+  const policy={...commissionPolicy(),producerBps:1000,assignment:{
+    id:'a',planId:'plan',planName:'New business',planVersion:1,planReference:'Signed plan',from:'2026-10-05',
+  }};
+  render(<CommissionIntake data={{...data,policies:[policy]}} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  expect(screen.getByText(/before this assignment/)).toBeVisible();
+  expect(screen.getByText('New business · From 2026-10-05')).toBeVisible();
+  expect(screen.getByText('Supporting record · TEST-SOURCE')).toBeVisible();
+  expect(screen.getByText(/Awaiting payment · \$10.00/)).toBeVisible();
+  expect(screen.queryByText('Select routine review group')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Review decision r1'),{target:{value:'ELIGIBLE'}});
+  expect(screen.getByLabelText('Review notes r1')).toHaveAttribute('aria-invalid','true');
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('earlier policy start');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value:'Approved this receipt only'}});
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    rows:[expect.objectContaining({policyId:'p',reviewStatus:'ELIGIBLE',note:'Approved this receipt only'})]
+  })));
+});
+
+it('shows the cutoff and balance changes and submits a versioned correction without adding a second receipt',async()=>{
+  const receipt={id:'bank',version:4,intakeId:'inbox',reference:'Deposit 1',receivedOn:'2026-12-16',totalCents:10000,
+    status:'RECORDED',settlementType:'DEPOSIT',allocations:[],postedRows:[],statementIds:[],evidence:'Verified bank deposit'};
+  const source={...intake,needsReview:0};
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[source],settlements:[receipt],templates:[]}:
+    op==='getStatementIntake'?{intake:source,rows:[{...row,reviewStatus:'ELIGIBLE'}],settlements:[receipt]}:{ok:true});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:'inbox'},navigate:vi.fn(),receiptCutoff:'2026-12-18'}}>
+    <CommissionIntake monthly data={data} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Correct payment'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Correct carrier payment'}));
+  expect(dialog.getByLabelText('Payment evidence')).toHaveValue(receipt.evidence);
+  const button=dialog.getByText('Save payment correction');
+  expect(button).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Actual commission receipt date'),{target:{value:'2026-12-21'}});
+  expect(dialog.getByText(/moves the receipt past this payroll cutoff/)).toBeVisible();
+  fireEvent.change(dialog.getByLabelText('Agency commission received / retained ($)'),{target:{value:'80.00'}});
+  expect(dialog.getByText(/Remaining statement balance/)).toHaveTextContent('$20.00');
+  const check=dialog.getByLabelText(/I verified the corrected details/);
+  fireEvent.click(check);
+  expect(button).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason for correction'),{target:{value:'Bank confirmation'}});
+  expect(check).not.toBeChecked();
+  fireEvent.click(check);
+  fireEvent.click(button);
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('correctIntakeSettlement',expect.objectContaining({
+    settlementId:'bank',settlementVersion:4,version:1,receivedOn:'2026-12-21',totalCents:8000,reason:'Bank confirmation',confirmed:true,
+  })));
+  expect(h.action.mock.calls.some(([op])=>op==='recordIntakeSettlement')).toBe(false);
+});
+
+it('marks an expected deposit for follow-up without recording a payment or assigning a date',async()=>{
+  const source={...intake,needsReview:0};
+  let pending=false;
+  h.action.mockImplementation(async (op:string,input)=>{
+    if(op==='intakeWorkspace')return {intakes:[source],settlements:[],templates:[]};
+    if(op==='getStatementIntake')return {intake:{...source,pendingBankActivity:pending?{by:'owner',at:'2026-12-16'}:undefined},rows:[{...row,reviewStatus:'ELIGIBLE'}],settlements:[]};
+    if(op==='setIntakeBankPending') pending=input.pending;
+    return {ok:true};
+  });
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Mark bank activity pending'}));
+  expect(await screen.findByText(/Bank activity pending. Confirm/)).toBeVisible();
+  expect(screen.getByLabelText('Actual commission receipt date')).toHaveValue('');
+  expect(h.action).toHaveBeenCalledWith('setIntakeBankPending',{id:'inbox',version:1,pending:true});
+  expect(h.action.mock.calls.some(([op])=>op==='recordIntakeSettlement')).toBe(false);
+});
+
+it('previews only routine matches in a mixed selection and never saves eligibility on confirmation alone',async()=>{
+  const rows=[row,{...row,id:'r2',lineRef:'T2'},{...row,id:'r3',lineRef:'T3',policyId:'',policyNumber:'UNKNOWN'}];
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?{...detail,rows}:{draft:null});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByText('Group review tools'));
+  for (const r of rows) fireEvent.click(screen.getByLabelText('Select source row '+r.id));
+  const mark=screen.getByRole('button',{name:'Mark selected routine rows eligible'});
+  fireEvent.click(mark);
+  const review=screen.getByRole('dialog',{name:'Review employee eligibility'});
+  expect(within(review).getByRole('table')).not.toHaveTextContent('UNKNOWN');
+  expect(review).toHaveTextContent('1 selected row');
+  fireEvent.click(within(review).getByRole('button',{name:'Cancel'}));
+  expect(screen.getByLabelText('Review decision r1')).toHaveValue('PENDING');
+  fireEvent.click(mark);
+  fireEvent.click(screen.getByRole('button',{name:'Mark listed rows eligible'}));
+  expect(screen.getByLabelText('Review decision r1')).toHaveValue('ELIGIBLE');
+  expect(screen.getByLabelText('Review decision r2')).toHaveValue('ELIGIBLE');
+  expect(screen.getByLabelText('Review decision r3')).toHaveValue('PENDING');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('reviews summary exclusions and their control total before changing the draft',async()=>{
+  const rows=[row,...['AGENT TOTALS','REPORT TOTALS'].map((summaryLabel,i)=>({...row,id:'sum'+i,policyId:'',policyNumber:'',lineRef:'',summaryLabel}))];
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?{...detail,rows}:{draft:null});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Exclude these summary rows'}));
+  const dialog=screen.getByRole('dialog',{name:'Review exclusions'});
+  expect(dialog).toHaveTextContent('$300.00 → $100.00');
+  expect(within(dialog).getByRole('table')).toHaveTextContent('REPORT TOTALS');
+  fireEvent.click(within(dialog).getByRole('button',{name:'Exclude listed rows'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getAllByText('Excluded')).toHaveLength(2);
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('finds a partial receipt under both payment follow-up and row review without fetching old pages', async () => {
+  const partial = {...intake, reference:'Partial example'};
+  const bank = {...intake, id:'bank', reference:'Bank example', needsReview:0, pendingBankActivity:{at:'2026-12-16'}};
+  const voided = {...partial, id:'void', reference:'Voided example', status:'VOID', postedCents:2500};
+  h.action.mockResolvedValue({
+    intakes:[partial,bank,voided], templates:[],
+    settlements:[{id:'p1',intakeId:partial.id,status:'RECORDED',receivedOn:'2026-12-16',totalCents:4000}],
+    receiptTotals:{inbox:4000,void:2500},
+  });
+  renderInbox();
+  const table=within(await screen.findByRole('table',{name:'Carrier statements'}));
+  const filter=screen.getByRole('combobox',{name:'Show'});
+  const show=(value:string)=>fireEvent.change(filter,{target:{value}});
+  expect(screen.getByText('Statements to review').parentElement).toHaveTextContent('1');
+  expect(screen.getByText('Awaiting payment',{selector:'span'}).parentElement).toHaveTextContent('2');
+  show('Awaiting payment');
+  expect(table.getByText('Partial example')).toBeVisible();
+  expect(table.getByText('Bank example')).toBeVisible();
+  expect(table.queryByText('Voided example')).toBeNull();
+  for(const view of ['Needs matching / review','Partial payments','Settlement needs review']){
+    show(view);
+    expect(table.getByText('$60.00 remaining')).toBeVisible();
+    expect(table.queryByText('Bank example')).toBeNull();
+    expect(table.queryByText('Voided example')).toBeNull();
+  }
+  show('Pending bank activity');
+  expect(table.getByText('Bank example')).toBeVisible();
+  expect(table.queryByText('Partial example')).toBeNull();
+  expect(h.action).toHaveBeenCalledTimes(1);
+  expect(h.action).toHaveBeenCalledWith('intakeWorkspace',expect.objectContaining({history:false}));
+});
+
+it('shows the existing bank record first and leaves manual entry available for a different payment',async()=>{
+  const source={...intake,needsReview:0};
+  const deposit={id:'d',version:1,payor:'Cedar',reference:'BANK-123',carrierId:'c',receivedOn:'2026-10-21',
+    evidence:'Verified check',totalCents:10000,status:'AWAITING_REMITTANCE'};
+  h.action.mockImplementation(async op=>op==="intakeWorkspace"?{intakes:[source],settlements:[],templates:[],deposits:[deposit]}:
+    op==="getStatementIntake"?{...detail,intake:source,rows:[{...row,reviewStatus:"ELIGIBLE"}]}:{draft:null});
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  expect(await screen.findByRole('button',{name:'Link saved deposit'})).toBeDisabled();
+  expect(screen.getByLabelText('Deposit / settlement reference')).not.toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Record a different payment'}));
+  expect(screen.getByLabelText('Deposit / settlement reference')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Link saved deposit'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Return to saved deposits'}));
+  expect(screen.getByRole('button',{name:'Link saved deposit'})).toBeDisabled();
+  expect(h.action.mock.calls.some(([op])=>['matchCommissionDeposit','recordIntakeSettlement'].includes(op))).toBe(false);
+});
+
+it('balances the sample GNY CSV with two proposed exclusions and keeps the earlier term for review',async()=>{
+  const {policies,workspace,tables}=decemberExample('checks');
+  const gny=workspace.sources.find(s=>s.intake.id==='c')!;
+  const csv=tables.get('c')!.map(r=>r.join(',')).join('\n');
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>csv}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[gny.intake],settlements:[],templates:[]}:
+    op==='getStatementIntake'?gny:op==='file'?{url:'local-test'}:{draft:null});
+  render(<CommissionIntake data={{...data,policies}} refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const review=await screen.findByRole('region',{name:'Proposed statement review'});
+  expect(review).toHaveTextContent('After exclusions $6,307.45');
+  expect(review).toHaveTextContent('1 row left to review');
+  expect(screen.getByText(/after proposed exclusions/)).toHaveTextContent('$6,307.45');
+  expect(screen.getByText(/Difference from statement/)).toHaveTextContent('$0.00');
+  expect(screen.getAllByText('Proposed exclusion · summary')).toHaveLength(2);
+  expect(screen.queryByText(/Confirm the imported transaction type/)).toBeNull();
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('confirms the displayed mapping, routine receipt and summary once and keeps unresolved items pending',async()=>{
+  const file={...intake,filename:'new.csv',rowCount:0,rowTotalCents:0,totalCents:15000};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>
+    'Policy,Reference,Amount,Effective,Transaction\nPOL-1,T1,100,2026-01-01,RECEIPT\nOTHER,T2,50,2026-02-02,RECEIPT\nReport totals,,150,,'}));
+  h.action.mockImplementation(async(op)=>{
+    if(op==='intakeWorkspace')return{intakes:[file],settlements:[],templates:[]};
+    if(op==='getStatementIntake')return{intake:file,rows:[],settlements:[]};
+    if(op==='file')return{url:'https://example.test/source'};
+    return {draft:null};
+  });
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const review=await screen.findByRole('region',{name:'Proposed statement review'});
+  expect(review).toHaveTextContent('After exclusions $150.00');
+  expect(review).toHaveTextContent('$16.00');
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(within(review).getByRole('button',{name:'Confirm mapping & review'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,reviewVersions:{p:1},rows:[expect.objectContaining({reviewStatus:'ELIGIBLE',policyId:'p'}),
+      expect.objectContaining({reviewStatus:'PENDING',lineRef:'T2'}),
+      expect.objectContaining({deleted:true,exclusion:{code:'total',label:'Total or subtotal'}})]})));
+  expect(h.action.mock.calls.filter(([op])=>op==='saveIntakeRows')).toHaveLength(1);
+  expect(h.action.mock.calls.some(([op])=>/Settlement|Payroll/.test(op))).toBe(false);
+});
+it('focuses exceptions while confirming only the routine receipt in the saved source',async()=>{
+  const raw=['POL-1','T1','100','2026-01-01','RECEIPT'];
+  const other={...row,id:'other',policyId:'',policyNumber:'MISSING',lineRef:'T2',agencyCents:2000};
+  const file={...intake,totalCents:12000,rowTotalCents:12000,rowCount:2,needsReview:2};
+  h.action.mockImplementation(async(op)=>op==='intakeWorkspace'?{intakes:[file],settlements:[],templates:[]}:
+    op==='getStatementIntake'?{intake:file,rows:[{...row,raw},other],settlements:[]}:{draft:null});
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  expect(await screen.findByLabelText('Rows to review')).toHaveValue('exceptions');
+  expect(screen.getByLabelText('Review decision other')).toBeVisible();
+  expect(screen.queryByLabelText('Review decision r1')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm routine rows'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:true,rows:[expect.objectContaining({id:'r1',reviewStatus:'ELIGIBLE'})]})));
+});
+it('advances when review is saved against an existing full payment and defers the next statement without moving money',async()=>{
+  const second={...intake,id:'second',reference:'ZZ SECOND'};
+  const payment={id:'payment',version:1,intakeId:'inbox',reference:'TEST-BANK',receivedOn:'2026-10-03',totalCents:10000,
+    status:'RECORDED',allocations:[],postedRows:[],statementIds:[],evidence:'TEST bank receipt'};
+  let current=intake;
+  h.action.mockImplementation(async(op,input)=>{
+    if(op==='intakeWorkspace')return{intakes:[current,second],settlements:[payment],templates:[]};
+    if(op==='getStatementIntake')return input.id==='second'?{intake:second,rows:[{...row,intakeId:'second'}],settlements:[]}:
+      {intake:current,rows:[{...row,reviewStatus:current.needsReview?'PENDING':'ELIGIBLE'}],settlements:[payment]};
+    if(op==='saveIntakeRows')current={...intake,version:2,needsReview:0};
+    return {draft:null};
+  });
+  renderInbox();
+  fireEvent.click(await screen.findByText(/Review a group of statements/));
+  fireEvent.click(screen.getByRole('button',{name:'Select all shown'}));
+  fireEvent.click(screen.getByRole('button',{name:'Start group (2)'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm routine rows'}));
+  expect(await screen.findByRole('heading',{name:'ZZ SECOND'})).toBeVisible();
+  expect(screen.getByText(/Statement 2 of 2/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Defer & continue'}));
+  expect(await screen.findByText(/Group finished · 1 prepared or already closed · 1 deferred/)).toBeVisible();
+  expect(h.action.mock.calls.some(([op])=>/recordIntake|postIntake|allocateIntake|approve/i.test(op))).toBe(false);
+});
+it('suggests only a unique subset of reviewed transactions and waits for approval',async()=>{
+  const rows=[4306,13149,36234].map((agencyCents,i)=>({...row,id:'r'+i,agencyCents,lineRef:'TX'+i,reviewStatus:'ELIGIBLE'}));
+  const file={...intake,totalCents:53689,rowTotalCents:53689,rowCount:3,needsReview:0};
+  const payment={id:'s',intakeId:'inbox',version:1,status:'RECORDED',totalCents:17455,receivedOn:'2026-10-03',
+    reference:'TEST-BANK',allocations:[],postedRows:[],statementIds:[],evidence:'receipt'};
+  h.action.mockImplementation(async(op)=>op==='intakeWorkspace'?{intakes:[file],settlements:[payment],templates:[]}:
+    op==='getStatementIntake'?{intake:file,rows,settlements:[payment]}:op==='previewIntakeSettlement'?
+    {token:'test',calculations:[],employeeCents:2798}:{draft:null});
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const suggestion=await screen.findByRole('region',{name:'Suggested payment allocation'});
+  expect(suggestion).toHaveTextContent('$43.06');
+  expect(suggestion).toHaveTextContent('$131.49');
+  expect(suggestion).not.toHaveTextContent('$362.34');
+  fireEvent.click(within(suggestion).getByRole('button',{name:'Use suggested allocation'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('previewIntakeSettlement',expect.objectContaining({allocations:[
+    {rowId:'r0',amountCents:4306},{rowId:'r1',amountCents:13149}]})));
+  expect(h.action.mock.calls.some(([op])=>op==='allocateIntakeSettlement')).toBe(false);
 });

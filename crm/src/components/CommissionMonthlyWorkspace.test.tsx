@@ -1,9 +1,11 @@
+import {invalidateLiveUpdates} from '../test/liveUpdates';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {suggestPayrollDates,type PayrollCycle} from '../../../shared/commissionPayroll';
 import type {CommissionRunWorkspace} from '../../../shared/commissionRun';
 import type {CommissionOverview} from '../../../shared/commissions';
 import {commissionPolicy} from '../test/commissionFixtures';
+import {decemberExample} from '../../scripts/connected-commissions-preview/december-preview';
 const h=vi.hoisted(()=>({action:vi.fn(),denied:vi.fn()}));
 vi.mock('../lib/commissions',()=>({commissionWorkflowAction:h.action,readCommissions:async()=>data}));
 vi.mock('../lib/client',()=>({friendlyError:(e:Error)=>e.message}));
@@ -22,7 +24,8 @@ const renderWorkspace=()=>act(async()=>{render(<CommissionMonthlyWorkspace data=
 beforeEach(()=>{
   vi.clearAllMocks();localStorage.clear();
   w={payroll:{owner:true,environment:'local',cycles:[cycle()],batches:[],deliveries:[],reports:[],settings:{id:'payroll',version:1,enabled:false,hrRecipient:'hr@example.invalid',reviewRecipient:'owner@example.invalid'}},sources:[],deposits:[],events:[],groups:[],
-    preview:{cycleId:'2026-11',token:'first',totalCents:2400,agencyCents:15000,employees:[{id:'producer',name:'Avery',amountCents:2400}],calculations:[],issues:[],held:[],pendingCount:1}};
+    preview:{cycleId:'2026-11',token:'first',totalCents:2400,agencyCents:15000,employees:[{id:'producer',name:'Avery',amountCents:2400}],calculations:[{policyId:'p',policyNumber:'POL-1',accountName:'Test HOA',reference:'Test statement',
+      receivedOn:'2026-11-09',producerId:'producer',producerName:'Avery',agencyCents:15000,producerBps:1600,amountCents:2400}],issues:[],held:[],pendingCount:1}};
   h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):op==='commissionRunReceiptChoices'?{choices:w.sources.flatMap(s=>s.settlements.map(r=>({...r,statementReference:s.intake.reference})))}:{ok:true});
 });
 it('uses the sole saved run and one explicit approval, without automatically downloading or sending',async()=>{
@@ -56,7 +59,7 @@ it('shows changed totals and binds the existing final confirmation to the new re
   await renderWorkspace();await screen.findByRole('button',{name:'Approve $24.00 & prepare payroll report'});
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-11',closeToday:false}));
   fireEvent.click(await screen.findByRole('button',{name:'Receive statement'}));
-  w.preview={...w.preview!,token:'second',totalCents:3000,employees:[{id:'producer',name:'Avery',amountCents:3000}]};
+  w.preview={...w.preview!,token:'second',totalCents:3000,employees:[{id:'producer',name:'Avery',amountCents:3000}],calculations:[{...w.preview!.calculations[0],amountCents:3000}]};
   fireEvent.click(screen.getByRole('button',{name:'Refresh source records'}));
   await screen.findByText('Review changes before continuing');
   expect(screen.getByText(/\$24.00 →/)).toBeInTheDocument();
@@ -183,7 +186,7 @@ it('does not count unrelated unposted receipts as work for an earnings-only run'
   fireEvent.click(screen.getByRole('button',{name:'1 Prepare'}));
   expect(screen.getByText('0 included')).toBeInTheDocument();
   expect(screen.queryByText('Finish these items before approval')).toBeNull();
-  expect(screen.getByText('Outside this payroll (1 statements)')).toBeInTheDocument();
+  expect(screen.getByText('Outside this payroll (1 statement) · 0 awaiting payment')).toBeInTheDocument();
 });
 
 it('shows the approved agency receipt total separately from compensation adjustments',async()=>{
@@ -192,7 +195,7 @@ it('shows the approved agency receipt total separately from compensation adjustm
   w.payroll.batches[0].lines=[line,{...line,earningId:'extra',source:'ADJUSTMENT',agencyCents:0,amountCents:400}];
   w.payroll.batches[0].totalCents=2800;w.payroll.cycles[0].totalCents=2800;
   await renderWorkspace();await selectRun();
-  await waitFor(()=>expect(screen.getByText('Agency receipts').parentElement).toHaveTextContent('$150.00'));
+  await waitFor(()=>expect(screen.getByText('Receipts used for payroll').parentElement).toHaveTextContent('$150.00'));
   expect(screen.getByText('Employee earnings').parentElement).toHaveTextContent('$28.00');
 });
 it('routes flagged source values to the statement editor instead of clearing warnings with group confirmation',async()=>{
@@ -312,7 +315,7 @@ it('never displays the prior run totals while another run loads',async()=>{
   await selectRun('2026-12');
   expect(screen.queryByText('Employee earnings')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent('Preparing your commission workspace');
-  const next=structuredClone(w);next.preview={...w.preview!,cycleId:'2026-12',totalCents:3000,employees:[{id:'producer',name:'Avery',amountCents:3000}]};
+  const next=structuredClone(w);next.preview={...w.preview!,cycleId:'2026-12',totalCents:3000,employees:[{id:'producer',name:'Avery',amountCents:3000}],calculations:[{...w.preview!.calculations[0],amountCents:3000}]};
   await act(async()=>finish!(next));
   expect(await screen.findByRole('button',{name:'Approve $30.00 & prepare payroll report'})).toBeEnabled();
 });
@@ -371,4 +374,218 @@ it('shows calendar setup failures inside History and allows an explicit retry',a
   fireEvent.click(within(history).getByRole('button',{name:'Prepare monthly calendar'}));
   await waitFor(()=>expect(attempts).toBe(2));
   await waitFor(()=>expect(within(history).queryByRole('alert')).not.toBeInTheDocument());
+});
+
+it('keeps the same focused eligibility selector during a refresh and records only the owner-written exception',async()=>{
+  w.sources=[{intake:{id:'source',version:1,carrierId:'c',carrierName:'Carrier',reference:'Fictional source',source:'statements/source',filename:'fictional.csv',fileHash:'hash',documentReceivedOn:'2026-11-09',totalCents:15000,status:'OPEN',rowCount:1,rowTotalCents:15000,postedCents:0,needsReview:1,unmatched:0,completedRows:0,createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'},
+    rows:[{id:'row',version:1,intakeId:'source',policyId:'p',policyNumber:'POL-1',lineRef:'line-1',effectiveDate:'',agencyCents:15000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0}],
+    settlements:[{id:'receipt',version:1,intakeId:'source',carrierId:'c',reference:'Fictional receipt',receivedOn:'2026-11-09',totalCents:15000,settlementType:'DEPOSIT',evidence:'Bank receipt',status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'}]}];
+  w.groups=[{key:'group',carrierId:'c',token:'rows',rows:[{intakeId:'source',rowId:'row'}]}];
+  w.preview!.issues=[{message:'Choose employee eligibility for this receipt.',intakeId:'source',settlementId:'receipt',rowId:'row',rowVersion:1,field:'eligibility'}];
+  await renderWorkspace();
+  const field=await screen.findByLabelText('Employee eligibility');
+  expect(screen.getByText(/If eligible ·/)).toHaveTextContent('$24.00');
+  await waitFor(()=>expect(field).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'Choose employee eligibility'}));
+  expect(field).toHaveFocus();
+  let resume!: (value:CommissionRunWorkspace)=>void;
+  const waiting=new Promise<CommissionRunWorkspace>(resolve=>{resume=resolve;});
+  const started=vi.fn();
+  h.action.mockImplementationOnce(()=>{started();return waiting;});
+  await invalidateLiveUpdates(['OWNER']);
+  expect(started).toHaveBeenCalledOnce();
+  expect(field).toBeEnabled();
+  expect(field).toHaveFocus();
+  fireEvent.change(field,{target:{value:'OWNER_ONLY'}});
+  await act(async()=>resume(structuredClone(w)));
+  expect(screen.getByLabelText('Employee eligibility')).toBe(field);
+  expect(field).toHaveValue('OWNER_ONLY');
+  expect(screen.getByText(/Agency only · \$150.00/)).toHaveTextContent('$0.00 employee earnings');
+  expect(screen.queryByRole('button',{name:'Complete missing facts & confirm these rows'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm match & eligibility for 1 row'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('reviewCommissionRowGroup',expect.objectContaining({
+    reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission.',policyId:'p',
+  })));
+  expect(h.action.mock.calls.filter(([op])=>op!=='commissionRunWorkspace')).toHaveLength(1);
+});
+it('shows a blocked receipt with its amount and opens the matching statement',async()=>{
+  w.sources=[{intake:{id:'source',version:1,carrierId:'c',carrierName:'Carrier',reference:'Fictional source',source:'statements/source',filename:'fictional.csv',fileHash:'hash',documentReceivedOn:'2026-11-09',totalCents:15000,status:'OPEN',rowCount:1,rowTotalCents:15000,postedCents:0,needsReview:1,unmatched:0,completedRows:0,createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'},
+    rows:[{id:'row',version:1,intakeId:'source',policyId:'p',policyNumber:'POL-1',lineRef:'line-1',effectiveDate:'',agencyCents:15000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0,importIssue:'Invalid effective date: 02/30/26'}],
+    settlements:[{id:'receipt',version:1,intakeId:'source',carrierId:'c',reference:'Fictional receipt',receivedOn:'2026-11-09',totalCents:15000,settlementType:'DEPOSIT',evidence:'Bank receipt',status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'}]}];
+  w.preview!.issues=[{message:'Check transaction reference line-1',intakeId:'source',settlementId:'receipt',rowId:'row',rowVersion:1,field:'reference'}];
+  w.preview!.agencyCents=0;
+  await renderWorkspace();
+  const warning=await screen.findByRole('region',{name:'Receipts needing attention'});
+  expect(warning).toHaveTextContent('$150.00');
+  expect(within(warning).getByRole('button',{name:'Hold affected receipt'})).toBeEnabled();
+  expect(screen.getAllByText('Check transaction reference line-1')).toHaveLength(1);
+  expect(screen.getByText('Receipts used for payroll').parentElement).toHaveTextContent('$0.00');
+  expect(screen.getByText('Carrier payments in scope').parentElement).toHaveTextContent('$150.00');
+  expect(screen.getByRole('group',{name:'Receipt breakdown'})).toHaveTextContent('Needs review · $150.00');
+  fireEvent.click(within(warning).getByRole('button',{name:'Review blocked receipt'}));
+  expect(JSON.parse(screen.getByLabelText('Statement destination').textContent!)).toMatchObject({
+    intakeId:'source',intakeStep:1,intakeRow:{id:'row',version:1,field:'reference'},
+  });
+});
+
+it('shows the five December payments, each employee amount and the line rounding difference together',async()=>{
+  w=decemberExample('december').workspace;
+  await renderWorkspace();
+  const table=await screen.findByRole('table',{name:'Payments and earnings by statement'});
+  const statement=(name:RegExp)=>within(table).getByRole('row',{name});
+  expect(statement(/CAIS/)).toHaveTextContent('$53.69');
+  expect(statement(/Ryan Specialty/)).toHaveTextContent('$21.39');
+  expect(statement(/Greater New York/)).toHaveTextContent('$630.75');
+  expect(statement(/Travelers/)).toHaveTextContent('$83.92');
+  expect(statement(/Vermont Mutual/)).toHaveTextContent(/Agency only · \$712\.40.*\$0\.00.*No employee commission/);
+  expect(screen.getByText('Carrier payments in scope').parentElement).toHaveTextContent('$8,609.75');
+  expect(screen.getByText('Receipts used for payroll').parentElement).toHaveTextContent('$7,897.35');
+  expect(within(screen.getByRole('region',{name:'Statement breakdown'})).getByRole('note')).toHaveTextContent(/8 lines.*\$789\.75.*\$789\.74.*\$0\.01/);
+});
+
+it('resumes a blocked row from fresh payroll facts and never restores the issue after correction',async()=>{
+  w=decemberExample('reference').workspace;
+  const view=(owner:string)=>render(<CommissionWorkflowContext.Provider value={{target:{tab:'run'},navigate:vi.fn(),storageKey:owner}}>
+    <CommissionMonthlyWorkspace data={data} refresh={async()=>{}} denied={h.denied} renderPolicySetup={()=>null}/>
+  </CommissionWorkflowContext.Provider>);
+  const first=view('first');
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:'2026-12',closeToday:false}));
+  fireEvent.click(await screen.findByRole('button',{name:'Review blocked receipt'}));
+  expect(await screen.findByLabelText('Statement destination')).toHaveTextContent('c2');
+  await waitFor(()=>expect(JSON.parse(localStorage.getItem('first:recent-intake')!)).toEqual({id:'c',cycleId:'2026-12'}));
+  first.unmount();
+
+  const other=view('another');
+  await screen.findByRole('button',{name:'Review blocked receipt'});
+  expect(screen.queryByRole('button',{name:'Resume statement'})).toBeNull();
+  other.unmount();
+
+  const returning=view('first');
+  fireEvent.click(await screen.findByRole('button',{name:'Resume statement'}));
+  expect(JSON.parse(screen.getByLabelText('Statement destination').textContent!)).toMatchObject({
+    intakeId:'c',intakeStep:1,intakeRow:{id:'c2',version:1,field:'reference'},
+  });
+  returning.unmount();
+
+  w=decemberExample('december').workspace;
+  view('first');
+  fireEvent.click(await screen.findByRole('button',{name:'Resume statement'}));
+  const corrected=JSON.parse(screen.getByLabelText('Statement destination').textContent!);
+  expect(corrected.intakeId).toBe('c');
+  expect(corrected.intakeRow).toBeUndefined();
+  expect(corrected.intakeStep).toBeUndefined();
+});
+
+it('opens payroll policy lookup before eligibility and returns to the group for an explicit decision',async()=>{
+  w.sources=[{intake:{id:'source',version:1,carrierId:'c',carrierName:'Carrier',reference:'Fictional source',source:'statements/source',filename:'fictional.csv',fileHash:'hash',documentReceivedOn:'2026-11-09',totalCents:15000,status:'OPEN',rowCount:1,rowTotalCents:15000,postedCents:0,needsReview:1,unmatched:0,completedRows:0,createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'},
+    rows:[{id:'row',version:1,intakeId:'source',policyId:'',policyNumber:'STMT-1',sourceDetails:{insured:'Cedar Hill'},lineRef:'line-1',effectiveDate:'2026-01-01',agencyCents:15000,transactionType:'RECEIPT',reviewStatus:'PENDING',note:'',postedCents:0}],
+    settlements:[{id:'receipt',version:1,intakeId:'source',carrierId:'c',reference:'Fictional receipt',receivedOn:'2026-11-09',totalCents:15000,settlementType:'DEPOSIT',evidence:'Bank receipt',status:'RECORDED',allocations:[],postedRows:[],statementIds:[],createdAt:'2026-11-09T12:00:00Z',createdBy:'owner'}]}];
+  w.groups=[{key:'group',carrierId:'c',token:'rows',rows:[{intakeId:'source',rowId:'row'}]}];
+  await act(async()=>{render(<CommissionMonthlyWorkspace data={data} refresh={async()=>{}} denied={h.denied}
+    renderPolicySetup={(_number,_carrier,select,context)=><button onClick={()=>select('p')}>Select {context?.insured} {context?.effectiveDate}</button>}/>);});
+  const button=await screen.findByRole('button',{name:'Find in CRM / add tracking'});
+  button.focus();
+  fireEvent.click(button);
+  const dialog=screen.getByRole('dialog',{name:'Find in CRM / add tracking'});
+  expect(dialog).toHaveTextContent('$150.00');
+  fireEvent.click(within(dialog).getByRole('button',{name:'Select Cedar Hill 2026-01-01'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button).toHaveFocus();
+  expect(screen.getByLabelText('Policy and term')).toHaveValue('p');
+  expect(screen.getByLabelText('Employee eligibility')).toHaveValue('');
+  expect(h.action.mock.calls.some(([op])=>op==='reviewCommissionRowGroup'||op==='approveCommissionRun')).toBe(false);
+});
+
+it('reads the earlier receipt only on demand and keeps its amount out of the current run',async()=>{
+  const example=decemberExample('reference');
+  w=example.workspace;
+  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):
+    op==='getStatementIntake'?structuredClone(example.prior):{choices:[]});
+  await act(async()=>{render(<CommissionMonthlyWorkspace data={{...data,policies:example.policies}} refresh={async()=>{}} denied={h.denied} renderPolicySetup={()=>null}/>);});
+  const compare=await screen.findByRole('button',{name:'Compare source rows'});
+  expect(h.action.mock.calls.some(([op])=>op==='getStatementIntake')).toBe(false);
+  fireEvent.click(compare);
+  const dialog=await screen.findByRole('dialog',{name:'Compare transaction references'});
+  await within(dialog).findByText('Matching line');
+  expect(h.action).toHaveBeenCalledWith('getStatementIntake',{id:'prior'});
+  expect(dialog).toHaveTextContent('$362.18');
+  expect(dialog).toHaveTextContent('$213.00');
+  expect(dialog).toHaveTextContent('2026-10-31');
+  expect(dialog).toHaveTextContent('TEST-C2');
+  fireEvent.click(within(dialog).getByRole('button',{name:'Open matching statement'}));
+  expect(await screen.findByLabelText('Statement destination')).toHaveTextContent('prior');
+  expect(w.preview!.totalCents).toBe(15900);
+  expect(h.action.mock.calls.some(([op])=>['saveIntakeRows','recordIntakeSettlement','approveCommissionRun'].includes(op))).toBe(false);
+});
+
+it('separates pending bank activity and unpaid statements from payroll, and shows only the balance of a partial payment',async()=>{
+  w=decemberExample('followup').workspace;
+  const partial=w.sources.find(s=>s.intake.id==='a')!;
+  partial.settlements[0].totalCents-=1200;
+  await renderWorkspace();
+  const queue=await screen.findByRole('region',{name:'Carrier payment follow-up'});
+  expect(queue).toHaveTextContent(/Partial payment.*\$12.00/);
+  expect(queue).toHaveTextContent(/Greater New York.*Bank activity pending.*\$6,307.45/);
+  expect(queue).toHaveTextContent(/Vermont Mutual.*Awaiting payment.*\$712.40/);
+  expect(screen.getByText('Carrier payments in scope').parentElement).toHaveTextContent('$1,577.90');
+  expect(within(queue).getByRole('button',{name:'Check bank activity'})).toBeEnabled();
+});
+
+it('pauses approval when one employee total differs from the calculated lines even if the header is unchanged',async()=>{
+  w=decemberExample('december').workspace;
+  w.preview!.calculations[0].amountCents++;
+  await renderWorkspace();
+  expect(await screen.findByRole('alert')).toHaveTextContent('difference between the calculation lines and the employee report');
+  fireEvent.click(screen.getByRole('button',{name:'2 Review'}));
+  expect(screen.getByRole('button',{name:/Approve .*prepare payroll report/})).toBeDisabled();
+  expect(h.action.mock.calls.some(([op])=>op==='approveCommissionRun')).toBe(false);
+});
+
+it('routes a cutoff blocker directly to schedules without editing payroll or starting a new run',async()=>{
+  w.preview!.issues=[{message:'The receipt cutoff has not passed.',action:'schedule'}];
+  const navigate=vi.fn();
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'run'},navigate}}>
+    <CommissionMonthlyWorkspace data={data} refresh={async()=>{}} denied={h.denied} renderPolicySetup={()=>null}/>
+  </CommissionWorkflowContext.Provider>);
+  const link=await screen.findByRole('button',{name:'View payroll schedule'});
+  expect(link.parentElement).toHaveTextContent('The receipt cutoff has not passed.');
+  fireEvent.click(link);
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({
+    tab:'settings',cycleId:'2026-11',settingsSection:'commission-payroll-schedules',payrollPhase:'prepare',
+  }));
+  expect(h.action.mock.calls.every(([op])=>op==='commissionRunWorkspace')).toBe(true);
+});
+
+it('offers each open month by payday and cutoff before loading just the selected run',async()=>{
+  const next={...cycle(),...suggestPayrollDates('2026-12'),reason:'December review'};
+  w.payroll.cycles.push(next,{...cycle(),id:'past',status:'PAID',reason:'Paid run'},{...cycle(),id:'cancel',status:'CANCELLED',reason:'Canceled run'});
+  w.preview=undefined;
+  await renderWorkspace();
+  const list=within(await screen.findByRole('region',{name:'Open payrolls'}));
+  expect(list.getAllByRole('button')).toHaveLength(2);
+  expect(list.getByText(/Receipts through Dec 18, 2026/)).toBeVisible();
+  expect(list.queryByText(/Paid run|Canceled run/)).toBeNull();
+  fireEvent.click(list.getByRole('button',{name:/Open payroll for Dec 25, 2026/}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('commissionRunWorkspace',{id:next.id,closeToday:false}));
+  expect(h.action.mock.calls.every(([op])=>op==='commissionRunWorkspace')).toBe(true);
+});
+
+it('requires a verified empty preview before offering unused-run review and never cancels on navigation',async()=>{
+  w.preview={...w.preview!,totalCents:0,agencyCents:0,employees:[],calculations:[],pendingCount:0,
+    issues:[{action:'runs',message:'No employee earnings are ready in this run.'}]};
+  await renderWorkspace();
+  expect(await screen.findByText('Empty · open')).toBeVisible();
+  expect(screen.queryByText('Ready for approval')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Review unused payroll'}));
+  expect(await screen.findByText('Calendar editor')).toBeVisible();
+  expect(h.action.mock.calls.every(([op])=>op==='commissionRunWorkspace')).toBe(true);
+});
+
+it('keeps a held receipt out of the empty-run shortcut even with zero earnings',async()=>{
+  w.preview={...w.preview!,totalCents:0,agencyCents:0,employees:[],calculations:[],pendingCount:0,
+    held:[{kind:'settlement',id:'held',amountCents:71240} as NonNullable<typeof w.preview>['held'][number]],issues:[]};
+  await renderWorkspace();
+  expect(await screen.findByText('Preparing')).toBeVisible();
+  expect(screen.queryByText('Ready for approval')).toBeNull();
+  expect(screen.queryByText('Review unused payroll')).toBeNull();
 });
