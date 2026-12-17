@@ -1,4 +1,5 @@
 import type { IntakeRow, IntakeSettlement, StatementIntake } from '../../../shared/commissionIntake';
+import { batchPaidCents, sum, type CommissionOverview } from '../../../shared/commissions';
 import { statementReceiptBalance } from '../../../shared/commissionDeposits';
 
 // Only explicit agency-only receipt decisions can take the standalone route.
@@ -46,4 +47,44 @@ export function statementPrepared(source:StatementIntake, settlements:IntakeSett
     state.pending[0].totalCents===source.totalCents && source.totalCents>0 && !source.postedCents) return true;
   return state.pending.every(s=>s.status==='POSTING' && !!s.review && !!s.allocations.length &&
     s.allocations.reduce((a,p)=>a+p.amountCents,0)===s.totalCents);
+}
+
+export function statementRowCounts(rows: IntakeRow[]) {
+  const active=rows.filter(row=>!row.deleted).length;
+  const excluded=rows.length-active;
+  return active+(active===1?' transaction row':' transaction rows')+(excluded?' · '+excluded+' excluded':'');
+}
+
+// Posting the carrier deposit does not prove that an employee was paid.
+// Require the entire statement and every linked earning, including splits.
+export function paidStatement(detail:{intake:StatementIntake;settlements:IntakeSettlement[]}, data:CommissionOverview) {
+  const {intake,settlements}=detail;
+  const receipts=settlements.filter(s=>s.intakeId===intake.id && s.status!=='VOID');
+  if(intake.status==='VOID' || !statementProgress(intake,receipts).complete || !receipts.length ||
+    receipts.some(s=>s.status!=='POSTED'||!s.statementIds.length)) return;
+  const ids=new Set(receipts.flatMap(s=>s.statementIds));
+  const entries=data.policies.flatMap(p=>p.entries.filter(e=>ids.has(e.statementId)).map(e=>({policyId:p.id,entry:e})));
+  if(!entries.length || entries.some(({entry:e})=>e.kind!=='RECEIPT'||e.supersededBy||e.excludedByCase) ||
+    sum(entries.map(({entry:e})=>e.agencyCents))!==intake.totalCents ||
+    new Set(entries.map(({entry:e})=>e.statementId)).size!==ids.size) return;
+  const batches=new Map(data.batches.map(b=>[b.id,b]));
+  const dates=new Set<string>();
+  let cents=0;
+  for(const {policyId,entry} of entries) {
+    if(!entry.eligible) continue;
+    const earnings=entry.allocationId
+      ? (data.earnings??[]).filter(e=>e.policyId===policyId && e.entryId===entry.id && e.source==='SHARED_RECEIPT' && e.status==='PAYABLE')
+        .map(e=>({batchId:e.batchId,amount:e.amountCents,earningId:e.id}))
+      : [{batchId:entry.batchId,amount:entry.producerCents,earningId:undefined}];
+    if(!earnings.length) return;
+    for(const item of earnings) {
+      if(!item.amount) continue;
+      const batch=item.batchId && batches.get(item.batchId);
+      if(!batch || batch.status!=='PAID' || batchPaidCents(batch)!==batch.totalCents ||
+        !batch.lines.some(l=>l.policyId===policyId && l.entryId===entry.id && l.earningId===item.earningId && l.amountCents===item.amount)) return;
+      cents+=item.amount;
+      if(batch.actualPaidOn) dates.add(batch.actualPaidOn);
+    }
+  }
+  if(cents>0) return {cents,dates:[...dates].sort()};
 }

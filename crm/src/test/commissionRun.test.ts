@@ -6,7 +6,8 @@ import { intakeRowsKind, intakeSummary, type StatementIntake, type IntakeRow, ty
 import { suggestPayrollDates, payrollRowKey, type PayrollCycle, type PayrollReport } from '../../../shared/commissionPayroll';
 import type { CommissionRunWorkspace, CommissionRunReceiptPage } from '../../../shared/commissionRun';
 import { receiptEarningId } from '../../../shared/commissionExceptions';
-import { rowDecisionKey, policyFactKey, currentRun, changedRunAmounts, runReceiptSummary, runRoundingComparison } from '../../../shared/commissionRun';
+import { paidStatement } from '../lib/commissionStatementProgress';
+import { policyRounding, rowDecisionKey, policyFactKey, currentRun, changedRunAmounts, runReceiptSummary, runRoundingComparison } from '../../../shared/commissionRun';
 import { STATEMENT_INDEX_STATE, statementIndexWrites } from '../../amplify/functions/commissions/statement-index';
 import type { Change, Transaction } from '../../amplify/functions/commissions/store';
 const h=vi.hoisted(()=>({get:vi.fn(),getMany:vi.fn(),list:vi.fn(),page:vi.fn(),commit:vi.fn(),approved:vi.fn(),file:vi.fn(),fail:false,beforeCommit:undefined as undefined|(()=>void)}));
@@ -110,7 +111,8 @@ it('records confirmation payments once across the calendar and monthly screens',
   await approve();const c=get('PAYROLL_CYCLE','2026-11'),report=get('PAYROLL_REPORT','2026-11:1'),batch=get('BATCH',c.batchIds[0]);
   seed('PAYROLL_PAYMENT_EVIDENCE#'+c.id,{id:'confirmation',version:1,cycleId:c.id,revision:1,reportHash:report.contentHash,items:[{batchId:batch.id,occurredOn:'2026-11-27',reference:'Payroll actual 1',amountCents:batch.totalCents}]});
   const input={id:c.id,version:c.version,kind:'PAYMENT',reportHash:report.contentHash,evidenceId:'confirmation',evidenceVersion:1,confirmed:true};
-  await call('recordCommissionRunEvent',input);await call('recordCommissionRunEvent',input);
+  expect(await call('recordCommissionRunEvent',input)).toMatchObject({recordedCount:1,skippedCount:0});
+  expect(await call('recordCommissionRunEvent',input)).toMatchObject({alreadyRecorded:true});
   const paid=get('PAYROLL_CYCLE',c.id);
   await payrollAction({},'owner',true,'confirmPayrollEmployee',{id:c.id,version:paid.version,batchId:batch.id,amountCents:batch.totalCents,paidOn:'2026-11-27',paymentReference:'Payroll actual 1',confirmed:true});
   expect(get('BATCH',batch.id).payments).toHaveLength(1);expect(get('PAYROLL_CYCLE',c.id).status).toBe('PAID');
@@ -898,4 +900,31 @@ it('does not group rows pinned to different tracked policies or without a term',
   const groups=(await workspace()).groups;
   expect(groups).toHaveLength(4);
   expect(groups.every(g=>g.rows.length===1)).toBe(true);
+});
+
+it('replays the two-line staging payroll, duplicate $4 and remaining $7.91 without reopening a paid statement',async()=>{
+  seed('POLICY',{...commissionPolicy(),producerBps:1000});
+  source('source',[8405,3505]);
+  const {preview}=await approve();
+  expect(preview).toMatchObject({agencyCents:11910,totalCents:1191});
+  expect(policyRounding(preview!.calculations)).toMatchObject([{total:1191,agency:11910,separate:1192}]);
+  expect(policyRounding(preview!.calculations.map((l,i)=>({...l,policyId:'p-'+i})))).toEqual([]);
+  const run=get('PAYROLL_CYCLE','2026-11');
+  const report=get('PAYROLL_REPORT','2026-11:1');
+  const base={id:run.id,reportHash:report.contentHash,confirmed:true};
+  await call('recordCommissionRunEvent',{...base,version:run.version,kind:'SUBMISSION',occurredOn:'2026-11-25',reference:'Test handoff'});
+  const payment={...base,version:get('PAYROLL_CYCLE',run.id).version,kind:'PAYMENT',batchId:run.batchIds[0],
+    occurredOn:'2026-11-27',reference:'Test partial',amountCents:400};
+  const status=()=>paidStatement({intake:get('STATEMENT_INTAKE','source'),settlements:list('INTAKE_SETTLEMENT')},
+    {policies:list('POLICY'),batches:list('BATCH'),plans:[],statements:[],carriers:[]});
+  expect(status()).toBeUndefined();
+  await call('recordCommissionRunEvent',payment);
+  expect(await call('recordCommissionRunEvent',{...payment,version:get('PAYROLL_CYCLE',run.id).version})).toMatchObject({alreadyRecorded:true});
+  expect(status()).toBeUndefined();
+  expect(get('BATCH',run.batchIds[0]).payments).toHaveLength(1);
+  await call('recordCommissionRunEvent',{...payment,version:get('PAYROLL_CYCLE',run.id).version,reference:'Test balance',amountCents:791});
+  expect(status()).toEqual({cents:1191,dates:['2026-11-27']});
+  expect(get('PAYROLL_CYCLE',run.id).status).toBe('PAID');
+  expect(get('BATCH',run.batchIds[0]).payments).toHaveLength(2);
+  expect(list('PAYROLL_DELIVERY')).toEqual([]);
 });

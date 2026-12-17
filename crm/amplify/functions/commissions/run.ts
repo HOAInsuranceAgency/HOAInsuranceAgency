@@ -529,12 +529,12 @@ async function recordEvent(_event: Event, actor: string, input: store.Data) {
   const prior=await store.get<PayrollEvent>('PAYROLL_EVENT_REFERENCE',eventId);
   const amountCents=kind==='SUBMISSION'?cycle.totalCents:integer(input.amountCents,1,Number.MAX_SAFE_INTEGER,'actual employee payment');
   if (prior) {
-    if (prior.cycleId===id&&prior.reportHash===report.contentHash&&prior.occurredOn===occurredOn&&prior.amountCents===amountCents&&prior.batchId===(input.batchId||undefined)) return {ok:true};
+    if (prior.cycleId===id&&prior.reportHash===report.contentHash&&prior.occurredOn===occurredOn&&prior.amountCents===amountCents&&prior.batchId===(input.batchId||undefined)) return {ok:true,alreadyRecorded:true};
     throw new Error('This evidence reference already records a different event. Review the saved history.');
   }
   const batches=kind==='PAYMENT'?cycleBatches(cycle,await store.getMany<CommissionBatch>(cycle.batchIds.map(id=>({kind:'BATCH',id})))):[];
   const batch=batches.find(b=>b.id===input.batchId);
-  if (batch && recordedPayrollPayment(batch,occurredOn,reference,amountCents)) return {ok:true};
+  if (batch && recordedPayrollPayment(batch,occurredOn,reference,amountCents)) return {ok:true,alreadyRecorded:true};
   if (input.version!==cycle.version) throw new Error('Payroll changed. Refresh before recording this event.');
   const record={id:eventId,cycleId:id,revision:cycle.revision,reportHash:report.contentHash,eventType:kind,occurredOn,reference,amountCents,...(input.batchId?{batchId:required(input.batchId,'an employee batch')}:{}),recordedAt:new Date().toISOString(),recordedBy:actor};
   const writes=[change('PAYROLL_EVENT#'+id,record),change('PAYROLL_EVENT_REFERENCE',record)];

@@ -14,8 +14,10 @@ export function CommissionReviewSummary({plan,printed,mapping,disabled,confirm,f
     <h4>Statement review</h4>
     {mapping && <p>{mapping.join(' · ')}</p>}
     <div className="intake-review-metrics">
-      <div><strong>{plan.routine.length} matched</strong><span>{money(plan.agency)} in routine receipts</span></div>
-      <div><strong>{money(plan.earnings)}</strong><span>Estimated employee earnings at full payment</span></div>
+      <div><strong>{plan.matched} {plan.matched===1?'policy match':'policy matches'}</strong>
+        <span>{plan.routine.length} ready for group review{plan.routine.length?' · '+money(plan.agency):''}</span></div>
+      <div><strong>{plan.routine.length?money(plan.earnings):'Pending review'}</strong>
+        <span>{plan.routine.length?'Estimated earnings on routine rows at full payment':'Confirm eligibility to calculate earnings'}</span></div>
       <div><strong>{plan.exclusions.length} proposed {plan.exclusions.length===1?'exclusion':'exclusions'}</strong><span>{plan.exceptions.length} {plan.exceptions.length===1?'row':'rows'} left to review</span></div>
     </div>
     {!!ownerCount && <p><strong>Owner-written · agency only</strong> · {ownerCount} {ownerCount===1?'receipt':'receipts'} with $0 employee commission</p>}

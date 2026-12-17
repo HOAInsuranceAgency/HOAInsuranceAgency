@@ -56,7 +56,7 @@ import CommissionJourney,{ commissionSteps } from "./CommissionJourney";
 import CommissionPanel from "./CommissionPanel";
 import { statementDetails,type StatementDetails } from '../lib/commissionStatementDetails';
 import { matchingLayout } from '../../../shared/commissionAutomation';
-import { isAgencyOnlyStatement, statementPrepared, statementProgress } from '../lib/commissionStatementProgress';
+import { isAgencyOnlyStatement, paidStatement, statementPrepared, statementProgress, statementRowCounts } from '../lib/commissionStatementProgress';
 import { fetchStatementFile } from '../lib/commissionSourceFile';
 import CommissionSourcePreview from './CommissionSourcePreview';
 import { Button } from './ui/Button';
@@ -639,7 +639,9 @@ function IntakeDetail({
   const lateOnly=!!receiptCutoff && payments.length>0 && payments.every(s=>s.receivedOn>receiptCutoff);
   const correcting=target.intakeId===id && target.intakeRow &&
     rows.some(r=>r.id===target.intakeRow?.id && r.version===target.intakeRow?.version && !r.deleted);
-  const completionText=nextStep===2 ? 'Confirm the carrier payment when it arrives.'
+  const paid=nextStep===4 && !agencyOnly ? paidStatement(detail,data) : undefined;
+  const completionText=paid ? 'Employee commission paid.'
+    : nextStep===2 ? 'Confirm the carrier payment when it arrives.'
     : nextStep===4 ? agencyOnly ? 'Agency receipt posted. Employee earnings are $0.00.' : 'Settlement posted.'
     : agencyOnly ? 'Review the receipt below to finish without employee payroll.'
     : lateOnly ? 'Payment recorded after cutoff. Keep it for a later payroll.'
@@ -686,16 +688,17 @@ function IntakeDetail({
             {!!rows.length && nextStep<4&&<Button aria-current={activeStep===0?'step':undefined} onClick={()=>chooseStep(0)}>Review column mapping</Button>}
             <Button aria-current={activeStep===(rows.length?1:0)?'step':undefined} onClick={() => chooseStep(rows.length ? 1 : 0)}>Source rows</Button>
             <Button aria-current={activeStep===2||activeStep===3?'step':undefined} onClick={() => chooseStep(2)}>Carrier payment</Button>
+            {paid && <Button aria-current={activeStep===4?'step':undefined} onClick={()=>setChosenStep(4)}>Payment summary</Button>}
             {activeStep===1&&intake.needsReview>0&&<Button variant="link" onClick={()=>navigate({tab:'settings',settingsSection:'commission-existing-policies',intakeStep:1})}>Review policy tracking</Button>}
-          </div> : <><CommissionJourney nextStep={nextStep} activeStep={activeStep} choose={chooseStep} />
+          </div> : paid ? null : <><CommissionJourney nextStep={nextStep} activeStep={activeStep} choose={chooseStep} />
           <StatementSummary detail={detail} data={data} choose={chooseStep} /></>}
           {nextStep < 2 && settlements.some(s => s.status === "RECORDED" || s.status === "POSTING") && <p role="status" className="commission-notice">Payment recorded. Complete the source review before allocating or posting this settlement.</p>}
           {nextStep>=2 && !correcting && <div className="intake-completion-note" role="status">
             <strong>Source review complete</strong>
-            <span>{intake.rowCount} {intake.rowCount===1?"row":"rows"} saved · {money(intake.rowTotalCents)} reconciled. {completionText}</span>
+            <span>{statementRowCounts(rows)} · {money(intake.rowTotalCents)} reconciled. {completionText}</span>
           </div>}
-          {monthly && !agencyOnly && nextStep>=2 && activeStep>=2 && !editingRows && renderPayrollImpact?.(intake,()=>chooseStep(1))}
-          {!monthly && activeStep !== nextStep && <div className="intake-completion-note"><span>{activeStep === 1 && nextStep === 0 ? "Enter source rows below. Each row still needs your review before posting." : activeStep > nextStep ? "Record received money now; source review is still required before posting." : "You are viewing an earlier step. Its saved work is complete."}</span><Button variant="secondary" onClick={() => chooseStep(nextStep)}>Return to {commissionSteps[nextStep].toLowerCase()}</Button></div>}
+          {monthly && !agencyOnly && !paid && nextStep>=2 && activeStep>=2 && !editingRows && renderPayrollImpact?.(intake,()=>chooseStep(1))}
+          {!monthly && !paid && activeStep !== nextStep && <div className="intake-completion-note"><span>{activeStep === 1 && nextStep === 0 ? "Enter source rows below. Each row still needs your review before posting." : activeStep > nextStep ? "Record received money now; source review is still required before posting." : "You are viewing an earlier step. Its saved work is complete."}</span><Button variant="secondary" onClick={() => chooseStep(nextStep)}>Return to {commissionSteps[nextStep].toLowerCase()}</Button></div>}
           {printed?.carrierId && printed.carrierId!==intake.carrierId &&
             <p role="alert" className="commission-notice">The document suggests {data.carriers.find(c=>c.id===printed.carrierId)?.name}. Verify the carrier before importing. A saved statement keeps its original carrier.</p>}
           {printed?.conflicts.length ? <p className="commission-notice">Check the original for conflicting or unclear {printed.conflicts.join(', ')}.</p> : null}
@@ -836,7 +839,10 @@ function IntakeDetail({
             )}
           </section>}
           <section id="intake-complete" className="card" hidden={activeStep !== 4}>
-            <h3 tabIndex={-1}>Statement and carrier payment complete</h3>{agencyOnly ? <>
+            <h3 tabIndex={-1}>Statement and carrier payment complete</h3>{paid ? <>
+              <p><strong>Payroll complete · {money(paid.cents)} paid</strong>{paid.dates.length?' on '+paid.dates.join(', '):''}. No further payroll action is needed.</p>
+              {monthly && <Button onClick={()=>navigate({tab:'payroll',cycleId:target.cycleId})}>Return to payroll</Button>}
+            </> : agencyOnly ? <>
               <p>The agency receipt is posted. Employee earnings are $0.00. No payroll approval is needed for this statement.</p>
               {monthly && !onPrepared && <Button variant="primary" onClick={()=>navigate({tab:'payroll',cycleId:target.cycleId})}>Return to payroll</Button>}
             </> : <p>Return to payroll to review the included earnings and this run’s approval or payment status.</p>}
@@ -1060,6 +1066,7 @@ function IntakeImport({
         sheet * 10000 + header,
         data.policies,
         intake.carrierId,
+        header,
       ).map((r) => ({
         ...r,
         version: existingRows.get(r.id)?.version ?? 0,
@@ -1361,7 +1368,8 @@ function IntakeImport({
             <>
               <p>
                 <strong>
-                  {intake.carrierName} · {preview.length} source rows ·{" "}
+                  {intake.carrierName} · {preview.length} source {preview.length===1?'row':'rows'} ·{" "}
+                  {!!excludedIds.size && <>{preview.length-excludedIds.size} remaining after exclusions · </>}
                   {money(previewTotal)} {excludedIds.size ? 'after proposed exclusions' : 'across all rows'}
                 </strong>{" "}
                 · {excludedIds.size ? review.exceptions.length+(review.exceptions.length===1?' row':' rows')+' left to review' :

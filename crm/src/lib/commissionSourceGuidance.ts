@@ -69,5 +69,5 @@ export function prepareSavedStatementFormat(tables:{rows:string[][]}[],saved:Car
     if ((columns.transactionId.length && !columns.transactionId.includes(mapping.reference)) ||
         (columns.policyDate.length && !columns.policyDate.includes(mapping.effective))) return undefined;
   } catch { return undefined; }
-  return prepareIntakeRows(table,mapping,intakeId,choice.sheet*10000+choice.header,policies,carrierId);
+  return prepareIntakeRows(table,mapping,intakeId,choice.sheet*10000+choice.header,policies,carrierId,choice.header);
 }

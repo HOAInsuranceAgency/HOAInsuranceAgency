@@ -75,7 +75,13 @@ export function planStatementReview(intake:StatementIntake, rows:IntakeRow[], po
   const total=sum(active.map(r=>r.agencyCents??0));
   const reconciled=active.length>0 && active.every(r=>r.agencyCents!==undefined) && total===intake.totalCents;
   const changed=proposed.filter((r,index)=>r!==rows[index]);
-  return {routine,exclusions,exceptions,changed,proposed,versions,total,reconciled,
+  // A suggested policy link is separate from eligibility for bulk confirmation.
+  const matched=active.filter(row=>{
+    if(!row.policyId) return false;
+    const matches=exactPolicyMatches(row,intake.carrierId,policies);
+    return matches.length===1 && matches[0].id===row.policyId;
+  }).length;
+  return {matched,routine,exclusions,exceptions,changed,proposed,versions,total,reconciled,
     earnings:sum(routine.map(i=>i.earnings)), agency:sum(routine.map(i=>i.row.agencyCents!))};
 }
 export type StatementReview=ReturnType<typeof planStatementReview>;
