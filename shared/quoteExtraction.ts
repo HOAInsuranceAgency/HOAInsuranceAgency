@@ -38,7 +38,8 @@ const aliases: Record<QuoteExtractField, string> = {
 };
 const patterns = (Object.keys(aliases) as QuoteExtractField[]).map(field=>({field,pattern:new RegExp('^(?:'+aliases[field]+')(?=$|[\\s:|=\\u2013\\u2014])','i')}));
 function date(value:string) {
- let iso=value.trim(),m=/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(iso);
+ // OCR sometimes inserts a table border between a month and its day.
+ let iso=value.trim().replace(/^([A-Za-z]+\.?)\s*\|\s*(?=\d{1,2},?\s+\d{4}$)/,'$1 '),m=/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(iso);
  if(m)iso=`${m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}`;
  const named=/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(iso);
  if(named){const months=['january','february','march','april','may','june','july','august','september','october','november','december'];const month=months.findIndex(m=>m===named[1].toLowerCase()||m.slice(0,3)===named[1].toLowerCase())+1;if(month)iso=`${named[3]}-${String(month).padStart(2,'0')}-${named[2].padStart(2,'0')}`;}
@@ -231,11 +232,18 @@ export function extractQuoteOffers(text:string):Pick<QuoteExtraction,'offers'|'w
   // Explicit paired terms only. A quote-valid-through date is not a policy expiration.
   const period=/^(?:policy period|policy term|coverage period)\s*[:|=]\s*(.+?)\s+(?:to|through|[-–—])\s+(.+)$/i.exec(line);
   if(period){const from=date(period[1]),to=date(period[2]);if(from&&to&&to>from){current.evidence.push({field:'effectiveDate',value:from,page,excerpt:line.slice(0,300),confidence:'MEDIUM'},{field:'expirationDate',value:to,page,excerpt:line.slice(0,300),confidence:'MEDIUM'});}else current.warnings.push(`Review the policy period on page ${page}.`);continue;}
-  for(const {field,pattern} of [...patterns].sort((a,b)=>(b.pattern.exec(line)?.[0].length??0)-(a.pattern.exec(line)?.[0].length??0))){
-   const match=pattern.exec(line);if(!match)continue;
+  // Rejoin a split label only when the entire label is a known field before
+  // an explicit separator. Keep the raw source and never combine value cells.
+  const separator=line.search(/[:=]/);
+  const label=separator>0?line.slice(0,separator).trim():'';
+  const joined=label.replace(/\s*\|\s*/,' ');
+  const fieldLine=joined!==label&&patterns.some(({pattern})=>pattern.exec(joined)?.[0]===joined)
+   ? joined+line.slice(separator) : line;
+  for(const {field,pattern} of [...patterns].sort((a,b)=>(b.pattern.exec(fieldLine)?.[0].length??0)-(a.pattern.exec(fieldLine)?.[0].length??0))){
+   const match=pattern.exec(fieldLine);if(!match)continue;
    // A generic aggregate within another coverage section is not a GL limit.
    if(field.startsWith('gl')&&group&&group!=='liability'&&!/^(?:GL|CGL|general liability)\b/i.test(line))continue;
-   let remainder=line.slice(match[0].length).replace(/^\s*[:|=–—]\s*/,'').trim(),excerpt=line,stacked=false;
+   let remainder=fieldLine.slice(match[0].length).replace(/^\s*[:|=–—]\s*/,'').trim(),excerpt=line,stacked=false;
    if(field==='clientConditions'){
     const parts=remainder?[remainder]:[];let next=index+1;
     while(next<rows.length){const candidate=rows[next].trim();if(!candidate||/^--- page |^(?:option|alternative|offer|coverage part|optional |add[- ]on)\b/i.test(candidate)||patterns.some(p=>p.pattern.test(candidate))||coverageIdentity(candidate.replace(/[:|]$/,''))||/[:|=]/.test(candidate))break;parts.push(candidate);next++;}

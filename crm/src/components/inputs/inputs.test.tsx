@@ -109,8 +109,8 @@ describe("quote currency fields", () => {
     expect(stored()).toBe("45000.50");
   });
 
-  it("formats the minimum without altering a percent or the carrier text", async () => {
-    const source = "2% of TIV, minimum $25000";
+  it.each(["$25000", "$25,000"])("formats %s without altering a percent or the carrier text", (amount) => {
+    const source = "2% of TIV, minimum " + amount;
     render(<Harness Component={CurrencyTermsInput} initial={source} />);
     expect(field()).toHaveValue("2% of TIV, minimum $25,000");
     expect(stored()).toBe(source);

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {applicationToSign,clientApplications,type ApplicationReview} from '../../../../shared/carrierApplication';
 import {signCarrierPdf} from './applicationPdf';
 import {signerApplications} from '../../../../shared/proposalClient';
@@ -99,15 +100,16 @@ export async function proposalClientAction(input: Record<string, unknown>, reque
   if(action!=='sign'||!['ACKNOWLEDGMENT','BINDING_AUTHORIZATION'].includes(String(input.intent)))throw new Error('Choose a valid signing action.');
   if(input.consent!==true||input.authority!==true)throw new Error('Please explicitly confirm your authority and electronic-signature consent.');
   const decision=parseProposalDecision(input.decision,p.snapshot),name=clean(input.name,'your full name'),title=clean(input.title,'your title or role'),intent=input.intent as ProposalSignedRecord['intent'];
+  // Decisions have sorted elections. DynamoDB can return map keys in a different order, including within signatures.
   const existing=p.signatures.find(s=>s.signerId===signer.id&&s.intent===intent);
-  if(existing){if(existing.method!=='EMAIL_CODE'||JSON.stringify(existing.decision)!==JSON.stringify(decision)||existing.name!==name||existing.title!==title||(existing.signature&&JSON.stringify(existing.signature)!==JSON.stringify(parseProposalSignature(input.signature,name))))throw new Error('This document is already signed. Contact your representative to review changes.');return {ok:true,...view(session),recordId:existing.id};}
+  if(existing){if(existing.method!=='EMAIL_CODE'||!isDeepStrictEqual(existing.decision,decision)||existing.name!==name||existing.title!==title||(existing.signature&&!isDeepStrictEqual(existing.signature,parseProposalSignature(input.signature,name))))throw new Error('This document is already signed. Contact your representative to review changes.');return {ok:true,...view(session),recordId:existing.id};}
   if(normalizedSignatureName(name)!==normalizedSignatureName(signer.name))throw new Error('Use the designated signer’s full name. Contact your representative if the signer needs to change.');
   if(input.adoptSignature!==true)throw new Error('Confirm that you adopt this signature for the document you are signing.');
   const signature=parseProposalSignature(input.signature,name),id=randomUUID();
   const record:ProposalSignedRecord={proposalId:p.snapshot.id,proposalVersion:p.snapshot.version,sourceFingerprint:p.snapshot.sourceFingerprint,signerId:signer.id,intent,decision,signedAt:now,name,title,authorityConfirmed:true,method:'EMAIL_CODE',verifiedAt:session.data.verifiedAt,electronicConsentAt:now,wordingVersion:p.snapshot.wordingVersion,signature,audit:{schemaVersion:'1',recordId:id,documentSha256:'',recordSha256:'',documentAccessedAt:session.data.documentAccessedAt,signatureAdoptedAt:now,...requestEvidence,...(intent==='BINDING_AUTHORIZATION'?{previousRecordId:p.signatures.find(s=>s.signerId===signer.id&&s.intent==='ACKNOWLEDGMENT')?.id}:{})}};
   if(intent==='BINDING_AUTHORIZATION'){
     const ack=p.signatures.find(s=>s.signerId===signer.id&&s.intent==='ACKNOWLEDGMENT');
-    if(!ack||JSON.stringify(ack.decision)!==JSON.stringify(decision)||decision.questions||decision.elections.some(e=>['UNDECIDED','REQUEST_QUOTE'].includes(e.choice)))throw new Error('Complete acknowledgment and resolve questions and coverage choices before authorizing binding.');
+    if(!ack||!isDeepStrictEqual(ack.decision,decision)||decision.questions||decision.elections.some(e=>['UNDECIDED','REQUEST_QUOTE'].includes(e.choice)))throw new Error('Complete acknowledgment and resolve questions and coverage choices before authorizing binding.');
   }
   const pdfKey=`proposals/${p.snapshot.accountId}/${p.snapshot.id}/signed-${id}.pdf`;
   const signedBytes=await signedRecordPdf(p,record);

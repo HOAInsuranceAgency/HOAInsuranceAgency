@@ -57,6 +57,9 @@ it('rejects the unmodified proposal and unmarked packet before retaining evidenc
 it('retains a separate signed authorization only after the matching paper acknowledgment',async()=>{
  const v=await prepared();
  await action('verifyPaperProposal',v,'admin',true);
+ const saved=h.rows.get('proposal:p').data.signatures[0];
+ saved.decision={questions:decision.questions,elections:decision.elections,packageId:decision.packageId};
+ await action('verifyPaperProposal',v,'admin',true);
  await expect(action('verifyPaperProposal',{...v,title:'Treasurer'},'admin',true)).rejects.toThrow('cannot be replaced');
  const packet=await action('preparePaperProposal',{...input,intent:'BINDING_AUTHORIZATION'},'rep',false) as any;
  const binding={...v,packetId:packet.packetId,signedAt:'2026-12-02T16:15:00Z'};

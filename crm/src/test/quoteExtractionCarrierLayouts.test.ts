@@ -109,3 +109,18 @@ it('uses the labeled GL cells in either package table direction and does not inv
  expect(quotePrefill(missing).glEachOccurrence).toBe('');
  expect(missing.warnings).toContain('Missing liability limit on page 1. Check the carrier table before saving.');
 });
+
+it('reads a split label and split month on a table row without merging values across columns',()=>{
+ const {offers:[offer,alternative]}=extractQuoteOffers([
+  '--- page 1 ---','Option 1 - Commercial Property and General Liability',
+  'Total annual premium: | $45,000','Policy period: February | 1, 2027 to February 1, 2028',
+  'Per-occurrence | deductible: $15,000','Damage to premises | rented to you: $100,000',
+  'Wind/hail deductible: | 2% of TIV, minimum $25,000','--- page 2 ---','Option 2 - Alternative',
+  'Policy period: February 1, 2027 | February 2, 2027 to February 2, 2028',
+  'Per-occurrence deductible: $5,000 | $25,000','Total annual premium: $39,500',
+ ].join('\n'));
+ expect(quotePrefill(offer)).toMatchObject({premium:'45000',effectiveDate:'2027-02-01',expirationDate:'2028-02-01',
+   perOccurrenceDeductible:'15000',glDamageToRentedPremises:'100000',windHail:'2% of TIV, minimum $25,000'});
+ expect(offer.evidence.find(e=>e.field==='perOccurrenceDeductible')).toMatchObject({page:1,excerpt:'Per-occurrence | deductible: $15,000'});
+ expect(quotePrefill(alternative)).toMatchObject({effectiveDate:'',expirationDate:'',perOccurrenceDeductible:'',premium:'39500'});
+});

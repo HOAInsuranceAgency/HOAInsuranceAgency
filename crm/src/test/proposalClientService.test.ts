@@ -160,3 +160,23 @@ it('requires a new review and signature for the exact application, stores a sepa
   current().snapshot.revokedAt=now;
   await expect(action(download)).rejects.toThrow();
 });
+
+it('compares saved decision and signature fields after storage reorders maps, without accepting changed choices',async()=>{
+ const session=await verify();
+ const proposal=()=>h.rows.get('proposal:p').data;
+ proposal().snapshot.options=[{id:'crime',quoteId:'crime-quote',label:'Crime',quoted:true},
+   {id:'cyber',label:'Cyber',quoted:false}];
+ const chosen={...decision,elections:[{optionId:'crime',choice:'SELECT'},{optionId:'cyber',choice:'DECLINE'}]};
+ await sign(session,'ACKNOWLEDGMENT',{decision:chosen});
+ const ack=proposal().signatures[0];
+ // DynamoDB maps have no key order, including the nested elections and typed signature.
+ ack.decision={questions:'',packageId:'option',elections:chosen.elections.map(({optionId,choice})=>({choice,optionId}))};
+ ack.signature={text:'Test Signer',kind:'TYPED'};
+ await expect(sign(session,'BINDING_AUTHORIZATION',{decision:{...chosen,elections:[{optionId:'crime',choice:'DECLINE'},chosen.elections[1]]}})).rejects.toThrow(/acknowledgment/);
+ await expect(sign(session,'BINDING_AUTHORIZATION',{decision:{...chosen,questions:'Change the limit'}})).rejects.toThrow(/acknowledgment/);
+ await sign(session,'ACKNOWLEDGMENT',{decision:chosen});
+ expect(h.writePdf).toHaveBeenCalledTimes(1);
+ await sign(session,'BINDING_AUTHORIZATION',{decision:chosen});
+ expect(proposal().signatures.map((s:{intent:string})=>s.intent)).toEqual(['ACKNOWLEDGMENT','BINDING_AUTHORIZATION']);
+ expect(h.writePdf).toHaveBeenCalledTimes(2);
+});

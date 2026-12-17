@@ -214,7 +214,8 @@ export function CurrencyInput(props: FormattedInputProps) {
 /** Preserve carrier wording, percentages and bases for free-text limit and deductible fields. */
 export function currencyTerms(raw: string) {
   if (/^\s*\d+(?:\.\d+)?\s*$/.test(raw)) return dollarAmount(raw);
-  return raw.replace(/\$([\d,]+(?:\.\d+)?)/g, (_, value: string) => dollarAmount(value));
+  // Group bare amounts only. Preserve existing separators and adjacent punctuation verbatim.
+  return raw.replace(/\$(\d+(?:\.\d+)?)(?![\d,])/g, (_, value: string) => dollarAmount(value));
 }
 
 /** The carrier's original term remains intact for revision comparisons and evidence. */
