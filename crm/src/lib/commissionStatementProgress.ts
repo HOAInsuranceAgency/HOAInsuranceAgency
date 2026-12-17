@@ -1,5 +1,6 @@
 import type { IntakeRow, IntakeSettlement, StatementIntake } from '../../../shared/commissionIntake';
 import { batchPaidCents, sum, type CommissionOverview } from '../../../shared/commissions';
+import { receiptEarningId, type CommissionEarning } from '../../../shared/commissionExceptions';
 import { statementReceiptBalance } from '../../../shared/commissionDeposits';
 
 // Only explicit agency-only receipt decisions can take the standalone route.
@@ -55,6 +56,27 @@ export function statementRowCounts(rows: IntakeRow[]) {
   return active+(active===1?' transaction row':' transaction rows')+(excluded?' · '+excluded+' excluded':'');
 }
 
+// Only follow explicit replacement links. A separate bonus or recovery on
+// the same policy does not replace a receipt, even for the same employee.
+function currentShare(earnings: Map<string,CommissionEarning>, policyId:string, entryId:string,
+  producerId:string, id:string, allocationId?:string):CommissionEarning | undefined {
+  const visited=new Set<string>();
+  let previous:string | undefined;
+  while(!visited.has(id)) {
+    visited.add(id);
+    const row=earnings.get(id);
+    if(!row || row.policyId!==policyId || row.entryId!==entryId || row.producerId!==producerId) return;
+    if(!previous && allocationId) {
+      if(row.source!=='SHARED_RECEIPT' || row.allocationId!==allocationId) return;
+      if(row.status==='EXCLUDED' && !row.amountCents && !row.supersededBy) return row;
+    } else if(row.source!=='ADJUSTMENT' || row.originalEarningId!==previous) return;
+    if(row.status==='PAYABLE' && !row.supersededBy) return row;
+    if(row.status!=='SUPERSEDED' || !row.supersededBy) return;
+    previous=id;
+    id=row.supersededBy;
+  }
+}
+
 // Posting the carrier deposit does not prove that an employee was paid.
 // Require the entire statement and every linked earning, including splits.
 export function paidStatement(detail:{intake:StatementIntake;settlements:IntakeSettlement[]}, data:CommissionOverview) {
@@ -63,26 +85,33 @@ export function paidStatement(detail:{intake:StatementIntake;settlements:IntakeS
   if(intake.status==='VOID' || !statementProgress(intake,receipts).complete || !receipts.length ||
     receipts.some(s=>s.status!=='POSTED'||!s.statementIds.length)) return;
   const ids=new Set(receipts.flatMap(s=>s.statementIds));
-  const entries=data.policies.flatMap(p=>p.entries.filter(e=>ids.has(e.statementId)).map(e=>({policyId:p.id,entry:e})));
-  if(!entries.length || entries.some(({entry:e})=>e.kind!=='RECEIPT'||e.supersededBy||e.excludedByCase) ||
+  const entries=data.policies.flatMap(p=>p.entries.filter(e=>ids.has(e.statementId)).map(e=>({policy:p,entry:e})));
+  if(!entries.length || entries.some(({entry:e})=>e.kind!=='RECEIPT'||e.excludedByCase) ||
     sum(entries.map(({entry:e})=>e.agencyCents))!==intake.totalCents ||
     new Set(entries.map(({entry:e})=>e.statementId)).size!==ids.size) return;
   const batches=new Map(data.batches.map(b=>[b.id,b]));
+  const earnings=new Map((data.earnings??[]).map(e=>[e.id,e]));
   const dates=new Set<string>();
   let cents=0;
-  for(const {policyId,entry} of entries) {
+  for(const {policy,entry} of entries) {
     if(!entry.eligible) continue;
-    const earnings=entry.allocationId
-      ? (data.earnings??[]).filter(e=>e.policyId===policyId && e.entryId===entry.id && e.source==='SHARED_RECEIPT' && e.status==='PAYABLE')
-        .map(e=>({batchId:e.batchId,amount:e.amountCents,earningId:e.id}))
-      : [{batchId:entry.batchId,amount:entry.producerCents,earningId:undefined}];
-    if(!earnings.length) return;
-    for(const item of earnings) {
-      if(!item.amount) continue;
-      const batch=item.batchId && batches.get(item.batchId);
+    const policyId=policy.id;
+    const shares=entry.allocationId
+      ? policy.allocations?.find(a=>a.id===entry.allocationId)?.participants.map(({producerId})=>
+          ({producerId,id:receiptEarningId(policyId,entry.id,producerId)}))
+      : [{producerId:policy.producerId,id:entry.supersededBy}];
+    if(!shares?.length) return;
+    for(const {producerId,id} of shares) {
+      const row=id ? currentShare(earnings,policyId,entry.id,producerId,id,entry.allocationId) : undefined;
+      if(id && !row) return;
+      const amount=row ? row.amountCents : entry.producerCents;
+      if(!amount) continue;
+      const batchId=row ? row.batchId : entry.batchId;
+      const batch=batchId && batches.get(batchId);
       if(!batch || batch.status!=='PAID' || batchPaidCents(batch)!==batch.totalCents ||
-        !batch.lines.some(l=>l.policyId===policyId && l.entryId===entry.id && l.earningId===item.earningId && l.amountCents===item.amount)) return;
-      cents+=item.amount;
+        (row && batch.producerId!==producerId) ||
+        !batch.lines.some(l=>l.policyId===policyId && l.entryId===entry.id && l.earningId===row?.id && l.amountCents===amount)) return;
+      cents+=amount;
       if(batch.actualPaidOn) dates.add(batch.actualPaidOn);
     }
   }
