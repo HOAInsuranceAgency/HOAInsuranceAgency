@@ -589,3 +589,63 @@ it('keeps a held receipt out of the empty-run shortcut even with zero earnings',
   expect(screen.queryByText('Ready for approval')).toBeNull();
   expect(screen.queryByText('Review unused payroll')).toBeNull();
 });
+
+it('keeps qualifying choices when the cutoff changes and blocks a late selection until resolved',async()=>{
+  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):
+    op==='commissionRunReceiptChoices'?{choices:[receiptChoice('one'),{...receiptChoice('two'),receivedOn:'2026-11-17'}]}:{ok:true,id:'new-run'});
+  await renderWorkspace();await openHistory();
+  fireEvent.click(screen.getByRole('button',{name:'Create a run from selected receipts'}));
+  const one=await screen.findByRole('checkbox',{name:/Unpaid receipt one/});
+  const two=screen.getByRole('checkbox',{name:/Unpaid receipt two/});
+  fireEvent.click(one);fireEvent.click(two);
+  const cutoff=screen.getByLabelText('Receipts through');
+  const submit=screen.getByRole('button',{name:'Review payroll for selected receipts'});
+  fireEvent.change(cutoff,{target:{value:'2026-11-19'}});
+  expect(one).toBeChecked();expect(two).toBeChecked();expect(submit).toBeEnabled();
+  fireEvent.change(cutoff,{target:{value:'2026-11-10'}});
+  expect(one).toBeChecked();
+  expect(screen.getByRole('alert')).toHaveTextContent('1 selected receipt falls after the cutoff');
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Remove Unpaid receipt two'}));
+  fireEvent.click(submit);
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('createCommissionSourceRun',expect.objectContaining({cutoff:'2026-11-10',settlementIds:['one']})));
+});
+
+it.each([true,false])('scopes the payment response to its payroll and explains a retry (already recorded %s)',async alreadyRecorded=>{
+  approved();
+  w.payroll.cycles.push({...cycle(),id:'other',payDate:'2026-12-25'});
+  h.action.mockImplementation(async(op:string)=>op==='commissionRunWorkspace'?structuredClone(w):{ok:true,alreadyRecorded});
+  await renderWorkspace();await selectRun();
+  fireEvent.click(await screen.findByRole('button',{name:'Record employee payment'}));
+  fireEvent.click(screen.getByRole('button',{name:'Enter an external confirmation manually'}));
+  fireEvent.change(screen.getByLabelText('Actual payment date'),{target:{value:'2026-11-30'}});
+  fireEvent.change(screen.getByLabelText('Amount actually paid ($)'),{target:{value:'4.00'}});
+  fireEvent.change(screen.getByLabelText('Employee payment confirmation reference'),{target:{value:'Test partial'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm actual employee payment'}));
+  const confirmation=alreadyRecorded?'Payment already recorded. No additional payment was added.':'Employee payment recorded.';
+  expect(await screen.findByText(confirmation)).toBeVisible();
+  await selectRun('other');
+  await screen.findByText('December 2026 payroll');
+  expect(screen.queryByText(confirmation)).toBeNull();
+});
+
+it('reconciles carrier payments to the payroll basis and explains the penny on repeated receipts',async()=>{
+  const sample=w.preview!.calculations[0];
+  w.sources=[{intake:{id:'source',reference:'Test two lines',carrierName:'Example',totalCents:11910} as any,rows:[],
+    settlements:[{id:'s',reference:'Test receipt',totalCents:11910,status:'RECORDED',receivedOn:'2026-11-09',statementIds:[]} as any]}];
+  w.preview!.calculations=[
+    {...sample,entryId:'a',intakeId:'source',settlementId:'s',producerBps:1000,agencyCents:8405,amountCents:841},
+    {...sample,entryId:'b',intakeId:'source',settlementId:'s',producerBps:1000,agencyCents:3505,amountCents:350},
+    {...sample,entryId:'direct',policyId:'other',agencyCents:10000,amountCents:1600},
+  ];
+  Object.assign(w.preview!,{agencyCents:21910,totalCents:2791});
+  w.preview!.employees[0].amountCents=2791;
+  await renderWorkspace();
+  fireEvent.click(await screen.findByText('How these payroll totals add up'));
+  const totals=await screen.findByRole('table',{name:'Payroll totals by receipt'});
+  expect(totals).toHaveTextContent(/Test receipt.*\$119.10.*\$11.91/);
+  expect(totals).toHaveTextContent(/Other ledger entries.*\$100.00.*\$16.00/);
+  expect(totals).toHaveTextContent(/Totals.*\$119.10.*\$219.10.*\$27.91/);
+  expect(screen.getByText(/Cumulative rounding/).parentElement).toHaveTextContent('$8.41 + $3.50 = $11.91');
+  expect(screen.getByText(/Cumulative rounding/).parentElement).toHaveTextContent('separately would give $11.92');
+});

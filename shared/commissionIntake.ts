@@ -539,6 +539,7 @@ export function prepareIntakeRows(
   sheet: number,
   policies: CommissionPolicy[],
   carrierId: string,
+  headerOffset = 0,
 ): IntakeRow[] {
   if (table.length < 2 || table.length > INTAKE_ROW_LIMIT + 1)
     throw new Error("Import a header and up to 1,000 transaction rows.");
@@ -561,7 +562,8 @@ export function prepareIntakeRows(
       id: "import-" + sheet + "-" + (index + 2),
       version: 0,
       intakeId,
-      sourceRow: index + 2,
+      // Keep the import ID stable for remapping. Display the original worksheet row.
+      sourceRow: headerOffset + index + 2,
       ...readSourceDetails(columns, source),
       policyNumber: cell("policy"),
       effectiveDate: "",

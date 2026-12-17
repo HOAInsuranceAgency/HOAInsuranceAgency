@@ -19,6 +19,7 @@ export interface RunSource {
 }
 export interface RunCalculation {
   entryId?: string; earningId?: string; intakeId?: string; settlementId?: string;
+  revenueKind?: CommissionBatch['lines'][number]['revenueKind'];
   source?: 'SHARED_RECEIPT' | 'ADJUSTMENT'; explanation?: string; evidence?: string;
   policyId: string; policyNumber: string; accountName: string; reference: string;
   receivedOn: string; producerId: string; producerName: string;
@@ -212,4 +213,31 @@ export function runRoundingComparison(lines: RunCalculation[]) {
   const total=sum(lines.map(line=>line.amountCents));
   if(once===total) return;
   return {total,once,difference:total-once,producerBps,count:lines.length};
+}
+
+type RoundingLine=Pick<RunCalculation,'policyId'|'policyNumber'|'producerId'|'producerBps'|'source'|'revenueKind'|'shareBps'|'agencyCents'|'amountCents'|'entryId'>;
+
+// Explain an observed carry only when the saved group reconciles at its exact
+// policy rate. Leave the posted line values and payroll calculations unchanged.
+export function policyRounding(lines:RoundingLine[]) {
+  const groups=new Map<string,RoundingLine[]>();
+  for(const line of lines) {
+    if(line.source || line.shareBps!==undefined || !line.producerBps) continue;
+    const key=JSON.stringify([line.policyId,line.producerId,line.producerBps,line.revenueKind??'CARRIER_COMMISSION']);
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key)!.push(line);
+  }
+  return [...groups].flatMap(([key,rows])=>{
+    if(rows.length<2 || rows.some(r=>r.agencyCents<=0 || !r.entryId) ||
+      new Set(rows.map(r=>r.entryId)).size!==rows.length) return [];
+    const {producerBps,policyNumber}=rows[0];
+    const agency=sum(rows.map(r=>r.agencyCents));
+    const amounts=rows.map(r=>r.amountCents);
+    const total=sum(amounts);
+    const rounded=rows.map(r=>ratio(r.agencyCents,producerBps,10000));
+    const separate=sum(rounded);
+    if(total===separate || total!==ratio(agency,producerBps,10000) ||
+      rounded.some((amount,i)=>Math.abs(amount-amounts[i])>1)) return [];
+    return [{key,policyNumber,rate:producerBps/100,agency,total,amounts,separate}];
+  });
 }

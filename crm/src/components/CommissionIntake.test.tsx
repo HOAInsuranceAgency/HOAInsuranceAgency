@@ -1118,3 +1118,44 @@ it('suggests only a unique subset of reviewed transactions and waits for approva
     {rowId:'r0',amountCents:4306},{rowId:'r1',amountCents:13149}]})));
   expect(h.action.mock.calls.some(([op])=>op==='allocateIntakeSettlement')).toBe(false);
 });
+
+it('keeps two same-policy matches separate from bulk eligibility and numbers rows from the original CSV',async()=>{
+  const file={...intake,filename:'test.csv',rowCount:0,rowTotalCents:0,totalCents:11910};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,text:async()=>[
+    'Carrier,Example Mutual','Statement reference,TEST-01','Statement date,12/14/2026','Statement period,December 2026','Statement total,119.10',
+    'Policy,Transaction ID,Amount,Policy effective date','POL-1,TEST-A,84.05,01/01/2026','POL-1,TEST-B,35.05,01/01/2026','REPORT TOTALS,,119.10,'
+  ].join('\n')}));
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[file],settlements:[],templates:[]}:
+    op==='getStatementIntake'?{intake:file,rows:[],settlements:[]}:op==='file'?{url:'local-test'}:{draft:null});
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  const review=await screen.findByRole('region',{name:'Proposed statement review'});
+  expect(review).toHaveTextContent('2 policy matches');
+  expect(review).toHaveTextContent('0 ready for group review');
+  expect(review).toHaveTextContent('1 proposed exclusion');
+  expect(review).toHaveTextContent('2 rows left to review');
+  const table=within(screen.getByRole('table',{name:'Import preview'}));
+  expect(table.getAllByRole('row').slice(1).map(r=>within(r).getAllByRole('cell')[0].textContent)).toEqual(['7','8','9']);
+  fireEvent.click(within(review).getByRole('button',{name:'Confirm mapping & review'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({rows:[
+    expect.objectContaining({id:'import-5-2',sourceRow:7,reviewStatus:'PENDING'}),
+    expect.objectContaining({id:'import-5-3',sourceRow:8,reviewStatus:'PENDING'}),
+    expect.objectContaining({sourceRow:9,deleted:true})]})));
+});
+
+it('shows the paid commission on a completed statement without asking for another payroll review',async()=>{
+  const file={...intake,needsReview:0,postedCents:10000,completedRows:1};
+  const payment={id:'payment',intakeId:file.id,reference:'deposit',status:'POSTED',totalCents:10000,statementIds:['posted'],allocations:[],receivedOn:'2026-10-04'};
+  const policy=commissionPolicy();
+  const entry={id:'entry',statementId:'posted',kind:'RECEIPT',agencyCents:10000,eligible:true,producerCents:1600,batchId:'paid'};
+  const batch={id:'paid',status:'PAID',totalCents:1600,actualPaidOn:'2026-11-27',lines:[{entryId:'entry',policyId:policy.id,amountCents:1600}]};
+  h.action.mockImplementation(async op=>op==='intakeWorkspace'?{intakes:[file],settlements:[payment],templates:[]}:
+    op==='getStatementIntake'?{intake:file,rows:[{...row,postedCents:10000,reviewStatus:'ELIGIBLE'},{...row,id:'total',deleted:true}],settlements:[payment]}:{draft:null});
+  render(<CommissionWorkflowContext.Provider value={{target:{tab:'statements',intakeId:file.id},navigate:vi.fn()}}>
+    <CommissionIntake monthly data={{...data,policies:[{...policy,entries:[entry]}],batches:[batch]} as CommissionOverview}
+      refreshLedger={vi.fn()} renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>
+  </CommissionWorkflowContext.Provider>);
+  expect(await screen.findByText(/Payroll complete/)).toHaveTextContent('$16.00 paid');
+  expect(screen.getByText(/1 transaction row/)).toHaveTextContent('1 excluded');
+  expect(screen.queryByText(/Return to payroll to review/)).toBeNull();
+  expect(h.action.mock.calls.some(([op])=>op==='recordCommissionRunEvent')).toBe(false);
+});

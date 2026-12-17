@@ -13,7 +13,7 @@ export interface WorkspaceContracts {
   holdCommissionRunItem:Contract<{id:string;version:number;kind:RunHold['kind'];itemId:string;sourceVersion?:number;reason?:string;release?:boolean}>;
   resolvePayrollHold:Contract<{id:string;version:number;reportHash?:string;reason:string;confirmed:true;submissionDate?:string;submissionDateConfirmed?:boolean}>;
   createCommissionSourceRun:Contract<SourceRunInput&{confirmed:true},{id:string}>;
-  recordCommissionRunEvent:Contract<PayrollEventInput&{id:string;version:number;kind:'SUBMISSION'|'PAYMENT';confirmed:true}>;
+  recordCommissionRunEvent:Contract<PayrollEventInput&{id:string;version:number;kind:'SUBMISSION'|'PAYMENT';confirmed:true},{ok:true;alreadyRecorded?:boolean;recordedCount?:number;skippedCount?:number}>;
   reviewCommissionRowGroup:Contract<{carrierId:string;key:string;rowsToken:string;policyId:string;policyVersion:number;reviewStatus:string;note:string;evidence:string;confirmed:true}>;
   downloadPayrollCycle:Contract<{id:string;historicalConfirmed?:boolean},{files:{filename:string;content:string;contentType:string}[]}>;
 }

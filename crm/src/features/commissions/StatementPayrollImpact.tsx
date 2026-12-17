@@ -2,6 +2,7 @@ import type { StatementIntake } from '../../../../shared/commissionIntake';
 import { formatUsdCents as money } from '../../../../shared/money';
 import { runAgencyCents, statementCalculationLines, type CommissionRunPreview, type CommissionRunWorkspace } from '../../../../shared/commissionRun';
 import { displayPolicyNumber } from '../../lib/commissionPolicySearch';
+import { PolicyRounding } from './PayrollBreakdown';
 import { Button } from '../../components/ui/Button';
 import { Table } from '../../components/ui/Table';
 
@@ -44,6 +45,7 @@ export default function StatementPayrollImpact({intake,workspace,preview,baselin
       {prior!==undefined && prior!==earnings && <span>Change since review began <strong>{earnings>prior?'+':''}{money(earnings-prior)}</strong></span>}
     </div>
     {explanation && <p className={issue?'error-text':'small muted'}>{explanation}</p>}
+    <PolicyRounding lines={lines}/>
     {!!lines.length && <details>
       <summary>Calculation by line ({lines.length})</summary>
       <div className="commission-scroll"><Table className="commission-list-table" aria-label="Statement commission lines">
