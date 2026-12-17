@@ -928,3 +928,56 @@ it('replays the two-line staging payroll, duplicate $4 and remaining $7.91 witho
   expect(get('BATCH',run.batchIds[0]).payments).toHaveLength(2);
   expect(list('PAYROLL_DELIVERY')).toEqual([]);
 });
+
+it('keeps a split statement open until every corrected share has been paid',()=>{
+  historicalSource('shared');
+  const policy=get('POLICY','p'),entry=policy.entries[0];
+  const participants=[{producerId:'producer'},{producerId:'other'}];
+  seed('POLICY',{...policy,entries:[{...entry,allocationId:'split'}],allocations:[{id:'split',participants}]});
+  const status=()=>paidStatement({intake:get('STATEMENT_INTAKE','shared'),settlements:list('INTAKE_SETTLEMENT')},
+    {policies:list('POLICY'),batches:list('BATCH'),earnings:list('EARNING'),plans:[],statements:[],carriers:[]});
+  const original=(producerId:string)=>({id:receiptEarningId('p',entry.id,producerId),policyId:'p',entryId:entry.id,
+    producerId,allocationId:'split',source:'SHARED_RECEIPT',status:'PAYABLE',amountCents:800});
+  const first={...original('producer'),batchId:'first'};
+  const other={...original('other'),status:'SUPERSEDED',supersededBy:'adjustment:one'};
+  seed('EARNING',first);
+  seed('BATCH',{id:'first',producerId:'producer',status:'PAID',totalCents:800,actualPaidOn:'2026-11-20',
+    lines:[{entryId:entry.id,policyId:'p',earningId:first.id,amountCents:800}]});
+  expect(status()).toBeUndefined(); // Missing participant.
+  seed('EARNING',other);
+  expect(status()).toBeUndefined(); // Missing replacement.
+  const corrected={id:'adjustment:one',policyId:'p',entryId:entry.id,producerId:'other',
+    originalEarningId:other.id,source:'ADJUSTMENT',status:'PAYABLE',amountCents:600};
+  seed('EARNING',corrected);
+  expect(status()).toBeUndefined();
+  seed('EARNING',{...corrected,status:'SUPERSEDED',supersededBy:'adjustment:two'});
+  const finalShare={...corrected,id:'adjustment:two',originalEarningId:corrected.id,amountCents:700,batchId:'second'};
+  seed('EARNING',finalShare);
+  const batch={id:'second',producerId:'other',status:'PAID',totalCents:700,actualPaidOn:'2026-11-27',
+    lines:[{entryId:entry.id,policyId:'p',earningId:finalShare.id,amountCents:700}]};
+  seed('BATCH',{...batch,status:'APPROVED',paidCents:300});
+  expect(status()).toBeUndefined();
+  seed('BATCH',batch);
+  expect(status()).toEqual({cents:1500,dates:['2026-11-20','2026-11-27']});
+  seed('EARNING',{...finalShare,originalEarningId:'unrelated'});
+  expect(status()).toBeUndefined();
+  seed('EARNING',{...finalShare,status:'SUPERSEDED',supersededBy:corrected.id});
+  expect(status()).toBeUndefined();
+});
+
+it('tracks the replacement of a single unpaid receipt without counting an unrelated adjustment',()=>{
+  historicalSource('solo');
+  const policy=get('POLICY','p'),entry=policy.entries[0];
+  const replacement={id:'adjustment:solo',policyId:'p',entryId:entry.id,producerId:policy.producerId,
+    source:'ADJUSTMENT',status:'PAYABLE',amountCents:1200,batchId:'corrected'};
+  seed('POLICY',{...policy,entries:[{...entry,supersededBy:replacement.id}]});
+  const status=()=>paidStatement({intake:get('STATEMENT_INTAKE','solo'),settlements:list('INTAKE_SETTLEMENT')},
+    {policies:list('POLICY'),batches:list('BATCH'),earnings:list('EARNING'),plans:[],statements:[],carriers:[]});
+  seed('EARNING',{...replacement,id:'adjustment:unrelated',amountCents:400});
+  expect(status()).toBeUndefined();
+  seed('EARNING',replacement);
+  expect(status()).toBeUndefined();
+  seed('BATCH',{id:'corrected',producerId:policy.producerId,status:'PAID',totalCents:1200,actualPaidOn:'2026-11-27',
+    lines:[{entryId:entry.id,policyId:'p',earningId:replacement.id,amountCents:1200}]});
+  expect(status()).toEqual({cents:1200,dates:['2026-11-27']});
+});
