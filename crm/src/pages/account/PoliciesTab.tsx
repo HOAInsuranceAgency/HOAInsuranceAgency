@@ -3,6 +3,9 @@ import RecordTabStatus from "../../components/RecordTabStatus";
 import type {HandoffView} from '../../../../shared/policyHandoff';
 import PolicyHandoffs from '../../components/PolicyHandoff';
 import { useRef, useState } from "react";
+import { useIsOwner } from "../../lib/auth";
+import { usePolicyNumberRefresh } from "../../lib/policyNumberUpdates";
+import { displayPolicyNumber, carrierPolicyNumber } from "../../lib/commissionPolicySearch";
 import {
   client,
   fmtDate,
@@ -26,6 +29,7 @@ export function PoliciesTab({ accountId }: { accountId: string }) {
 }
 
 function AccountPolicies({ accountId }: { accountId: string }) {
+  const owner = useIsOwner();
   const [work,setWork]=useState<HandoffView[]>();
   const [handoffPolicyIds,setHandoffPolicyIds]=useState<string[]>([]);
   const [editing, setEditing] = useState<Policy | null>(null);
@@ -49,6 +53,8 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   // Identity-stable, so CoverageForm's `onSaved` no longer closes over a
   // fresh function every render.
   const refresh = policyRes.refetch;
+  usePolicyNumberRefresh(refresh);
+  const currentPolicy = policies.find(p=>p.id===editing?.id);
 
   // A separate resource keeps policy refreshes from re-reading the carriers.
   const carrierRes = useAsyncResource(
@@ -118,17 +124,22 @@ function AccountPolicies({ accountId }: { accountId: string }) {
       {policyRes.loaded && !policyRes.error && !policyRes.refreshError && <RecordTabStatus label="Policy work summary" metrics={[
         {label:'Recorded policies',value:policies.length},
         {label:'Marked active',value:policies.filter(p=>p.status==='ACTIVE').length},
-        {label:'Number not recorded',value:policies.filter(p=>!p.policyNumber?.trim()).length,attention:true},
+        {label:'Number not recorded',value:policies.filter(p=>!carrierPolicyNumber(p.policyNumber,p.id)).length,attention:true},
       ]}>{!policies.length ? 'Policies appear after binding is recorded. Review client authorization and carrier confirmation in Quotes.'
-        : policies.some(p=>!p.policyNumber?.trim()) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
+        : policies.some(p=>!carrierPolicyNumber(p.policyNumber,p.id)) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
         : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
-      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,p.policyNumber||'Policy number pending']))}/>
+      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,displayPolicyNumber(p.policyNumber,p.id)]))}/>
 
-      {editing && policies.some(p => p.id === editing.id) && (
+      {editing && currentPolicy && (
         <CoverageForm
           key={editing.id}
           kind="policy"
           managedPolicyNumber={handoffPolicyIds.includes(editing.id)}
+          linkedNumberEdit={owner && currentPolicy.commissionSnapshotId && !handoffPolicyIds.includes(editing.id) ? {
+            policy: currentPolicy, refresh,
+            saved: (policyNumber,updatedAt) => setPolicies(rows=>rows.map(row=>
+              row.id===editing.id ? {...row,policyNumber,updatedAt} : row)),
+          } : undefined}
           accountId={accountId}
           carriers={carriers}
           existing={editing}
@@ -183,7 +194,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
                       billing, and billing is now the account's Invoices tab —
                       what remained was a read-only restatement of this row.
                       Editing is the button at the end of it. */}
-                  <td>{p.policyNumber || "—"}</td>
+                  <td>{displayPolicyNumber(p.policyNumber,p.id)}</td>
                   <td className="small">{carrierName(p.carrierId)}</td>
                   <td className="small">{(p.lines ?? []).filter(Boolean).join(", ") || "—"}</td>
                   {/* Blank for anything bound before the field existed, which
@@ -199,7 +210,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
                   <td>{fmtDate(p.datePolicyBound?.slice(0, 10))}</td>
                   <td>
                     <select
-                      aria-label={`Status for policy ${p.policyNumber || p.id}`}
+                      aria-label={`Status for policy ${displayPolicyNumber(p.policyNumber,p.id)}`}
                       disabled={rowStatus[p.id]?.state === "saving" || policyRes.loading || Boolean(policyRes.error) || Boolean(editing)}
                       value={p.status}
                       onChange={(e) =>

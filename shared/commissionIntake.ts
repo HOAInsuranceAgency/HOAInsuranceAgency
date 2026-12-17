@@ -7,7 +7,10 @@ import {
   type CommissionPolicy,
   type CommissionStatement,
 } from "./commissions";
-import { importedMoney, type StatementImportMapping } from "./commissionImport";
+import { importedMoney, statementBusinessType, type StatementImportMapping } from "./commissionImport";
+
+import { formattedPolicy } from './commissionLinking';
+import { accountKey, checkStatementColumns, readSourceDetails, suggestInvoiceReferences, originalReference, travelersEvidence, validatedDetails, type SourceDetails } from "./commissionSource";
 
 export const INTAKE_ROW_LIMIT = 1000;
 export const INTAKE_EDIT_LIMIT = 20;
@@ -22,7 +25,11 @@ export interface StatementIntake {
   filename: string;
   fileHash: string;
   documentReceivedOn: string;
+  /** Follow-up only. This flag is never payment evidence or a payroll date. */
+  pendingBankActivity?: { at: string; by: string };
   statementDate?: string;
+  /** Period printed by the carrier. Independent from receipt dates and payroll scope. */
+  statementPeriod?: string;
   totalCents?: number;
   createdAt: string;
   createdBy: string;
@@ -36,6 +43,26 @@ export interface StatementIntake {
   completedRows: number;
   extractionJobId?: string;
 }
+export const exclusionReasons = {
+  layout: 'Header, footer or blank row',
+  total: 'Total or subtotal',
+  balance: 'Prior balance or year-to-date summary',
+  information: 'Informational only',
+  duplicate: 'Duplicate extraction',
+  other: 'Other',
+} as const;
+export type ExclusionCode = keyof typeof exclusionReasons;
+export type RowExclusion = {code: ExclusionCode; label: string; custom?: string};
+
+export function rowExclusion(code: ExclusionCode, custom?: string): RowExclusion {
+  if (typeof code !== 'string' || !Object.hasOwn(exclusionReasons, code))
+    throw new Error('Choose a reason for excluding this source row.');
+  return {
+    code, label: exclusionReasons[code],
+    ...(code === 'other' ? {custom: required(custom, 'a custom exclusion reason', 1000)} : {}),
+  };
+}
+
 export interface IntakeRow {
   id: string;
   version: number;
@@ -53,8 +80,15 @@ export interface IntakeRow {
   postedCents: number;
   /** Policy facts captured by the server when this row was explicitly reviewed. */
   reviewedPolicyFact?: string;
+  /** Explicit review of a carrier / CRM business type difference on this receipt only. */
+  businessTypeReview?: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  reviewEvidence?: string;
   deleted?: boolean;
+  exclusion?: RowExclusion;
   raw?: string[];
+  sourceDetails?: SourceDetails;
   importIssue?: string;
   /** Suggestion only; summaries remain included until a person explicitly excludes them. */
   summaryLabel?: string;
@@ -66,6 +100,10 @@ export interface IntakeAllocation {
 export interface IntakeSettlement {
   depositId?: string;
   bankReference?: string;
+  correction?: {
+    at: string; by: string; reason: string;
+    previous: Pick<IntakeSettlement,'id'|'version'|'reference'|'receivedOn'|'totalCents'|'settlementType'|'evidence'>;
+  };
   id: string;
   version: number;
   intakeId: string;
@@ -91,6 +129,16 @@ export interface IntakeSettlement {
   statementIds: string[];
   createdAt: string;
   createdBy: string;
+}
+export function settlementAmountIssue(type: string, cents: number) {
+  if (type !== 'NET_SETTLEMENT' && cents <= 0)
+    return 'Enter a positive deposit or retained commission. Use a net settlement for offsets.';
+}
+
+/** Only a direct payment which has not entered allocation or posting can be edited in place. */
+export function canCorrectReceipt(s: IntakeSettlement) {
+  return s.status==='RECORDED' && !s.depositId && !s.bankReference && !s.review &&
+    s.allocations?.length===0 && s.postedRows?.length===0 && s.statementIds?.length===0;
 }
 export interface CarrierImportTemplate {
   id: string;
@@ -119,17 +167,26 @@ export const intakeRowsKind = (id: string) => "INTAKE_ROWS#" + id;
 export const normalizePolicyNumber = (value: string) =>
   value.trim().toUpperCase();
 export function exactPolicyMatches(
-  row: Pick<IntakeRow, "policyNumber" | "effectiveDate">,
+  row: Pick<IntakeRow, "policyNumber" | "effectiveDate" | "sourceDetails">,
   carrierId: string,
   policies: CommissionPolicy[],
 ) {
-  return policies.filter(
+  if (!row.policyNumber.trim() || /^(?:bound-|policy number pending$)/i.test(row.policyNumber.trim())) return [];
+  const exact = policies.filter(
     (p) =>
-      p.carrierId === carrierId &&
+      p.policyNumber!==p.id && p.carrierId === carrierId &&
       normalizePolicyNumber(p.policyNumber) ===
         normalizePolicyNumber(row.policyNumber) &&
       (!row.effectiveDate || p.effectiveDate === row.effectiveDate),
   );
+  if (exact.length) {
+    const insured = accountKey(row.sourceDetails?.insured ?? "");
+    if (insured && exact.length===1 && accountKey(exact[0].accountName)!==insured &&
+        policies.some(p=>p.carrierId===carrierId && p.accountId!==exact[0].accountId && accountKey(p.accountName)===insured)) return [];
+    return exact;
+  }
+  const formatted = travelersEvidence(row, carrierId, policies)?.match ?? formattedPolicy(row,carrierId,policies);
+  return formatted ? [formatted] : [];
 }
 const optionalText = (value: unknown, label: string, max = 200) =>
   value === undefined || value === "" ? "" : required(value, label, max);
@@ -161,6 +218,8 @@ export function validateIntakeRow(
     reviewStatus: input.reviewStatus,
     note: optionalText(input.note, "review notes", 2000),
     postedCents: previous?.postedCents ?? 0,
+    ...(input.businessTypeReview && input.reviewStatus !== 'PENDING' && !input.deleted && input.transactionType === 'RECEIPT'
+      ? {businessTypeReview: required(input.businessTypeReview, 'the business type review', 2000)} : {}),
     ...(input.agencyCents !== undefined && input.agencyCents !== null
       ? {
           agencyCents: integer(
@@ -178,6 +237,8 @@ export function validateIntakeRow(
       ? { originalId: required(input.originalId, "the original receipt", 500) }
       : {}),
     ...(input.deleted ? { deleted: true } : {}),
+    ...(input.deleted && input.exclusion ? {exclusion:rowExclusion(input.exclusion.code, input.exclusion.custom)} : {}),
+    ...validatedDetails(previous?.sourceDetails ?? input.sourceDetails),
     ...(input.raw
       ? { raw: input.raw.slice(0, 5).map((v) => String(v).slice(0, 500)) }
       : {}),
@@ -188,28 +249,79 @@ export function validateIntakeRow(
       ? { importIssue: required(input.importIssue, "import review note", 500) }
       : {}),
   };
-  if (row.deleted && !row.note)
+  if (row.deleted && !row.note && !row.exclusion)
     throw new Error("Explain why this source row is excluded.");
   return row;
 }
-export function rowIssues(
+// The term may legitimately predate the assignment (for example, a later bind).
+// Such approvals belong to the reviewed receipt and must never change the plan.
+export function termBeforeAssignment(policy: CommissionPolicy) {
+  return !!policy.assignment?.from && policy.effectiveDate < policy.assignment.from;
+}
+export const earlyTermReason = 'Explain why this receipt is eligible despite the earlier policy start.';
+
+export const ownerWrittenReason = 'Owner-written business. No employee commission.';
+
+/** Only explicit carrier classifications count. Generic receipts imply no business type. */
+export function businessTypeConflict(row: IntakeRow, policy?: CommissionPolicy) {
+  if (!policy || row.deleted || row.transactionType !== 'RECEIPT' ||
+      (row.postedCents && row.postedCents === row.agencyCents)) return;
+  const source = statementBusinessType(row.raw?.[4]);
+  if (!source || source === policy.transaction) return;
+  const label = (kind: CommissionPolicy['transaction']) => kind === 'NEW' ? 'new business' : 'renewal';
+  const rate = policy.ownerWritten ? 'agency only' : policy.allocations?.length ? 'shared commission' : policy.producerBps / 100 + '%';
+  const message = 'The statement says ' + label(source) + '. The CRM lists ' + label(policy.transaction) + ' (' + rate + ').';
+  const key = JSON.stringify([row.intakeId, row.id, source, policy.id, policy.transaction, policy.producerId, policy.producerBps, row.reviewStatus]);
+  return {message, key};
+}
+
+/** These conflicts cannot be resolved with a generic exception note. */
+export function sourcePolicyConflict(row:IntakeRow, policy:CommissionPolicy, policies:CommissionPolicy[]) {
+  const number = normalizePolicyNumber(row.policyNumber);
+  const expected = normalizePolicyNumber(policy.policyNumber);
+  const insured = accountKey(row.sourceDetails?.insured ?? "");
+  if (insured && insured !== accountKey(policy.accountName)) {
+    const other = policies.find(p => p.carrierId === policy.carrierId && p.accountId !== policy.accountId && insured === accountKey(p.accountName));
+    if (other) return "The statement names "+other.accountName+" but the selected policy belongs to "+policy.accountName+". Check the insured and policy.";
+  }
+  if (!number || number === expected) return;
+  const other = policies.find(p=>p.carrierId===policy.carrierId && p.accountId!==policy.accountId &&
+    normalizePolicyNumber(p.policyNumber)===number);
+  if (other) return policy.accountName+' is matched to '+policy.policyNumber+'. '+row.policyNumber+' belongs to '+other.accountName+'. Check the policy number and account.';
+  if (number===normalizePolicyNumber(row.lineRef) || (expected && /[-_/]20\d{4}[-_/]/.test(number) && number.endsWith(expected)))
+    return 'This looks like a transaction reference. Check the policy number against '+policy.policyNumber+' and put the reference in its own field.';
+}
+
+export type ReviewField = 'reference' | 'amount' | 'match' | 'effective' | 'policy' | 'eligibility' | 'original' | 'note';
+export function rowProblems(
   row: IntakeRow,
   carrierId: string,
   policies: CommissionPolicy[],
   allRows: IntakeRow[] = [row],
-): string[] {
+): {field: ReviewField; message: string}[] {
   if (row.deleted) return [];
-  const problems: string[] = [];
-  if (!row.lineRef) problems.push("Missing transaction reference");
+  const problems: {field: ReviewField; message: string}[] = [];
+  const add = (field: ReviewField, message: string) => problems.push({field, message});
+  const policy = policies.find((p) => p.id === row.policyId);
+  const reference = accountKey(row.lineRef);
+  const insured = accountKey(row.sourceDetails?.insured ?? "");
+  const account = accountKey(policy?.accountName ?? "");
+  const entered = row.lineRef.trim().toLowerCase();
+  const original = originalReference(row)?.toLowerCase();
+  // Fixed-width remittances may truncate the insured's name in the middle of a word.
+  if (reference && (reference === insured || reference === account ||
+      (reference.length >= 20 && reference.includes(" ") && account.startsWith(reference))))
+    add('reference', "An insured name cannot identify a transaction. Use the carrier transaction ID or verify an invoice and policy reference.");
+  if (!row.lineRef.trim()) add('reference', "Missing transaction reference");
   else if (
-    allRows.some(
-      (r) =>
-        !r.deleted &&
-        r.id !== row.id &&
-        r.lineRef.toLowerCase() === row.lineRef.toLowerCase(),
-    )
+    allRows.some(r => {
+      if (r.deleted || r.id === row.id) return false;
+      const current = r.lineRef.trim().toLowerCase();
+      const source = originalReference(r)?.toLowerCase();
+      return current===entered || source===entered || (!!original && (current===original || source===original));
+    })
   )
-    problems.push("Duplicate transaction reference");
+    add('reference', "Duplicate transaction reference");
   if (
     row.agencyCents === undefined ||
     row.agencyCents === 0 ||
@@ -217,31 +329,43 @@ export function rowIssues(
       ? row.agencyCents > 0
       : row.agencyCents < 0)
   )
-    problems.push("Review agency amount and sign");
-  const policy = policies.find((p) => p.id === row.policyId);
+    add('amount', "Review agency amount and sign");
   if (!policy || policy.carrierId !== carrierId)
-    problems.push("Match a policy for this carrier");
+    add('match', "Match a policy for this carrier");
   else {
+    if (policy.ownerWritten && row.transactionType === 'RECEIPT' && !row.postedCents && row.reviewStatus === 'ELIGIBLE')
+      add('eligibility','This term is owner-written. Choose agency only or review the term designation.');
     if (row.effectiveDate && row.effectiveDate !== policy.effectiveDate)
-      problems.push("Policy term does not match");
-    if (
+      add('effective', "Policy term does not match. Source effective date "+row.effectiveDate+", CRM effective date "+policy.effectiveDate+". Check the policy start date on the statement.");
+    const difference = businessTypeConflict(row, policy);
+    if (difference && (row.businessTypeReview !== difference.key || !row.note.trim() || row.note.trim() === ownerWrittenReason))
+      add('note', difference.message + ' Check the policy term or confirm the CRM classification and explain why it applies to this receipt.');
+    const conflict = sourcePolicyConflict(row,policy,policies);
+    if (conflict) add('policy', conflict);
+    else if (
       normalizePolicyNumber(row.policyNumber) !==
         normalizePolicyNumber(policy.policyNumber) &&
-      !row.note
+      !exactPolicyMatches(row, carrierId, policies).some(match => match.id === policy.id) &&
+      (!row.note?.trim() || row.note.trim() === ownerWrittenReason)
     )
-      problems.push("Explain the source policy number difference");
+      add('policy', "Explain the source policy number difference");
   }
-  if (row.importIssue) problems.push("Extracted source values need review");
+  if (row.reviewStatus === "ELIGIBLE" && row.note?.startsWith(ownerWrittenReason))
+    add('eligibility', "Review the owner-written exception before making this receipt eligible.");
+  if (row.importIssue) add('policy', "Extracted source values need review");
   if (row.transactionType !== "RECEIPT" && !row.originalId)
-    problems.push("Link the original receipt or reversal");
+    add('original', "Link the original receipt or reversal");
   if (row.reviewStatus === "PENDING")
-    problems.push("Eligibility review required");
+    add('eligibility', "Eligibility review required");
   if (
     (row.reviewStatus === "INELIGIBLE" || row.transactionType !== "RECEIPT") &&
     !row.note
   )
-    problems.push("Explain this exception");
+    add('note', "Explain this exception");
   return problems;
+}
+export function rowIssues(row: IntakeRow, carrierId: string, policies: CommissionPolicy[], allRows: IntakeRow[] = [row]): string[] {
+  return rowProblems(row,carrierId,policies,allRows).map(problem=>problem.message);
 }
 export function intakeSummary(
   rows: IntakeRow[],
@@ -291,6 +415,8 @@ export function validateSettlementAllocations(
   allocations: IntakeAllocation[],
   policies: CommissionPolicy[],
 ) {
+  const amountIssue = settlementAmountIssue(settlement.settlementType, settlement.totalCents);
+  if (amountIssue) throw new Error(amountIssue);
   const active = rows.filter((r) => !r.deleted);
   if (
     !active.length ||
@@ -301,9 +427,12 @@ export function validateSettlementAllocations(
     throw new Error(
       "Complete the statement rows and reconcile their total to the original statement before posting.",
     );
+  if (Array.isArray(allocations)&&!allocations.length) {
+    if (active.some(row=>row.reviewStatus==='PENDING')) throw new Error("Choose employee eligibility for this receipt before allocating it.");
+    throw new Error("No reviewed rows are available. Check the policy matches and remaining receipt balance.");
+  }
   if (
     !Array.isArray(allocations) ||
-    !allocations.length ||
     allocations.length > INTAKE_ROW_LIMIT ||
     new Set(allocations.map((a) => a.rowId)).size !== allocations.length
   )
@@ -375,14 +504,21 @@ export function reuseImportMapping(
   }
   return result;
 }
+export function isDatedSummaryReference(label: string, value: string) {
+  if (!/^(agent|report) totals?$/i.test(label) || !/^\d{1,2}\/\d{1,2}\/(?:\d{2}|\d{4})$/.test(value)) return false;
+  try { importedPolicyDate(value); return true; } catch { return false; }
+}
+
 /** Recognize narrowly named financial summaries without guessing from a missing policy alone. */
 export function statementSummaryLabel(source: string[], mapping: StatementImportMapping): string | undefined {
-  const summary = /^(?:(?:grand\s+)?total(?:\s+comm(?:ission)?\.?\s+activity(?:\s+direct\s+bill)?|\s+commission(?:\s+due)?)?|sub[ -]?total|(?:year\s+to\s+date|ytd)\s+comm(?:ission)?\.?|(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+)?commission\s+payable)\s*:?$/i;
+  const summary = /^(?:(?:for\s+)?information(?:al)?\s+only|non[ -]transaction(?:\s+row)?|page\s+\d+\s+of\s+\d+|statement\s+footer|prior\s+balance|balance\s+forward|(?:agent|report)\s+totals?|(?:grand\s+)?total(?:\s+comm(?:ission)?\.?\s+activity(?:\s+direct\s+bill)?|\s+commission(?:\s+due)?)?|sub[ -]?total|(?:year\s+to\s+date|ytd)\s+comm(?:ission)?\.?|(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+)?commission\s+payable)\s*:?$/i;
   const label = source.map(cell => cell.trim().replace(/\s+/g, ' ')).find(cell => summary.test(cell));
-  if (!label) return;
+  if (!label || source[mapping.transaction]?.trim() && !summary.test(source[mapping.transaction].trim())) return;
   // A summary label in an insured name is not enough to exclude a transaction candidate.
   if ([mapping.policy, mapping.reference].some(index => {
     const value = source[index]?.trim().replace(/\s+/g, ' ');
+    // A GNY agent total can carry the statement date in the reference column.
+    if (index === mapping.reference && isDatedSummaryReference(label, value)) return false;
     return value && value !== label;
   })) return;
   return label.slice(0, 300);
@@ -393,6 +529,8 @@ export function importedPolicyDate(value: string): string {
   const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(text);
   return day(us ? `${us[3].length === 2 ? '20' : ''}${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}` : text);
 }
+// Explicit pending-only choice for documents with no reference column. Never persisted in a template.
+export const INDIVIDUAL_REFERENCE = -2;
 /** Preserve invalid source rows for correction; never silently drop money from an import. */
 export function prepareIntakeRows(
   table: string[][],
@@ -406,24 +544,25 @@ export function prepareIntakeRows(
     throw new Error("Import a header and up to 1,000 transaction rows.");
   const selected = Object.values(mapping).filter((i) => i >= 0);
   if (
-    ["policy", "reference", "amount"].some(
-      (k) => mapping[k as keyof StatementImportMapping] < 0,
-    ) ||
+    [mapping.policy,mapping.amount].some(i=>!Number.isInteger(i) || i<0) ||
+    (mapping.reference !== INDIVIDUAL_REFERENCE && (!Number.isInteger(mapping.reference) || mapping.reference<0)) ||
     new Set(selected).size !== selected.length ||
     selected.some((i) => !Number.isInteger(i) || i >= table[0].length)
   )
     throw new Error(
       "Map distinct policy, transaction reference, and agency commission columns.",
     );
-  return table.slice(1).flatMap((source, index) => {
+  const columns = checkStatementColumns(table[0], mapping);
+  const rows = table.slice(1).flatMap((source, index) => {
     if (!source.some((c) => c.trim())) return [];
     const cell = (key: keyof StatementImportMapping) =>
-      source[mapping[key]]?.trim() ?? "";
+      mapping[key] >= 0 ? source[mapping[key]]?.trim() ?? "" : "";
     const row: IntakeRow = {
       id: "import-" + sheet + "-" + (index + 2),
       version: 0,
       intakeId,
       sourceRow: index + 2,
+      ...readSourceDetails(columns, source),
       policyNumber: cell("policy"),
       effectiveDate: "",
       lineRef: cell("reference"),
@@ -457,12 +596,18 @@ export function prepareIntakeRows(
       row.transactionType = type;
     else if (
       mapping.transaction >= 0 &&
-      !["RECEIPT", "COMMISSION", "NEW", "NEW BUSINESS", "RENEWAL"].includes(type)
+      !["RECEIPT", "COMMISSION"].includes(type) && !statementBusinessType(type)
     )
       issues.push("Confirm the imported transaction type");
     const matches = exactPolicyMatches(row, carrierId, policies);
-    if (matches.length === 1 && !issues.length) row.policyId = matches[0].id;
+    if (matches.length === 1 && !issues.length && !sourcePolicyConflict(row, matches[0], policies)) row.policyId = matches[0].id;
     if (issues.length) row.importIssue = issues.join("; ");
     return [row];
   });
+  const candidates = suggestInvoiceReferences(rows);
+  for (const row of rows) {
+    const invoiceLine = candidates.get(row.id);
+    if (invoiceLine && row.sourceDetails) row.sourceDetails.invoiceLine = invoiceLine;
+  }
+  return rows;
 }

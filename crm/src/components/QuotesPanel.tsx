@@ -42,7 +42,7 @@ import { brokerFeeCents } from "../../../shared/brokerFees";
 import PolicyCharges from "./PolicyCharges";
 import { readCarrierPaymentPreview } from '../lib/commissions';
 import { COMMISSION_BASES } from '../../../shared/commissions';
-import { useIsAdmin } from '../lib/auth';
+import { useIsAdmin, useIsOwner } from '../lib/auth';
 
 /** Commission is baked into the premium — the $ figure is the agency's cut,
  * never an addition on top. */
@@ -488,6 +488,19 @@ function BindForm({
   const [premium, setPremium] = useState(quote.premium == null ? "" : String(quote.premium));
   const [agencyRate, setAgencyRate] = useState(quote.commissionPct == null ? "" : String(quote.commissionPct));
   const [confirmed, setConfirmed] = useState(false);
+  const isOwner=useIsOwner();
+  const [writerId,setWriterId]=useState('');
+  const [ownerWritten,setOwnerWritten]=useState(false);
+  const writers=useAsyncResource(async()=>{
+    if (!isOwner) return;
+    const [accounts,people]=await Promise.all([
+      communicationRequest('commercialTable',{accountIds:[account.id]}),
+      communicationRequest('team',{}),
+    ]);
+    const servicingId=accounts.items?.find(a=>a.accountId===account.id)?.salespersonId;
+    const team=(people.team??[]).filter(person=>person.enabled);
+    return {servicingId,team,assigned:team.find(p=>p.userId===servicingId)?.name};
+  },[account.id,isOwner]);
   /**
    * Reuse the fee quote's recorded answer; otherwise there is no default.
    * Bill type decides whether anyone here is supposed to collect
@@ -552,6 +565,8 @@ function BindForm({
     try {
       const result = await bindCommissionPolicy({
         quoteId: quote.id, terms: packageTerms(quote), premium, agencyRate, billType, policyNumber,
+        ...(isOwner && writers.data?.servicingId ? {expectedSalespersonId:writers.data.servicingId} : {}),
+        ...(isOwner && writerId ? {originalWriterId:writerId, ownerWritten} : {}),
         ...(ipfs ? { ipfsAgreementRef: ipfsAgreementRef.trim(), ipfsConfirmed: true } : {}),
         carrierTermsVersion: paymentPreview.data!.carrierTermsVersion,
         carrierArrangementId: paymentPreview.data!.payment?.id,
@@ -749,6 +764,20 @@ function BindForm({
               <Button variant="secondary" type="button"  disabled={saving || paymentPreview.loading} onClick={() => { setPaymentConfirmation(''); void paymentPreview.refetch(); }}>Refresh carrier payment terms</Button>
             </div>
           )}
+          {isOwner && <div className="field">
+            <label htmlFor="bind-original-writer">Original writer</label>
+            <Select id="bind-original-writer" disabled={saving || writers.loading} value={writerId} onChange={e=>{
+              setWriterId(e.target.value); setOwnerWritten(false); setConfirmed(false);
+            }}>
+              <option value="">Account salesperson{writers.data?.assigned ? ' · '+writers.data.assigned : ''}</option>
+              {writers.data?.team.map(p=><option value={p.userId} key={p.userId}>{p.name || p.email}</option>)}
+            </Select>
+            <span className="small muted">{writers.error ? 'Could not load other writers. Reopen to change the writer.' :
+              'Choose who wrote this term. The account salesperson keeps servicing and follow-up tasks.'}</span>
+            <label><Input type="checkbox" checked={ownerWritten} disabled={saving || !writerId}
+              onChange={e=>{setOwnerWritten(e.target.checked);setConfirmed(false);}}/> Owner-written · agency only, no employee commission</label>
+            {!writerId && <span className="small muted">For owner-written business, select the owner by name.</span>}
+          </div>}
           <label><Input type="checkbox" checked={confirmed} disabled={saving} onChange={e => setConfirmed(e.target.checked)} /> I confirmed the premium and any recorded commission percentage.</label>
           <div className="form-actions quote-flow-actions">
             <Button variant="primary"

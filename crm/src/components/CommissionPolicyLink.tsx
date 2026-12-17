@@ -7,7 +7,8 @@ CommissionOverview,
 } from "../../../shared/commissions";
 import { isAuthorizationError } from "../../../shared/authorizationError";
 import { client } from "../lib/client";
-import { policySearchTerms, searchPolicyPages } from "../lib/commissionPolicySearch";
+import { accountKey } from "../../../shared/commissionSource";
+import { policySearchTerms, searchPolicyPages, displayPolicyNumber, type PolicySourceContext } from "../lib/commissionPolicySearch";
 import { useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
 import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
 import { communicationRequest, type TeamEligibility } from "../lib/communications";
@@ -33,6 +34,7 @@ type Context = {
 };
 export default function CommissionPolicyLink({
   policyNumber,
+  sourceContext,
   carrierId,
   data,
   refresh,
@@ -41,6 +43,7 @@ export default function CommissionPolicyLink({
   denied,
 }: {
   policyNumber: string;
+  sourceContext?: PolicySourceContext;
   carrierId: string;
   data: CommissionOverview;
   refresh: () => Promise<void>;
@@ -48,21 +51,41 @@ export default function CommissionPolicyLink({
   renderAccountSetup: (id: string, saved: () => Promise<void>) => ReactNode;
   denied: (error: unknown) => void;
 }) {
+  const insured = sourceContext?.insured?.trim() ?? "";
+  const term = sourceContext?.effectiveDate;
+  const [accountQuery,setAccountQuery]=useState(insured || term || "");
+  const [refreshError,setRefreshError]=useState("");
+  const trackedMatches = data.policies.filter(p => p.carrierId === carrierId && accountKey(accountQuery).length >= 2 &&
+    accountKey(p.accountName+" "+p.effectiveDate+" "+displayPolicyNumber(p.policyNumber,p.id)).includes(accountKey(accountQuery)))
+    .sort((a,b)=>Number(b.effectiveDate===term)-Number(a.effectiveDate===term));
+  const accounts = new Map((data.accounts ?? []).map(a=>[a.id,a.name]));
+  for (const p of data.policies) accounts.set(p.accountId,p.accountName);
+  const accountIds = insured ? [...accounts].filter(([,name])=>accountKey(name)===accountKey(insured)).map(([id])=>id).sort() : [];
+  const knownAccount = accountIds.length===1 ? accountIds[0] : undefined;
   const [search, setSearch] = useState(policyNumber),
     [query, setQuery] = useState(policyNumber),
     [cursor, setCursor] = useState<string | undefined>(),
     [policyId, setPolicy] = useState("");
+  const linkedNumbers = JSON.stringify(data.policies.filter(p=>p.carrierId===carrierId)
+    .map(p=>[p.id,p.policyNumber]).sort(([a],[b])=>a.localeCompare(b)));
   const resource = useAsyncResource(
     async () => {
-      if (query.trim().length < 2) return { data: [], nextToken: null };
+      const useSource = query === policyNumber;
+      const filters = [
+        ...(query.trim().length>=2 ? policySearchTerms(query).map(value => ({policyNumber:{contains:value}})) : []),
+        ...(useSource && term ? [{effectiveDate:{eq:term}}] : []),
+        ...(useSource && knownAccount ? [{accountId:{eq:knownAccount}}] : []),
+      ];
+      if (!filters.length) return { data: [], nextToken: null };
       try {
         return await searchPolicyPages(nextToken => client.models.Policy.list({
           filter: {
             and: [
               { carrierId: { eq: carrierId } },
-              { or: policySearchTerms(query).map(term => ({ policyNumber: { contains: term } })) },
+              { or: filters },
             ],
           },
+          selectionSet: ["id","accountId","account.name","policyNumber","effectiveDate","expirationDate","commissionSnapshotId"],
           limit: 100,
           nextToken,
         }), cursor);
@@ -71,7 +94,7 @@ export default function CommissionPolicyLink({
         throw error;
       }
     },
-    [query, cursor, carrierId],
+    [query, cursor, carrierId, term, knownAccount, policyNumber, linkedNumbers],
     { clearDataOnError: () => true },
   );
   const context = useAsyncResource(
@@ -84,13 +107,8 @@ export default function CommissionPolicyLink({
   );
   return (
     <div className="intake-policy-link">
-      <p className="small muted">
-        Search CRM policies for this carrier. Existing account details and
-        policy terms are reused. Confirm the original producer; the current
-        assignment is a suggestion. Search also checks the core policy number when
-        the statement formats its prefix or suffix differently. Confirm the term
-        before choosing a result.
-      </p>
+      <p className="small muted">Check the insured, policy start and original producer before choosing a term.
+        {sourceContext && " The initial search includes this carrier’s matching numbers, account or start date. A different number starts a new search."}</p>
       <div className="intake-actions">
         <label className="field">
           Policy number search
@@ -109,14 +127,44 @@ export default function CommissionPolicyLink({
           Search CRM policies
         </Button>
       </div>
+      <details className="commission-account-search" open={!!(insured || term)}>
+        <summary>Find a tracked policy by account or term</summary>
+        <div className="intake-actions">
+          <label className="field">Account name or effective date
+            <Input value={accountQuery} onChange={e=>setAccountQuery(e.target.value)} placeholder="Account or YYYY-MM-DD"/>
+          </label>
+          <Button type="button" variant="link" onClick={async()=>{
+            setRefreshError("");
+            try { await refresh(); await resource.refetch(); }
+            catch(error) {
+              if (isAuthorizationError(error)) denied(error);
+              else setRefreshError("Could not refresh linked policies. Try again.");
+            }
+          }}>Refresh linked policies</Button>
+        </div>
+        {refreshError&&<p role="alert" className="error-text">{refreshError}</p>}
+        {accountQuery.trim().length>=2&&!trackedMatches.length&&<p>No tracked terms found for this search. Check CRM results below.</p>}
+        {trackedMatches.map(p=>{
+          const differentTerm = !!term && p.effectiveDate!==term;
+          const differentAccount = !!knownAccount && knownAccount!==p.accountId;
+          return <div className="commission-term-match" key={p.id}>
+            <div><strong>{p.accountName}</strong> · {p.effectiveDate} · {displayPolicyNumber(p.policyNumber,p.id)}
+              <div className="small muted">{p.producerName} · {p.producerBps/100}% · {p.agreement}</div>
+              {differentTerm && <div className="small error-text">This term starts on a different date. Check the statement start date of {term} first.</div>}
+              {differentAccount && <div className="small error-text">This policy belongs to another account. Verify the insured on the source row.</div>}
+            </div>
+            <Button type="button" disabled={differentTerm||differentAccount} onClick={()=>adopted(p.id)}>Match this term</Button>
+          </div>;
+        })}
+      </details>
       {resource.error && (
         <p className="error-text" role="alert">
-          {resource.error}
+          {resource.error} <Button type="button" onClick={()=>void resource.refetch()}>Retry policy search</Button>
         </p>
       )}
       {resource.loading && <p>Searching…</p>}
       <div className="commission-scroll">
-        <Table>
+        <Table aria-label="CRM policy results">
           <thead>
             <tr>
               <th>Policy</th>
@@ -125,32 +173,29 @@ export default function CommissionPolicyLink({
             </tr>
           </thead>
           <tbody>
-            {resource.data?.data.map((p) => (
-              <tr key={p.id}>
-                <td>{p.policyNumber}</td>
-                <td>
-                  {p.effectiveDate} – {p.expirationDate}
+            {!resource.loading && resource.data?.data.map((p) => {
+              const tracked = data.policies.find(t=>t.carrierId===carrierId && t.id===(p.commissionSnapshotId || p.id));
+              const account = p.account?.name || tracked?.accountName || accounts.get(p.accountId);
+              const reason = tracked && p.accountId && tracked.accountId!==p.accountId ? "The linked account differs. Check the policy before matching."
+                : p.commissionSnapshotId && !tracked ? "Already linked. Refresh linked policies to load tracking."
+                : knownAccount && p.accountId && p.accountId!==knownAccount ? "Different account. Check the insured on the statement."
+                : term && (p.effectiveDate || tracked?.effectiveDate) && (p.effectiveDate || tracked?.effectiveDate)!==term ? "Different start date. Check the source term before matching."
+                : "";
+              return <tr key={p.id}>
+                <td>{account && <div><strong>{account}</strong></div>}{displayPolicyNumber(p.policyNumber,p.id)}
+                  {p.policyNumber&&p.policyNumber!==query&&policySearchTerms(query).some(value=>value.length>=5&&p.policyNumber!.toUpperCase().includes(value.toUpperCase()))&&
+                    <div className="small muted">Core number found in a different format. Verify the account and effective date.</div>}
                 </td>
-                <td>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      const tracked = data.policies.find(
-                        (t) => t.id === p.commissionSnapshotId || t.id === p.id,
-                      );
-                      if (tracked) adopted(tracked.id);
-                      else setPolicy(p.id);
-                    }}
-                  >
-                    {data.policies.some(
-                      (t) => t.id === p.commissionSnapshotId || t.id === p.id,
-                    )
-                      ? "Use this policy"
-                      : "Complete commission tracking"}
-                  </Button>
+                <td>{p.effectiveDate} – {p.expirationDate}
+                  {tracked && <div className="small muted">{tracked.producerName} · {tracked.producerBps/100}%</div>}
                 </td>
-              </tr>
-            ))}
+                <td>{reason ? <span className="small muted">{reason}</span> :
+                  <Button type="button" variant="secondary" disabled={search!==query} onClick={()=>tracked ? adopted(tracked.id) : setPolicy(p.id)}>
+                    {tracked ? "Use this policy" : "Complete commission tracking"}
+                  </Button>}
+                </td>
+              </tr>;
+            })}
           </tbody>
         </Table>
       </div>
@@ -162,7 +207,7 @@ export default function CommissionPolicyLink({
           {resource.data.data.length ? "More matching policies" : "Continue searching more policies"}
         </Button>
       )}
-      {!resource.loading && resource.data && !resource.data.data.length && (
+      {!resource.loading && resource.data && !resource.data.data.length && !trackedMatches.length && (
         <p className="small muted">
           {resource.data.nextToken
             ? "Still searching this carrier's policies. Continue searching more policies; this is not a final no-match result."
@@ -171,7 +216,7 @@ export default function CommissionPolicyLink({
       )}
       {context.error && (
         <p className="error-text" role="alert">
-          {context.error}
+          {context.error} <Button type="button" onClick={()=>void context.refetch()}>Retry loading policy details</Button>
         </p>
       )}
       {policyId && context.loading && <p>Loading CRM policy details…</p>}

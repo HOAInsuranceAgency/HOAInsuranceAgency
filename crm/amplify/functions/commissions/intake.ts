@@ -1,4 +1,5 @@
 import { saveReviewRecords, readReviewCalculations, reviewedPolicyFactHash } from './settlement-review';
+import { termBeforeAssignment, earlyTermReason, canCorrectReceipt, settlementAmountIssue } from '../../../../shared/commissionIntake';
 import { policyFactKey } from '../../../../shared/commissionRun';
 import { condition } from './payroll';
 import { activeIntakeWork, activeSettlementWork, intakeSettlements, requireStatementIndexes } from './statement-reads';
@@ -27,6 +28,7 @@ import {
   INTAKE_ROW_LIMIT,
   intakeRowsKind,
   intakeSummary,
+  rowIssues,
   validateIntakeRow,
   validateSettlementAllocations,
   type StatementIntake,
@@ -40,6 +42,9 @@ import { statementPostingChanges, assertStatementPostingPlan } from "./posting";
 import * as store from "./store";
 import type { Event } from "./handler";
 import { bindDay } from "./account-history";
+import { checkedAliases, layoutKey } from '../../../../shared/commissionAutomation';
+import { checkStatementColumns } from '../../../../shared/commissionSource';
+import { checkReviewedReferences, settlementRefKey, transactionKeys } from './transaction-references';
 
 export const intakeOperations = new Set([
   "intakeWorkspace",
@@ -48,11 +53,14 @@ export const intakeOperations = new Set([
   "saveIntakeRows",
   "voidStatementIntake",
   "recordIntakeSettlement",
+  "correctIntakeSettlement",
+  "setIntakeBankPending",
   "voidIntakeSettlement",
   "allocateIntakeSettlement",
   "previewIntakeSettlement",
   "postIntakeSettlement",
   "saveCarrierImportTemplate",
+  "saveCarrierAliases",
   "extractIntakeDocument",
   "policyIntakeContext",
   "getIntakeWorkingDraft",
@@ -115,8 +123,7 @@ const open = (intake: StatementIntake) => {
   if (intake.status !== "OPEN")
     throw new Error("This statement is voided and remains in history.");
 };
-const settlementRefKey = (carrierId: string, ref: string) =>
-  hash(carrierId + "|" + ref.toLowerCase());
+
 
 export async function intakeAction(
   event: Event,
@@ -165,6 +172,7 @@ export async function intakeAction(
       accountName: account.name,
       classification: classification ?? null,
       suggestedProducerId: object(workflow?.data).salespersonId ?? "",
+      carrierId:policy.carrierId, commissionSnapshotId:policy.commissionSnapshotId,
       policyNumber: policy.policyNumber,
       effectiveDate: policy.effectiveDate ?? "",
       expirationDate: policy.expirationDate ?? "",
@@ -175,13 +183,17 @@ export async function intakeAction(
       transaction: quote ? (quote.renewalPolicyId ? "RENEWAL" : "NEW") : "",
     };
   }
+  if (operation === 'saveCarrierAliases') {
+    const id = required(input.carrierId, 'a carrier', 128);
+    const old = await store.get<{id:string;version:number}>('CARRIER_ALIASES',id);
+    version(input,old);
+    if (!await store.get('CARRIER',id)) throw new Error('Choose a configured carrier.');
+    const names = checkedAliases(input.names);
+    await store.commit([change('CARRIER_ALIASES',{id,names},old)],actor);
+    return {ok:true};
+  }
   if (operation === "saveCarrierImportTemplate") {
     const carrierId = required(input.carrierId, "a carrier", 128);
-    const old = await store.get<CarrierImportTemplate>(
-      "CARRIER_IMPORT_TEMPLATE",
-      carrierId,
-    );
-    version(input, old);
     if (!(await store.get("CARRIER", carrierId)))
       throw new Error("Choose a configured carrier.");
     if (
@@ -190,7 +202,18 @@ export async function intakeAction(
       input.headers.length > 64
     )
       throw new Error("Choose a statement table with headers.");
-    const headers = input.headers.map((h) => String(h).slice(0, 200));
+    const headers = input.headers.map(h=>{
+      if(typeof h!=='string'||h.length>200) throw new Error('Column headings must be text up to 200 characters.');
+      return h;
+    });
+    // Keep a carrier's existing single-format key on an exact match. New layouts
+    // are independent, versioned records, never overwrites of the last import.
+    const key = layoutKey(headers);
+    const legacy = await store.get<CarrierImportTemplate>('CARRIER_IMPORT_TEMPLATE',carrierId);
+    const id = legacy && layoutKey(legacy.headers)===key ? carrierId : 'layout-'+hash(JSON.stringify([carrierId,key]));
+    const old = id===carrierId ? legacy : await store.get<CarrierImportTemplate>('CARRIER_IMPORT_TEMPLATE',id);
+    if (old && (old.carrierId!==carrierId || layoutKey(old.headers)!==key)) throw new Error('Refresh the saved carrier formats.');
+    version(input, old);
     const raw = object(input.mapping);
     const mapping = {
       policy: integer(raw.policy, 0, headers.length - 1, "policy column"),
@@ -214,6 +237,7 @@ export async function intakeAction(
         "transaction column",
       ),
     };
+    checkStatementColumns(headers, mapping);
     const used = Object.values(mapping).filter((i) => i >= 0);
     if (new Set(used).size !== used.length)
       throw new Error("Map each field to a distinct column.");
@@ -221,7 +245,7 @@ export async function intakeAction(
       [
         change(
           "CARRIER_IMPORT_TEMPLATE",
-          { id: carrierId, carrierId, headers, mapping },
+          { id, carrierId, headers, mapping },
           old,
         ),
       ],
@@ -327,6 +351,8 @@ export async function intakeAction(
       filename:
         old?.filename ?? required(input.filename, "the source filename", 250),
       documentReceivedOn,
+      ...(input.statementPeriod !== undefined ? {statementPeriod: input.statementPeriod === '' ? undefined :
+        required(input.statementPeriod,'the printed statement period',100)} : {}),
       ...(input.statementDate
         ? { statementDate: day(input.statementDate) }
         : { statementDate: undefined }),
@@ -415,18 +441,18 @@ export async function intakeAction(
       const old = next.get(raw.id);
       version(raw as unknown as store.Data, old);
       if (
-        old &&
-        settlements.some(
-          (s) =>
-            s.status !== "VOID" &&
-            s.allocations.some((a) => a.rowId === old.id),
-        )
+        old && (old.postedCents || settlements.some(
+          (s) => s.status !== "VOID" && s.allocations.some((a) => a.rowId === old.id),
+        ))
       )
         throw new Error(
           "Allocated source rows are locked. Use a separate correction after posting.",
         );
       const row = validateIntakeRow(raw, intake.id, old);
-      if ((row.reviewStatus !== "PENDING" || !!row.deleted !== !!old?.deleted) && input.confirmed !== true)
+      // Preserve the imported source even when an edit only submits the corrected fields.
+      if (old?.raw) row.raw = old.raw;
+      if (old?.sourceRow !== undefined) row.sourceRow = old.sourceRow;
+      if ((row.reviewStatus !== "PENDING" || row.deleted || old?.deleted) && input.confirmed !== true)
         throw new Error(
           "Confirm the policy matches and eligibility decisions before saving reviewed rows.",
         );
@@ -450,7 +476,13 @@ export async function intakeAction(
         throw new Error("Choose a tracked policy for this carrier.");
       const policy = policies.find(p => p.id === row.policyId);
       if (row.reviewStatus !== "PENDING" && !row.deleted && policy) {
+        if (input.reviewVersions !== undefined &&
+            (input.reviewVersions as Record<string,number> | null)?.[policy.id] !== policy.version)
+          throw new Error('Policy terms changed. Reopen the statement to review the current matches and rates.');
+        if (row.transactionType==='RECEIPT' && row.reviewStatus==='ELIGIBLE' && termBeforeAssignment(policy) && !row.note.trim())
+          throw new Error(earlyTermReason);
         row.reviewedPolicyFact = policyFactKey(policy);
+        row.reviewEvidence = intake.reference;
         reviewedPolicies.set(policy.id, policy);
       }
       next.set(row.id, row);
@@ -459,7 +491,7 @@ export async function intakeAction(
           intakeRowsKind(intake.id),
           {
             ...row,
-            ...(row.reviewStatus !== "PENDING"
+            ...(row.reviewStatus !== "PENDING" || row.deleted || old?.deleted
               ? { reviewedAt: new Date().toISOString(), reviewedBy: actor }
               : {}),
           },
@@ -469,6 +501,14 @@ export async function intakeAction(
     }
     if (next.size > INTAKE_ROW_LIMIT)
       throw new Error("A statement supports up to 1,000 source rows.");
+    // Keep drafts recoverable. Enforce the original posting checks again at settlement.
+    const finalRows = [...next.values()];
+    const reviewed = finalRows.filter(r=>touched.has(r.id) && !r.deleted && r.reviewStatus!=='PENDING');
+    for (const row of reviewed) {
+      const issues = rowIssues(row,intake.carrierId,policies,finalRows);
+      if (issues.length) throw new Error((row.policyNumber||'Row '+(row.sourceRow??row.id))+' · '+issues.join(' '));
+    }
+    await checkReviewedReferences(intake.carrierId, reviewed);
     changes.push(
       change(
         "STATEMENT_INTAKE",
@@ -509,10 +549,32 @@ export async function intakeAction(
     );
     return { ok: true };
   }
-  if (operation === "recordIntakeSettlement") {
+  if (operation === "setIntakeBankPending") {
+    version(input,intake);
+    if (typeof input.pending!=='boolean') throw new Error('Choose a follow-up status.');
+    if ((await intakeSettlements(intake.id)).some(s=>s.status!=='VOID') || intake.postedCents)
+      throw new Error('A payment already exists. Review the saved receipt and its remaining balance.');
+    await store.commit([change("STATEMENT_INTAKE",{
+      ...intake,pendingBankActivity:input.pending ? {at:new Date().toISOString(),by:actor} : undefined,
+    },intake)],actor);
+    return {ok:true};
+  }
+  if (operation === "recordIntakeSettlement" || operation === "correctIntakeSettlement") {
     version(input, intake);
     // Fence approval before discovering cycles; a concurrent approval must force a retry.
     const receiptReconciliation = await reconciliationChange();
+    let previous: IntakeSettlement | undefined;
+    let correction: IntakeSettlement['correction'];
+    if (operation === "correctIntakeSettlement") {
+      previous = await store.get<IntakeSettlement>("INTAKE_SETTLEMENT",required(input.settlementId,"the saved payment"));
+      if (!previous || previous.intakeId!==intake.id || previous.carrierId!==intake.carrierId || input.settlementVersion!==previous.version)
+        throw new Error("The saved payment changed. Reopen the statement and check the latest payment.");
+      if (input.depositId || !canCorrectReceipt(previous))
+        throw new Error("Only direct, unallocated payments can be corrected here. Review linked deposits or posting history separately.");
+      const {id,version,reference,receivedOn,totalCents,settlementType,evidence} = previous;
+      correction = {at:new Date().toISOString(),by:actor,reason:required(input.reason,"the reason for correcting this payment",1000),
+        previous:{id,version,reference,receivedOn,totalCents,settlementType,evidence}};
+    }
     const deposit = input.depositId ? await store.get<CommissionDeposit>('COMMISSION_DEPOSIT', required(input.depositId, 'a saved deposit', 128)) : undefined;
     if (input.depositId) {
       if (!deposit || deposit.status !== 'AWAITING_REMITTANCE' || input.depositVersion !== deposit.version) throw new Error('This deposit changed. Refresh and review it again.');
@@ -530,8 +592,9 @@ export async function intakeAction(
       200,
     );
     const id = settlementRefKey(intake.carrierId, reference);
-    const existing = await store.get<IntakeSettlement>("INTAKE_SETTLEMENT", id);
-    if (existing)
+    const sameReference = previous?.id===id;
+    const existing = sameReference ? previous : await store.get<IntakeSettlement>("INTAKE_SETTLEMENT", id);
+    if (existing && !sameReference)
       throw new Error(
         "This settlement reference is already recorded. Open the existing settlement.",
       );
@@ -550,8 +613,9 @@ export async function intakeAction(
       throw new Error("Choose the settlement type.");
     const settlement: IntakeSettlement = {
       ...(deposit ? {depositId:deposit.id} : {}),
+      ...(correction ? {correction} : {}),
       id,
-      version: 0,
+      version: sameReference ? previous!.version : 0,
       intakeId: intake.id,
       carrierId: intake.carrierId,
       reference,
@@ -573,21 +637,34 @@ export async function intakeAction(
       allocations: [],
       postedRows: [],
       statementIds: [],
-      createdAt: new Date().toISOString(),
-      createdBy: actor,
+      createdAt: sameReference ? previous!.createdAt : new Date().toISOString(),
+      createdBy: sameReference ? previous!.createdBy : actor,
     };
+    if (previous && previous.reference===settlement.reference && previous.receivedOn===settlement.receivedOn &&
+        previous.totalCents===settlement.totalCents && previous.settlementType===settlement.settlementType && previous.evidence===settlement.evidence)
+      throw new Error("Change the payment details before saving a correction.");
+    const amountIssue = settlementAmountIssue(settlement.settlementType, settlement.totalCents);
+    if (amountIssue) throw new Error(amountIssue);
+    // A changed reference reserves a new key and voids its predecessor atomically.
+    // Keep the old reference reserved to prevent re-importing the incorrect payment.
+    const claim = sameReference ? await store.get<store.Data>("SETTLEMENT",id) : undefined;
+    if (sameReference && (!claim || claim.intakeId!==intake.id || claim.intakeSettlementId!==id || claim.amount!==previous!.totalCents))
+      throw new Error("The payment reference could not be verified. Check the original receipt before correcting it.");
     await store.commit(
       [
         ...(deposit ? [change("COMMISSION_DEPOSIT", {...deposit,status:"LINKED",intakeId:intake.id,settlementId:id},deposit)] : []),
-        change("INTAKE_SETTLEMENT", settlement),
+        ...(previous && !sameReference ? [change("INTAKE_SETTLEMENT",{
+          ...previous,status:"VOID",voidReason:correction!.reason,
+        },previous)] : []),
+        change("INTAKE_SETTLEMENT", settlement, sameReference ? previous : undefined),
         ...(await holdReceiptPayroll(settlement.receivedOn)),
         change("SETTLEMENT", {
           id,
           intakeId: intake.id,
           intakeSettlementId: id,
           amount: settlement.totalCents,
-        }),
-        change("STATEMENT_INTAKE", intake, intake),
+        },claim),
+        change("STATEMENT_INTAKE", {...intake,pendingBankActivity:undefined}, intake),
         receiptReconciliation,
       ],
       actor,
@@ -680,25 +757,26 @@ export async function intakeAction(
     const guards: store.Transaction = [];
     for (const a of batch) {
       const row = rows.find((r) => r.id === a.rowId)!;
-      const key = settlementRefKey(intake.carrierId, row.lineRef);
-      const claim = await store.get<{
-        id: string;
-        intakeId: string;
-        rowId: string;
-      }>("INTAKE_TRANSACTION", key);
-      if (claim && (claim.intakeId !== intake.id || claim.rowId !== row.id))
-        throw new Error(
-          "A carrier transaction is already associated with another source row.",
-        );
-      if (!claim)
-        changes.push(
-          change("INTAKE_TRANSACTION", {
-            id: key,
-            intakeId: intake.id,
-            rowId: row.id,
-          }),
-        );
-      guards.push(absent("CARRIER_TRANSACTION", key));
+      for (const key of transactionKeys(intake.carrierId, row)) {
+        const claim = await store.get<{
+          id: string;
+          intakeId: string;
+          rowId: string;
+        }>("INTAKE_TRANSACTION", key);
+        if (claim && (claim.intakeId !== intake.id || claim.rowId !== row.id))
+          throw new Error(
+            "A carrier transaction is already associated with another source row.",
+          );
+        if (!claim)
+          changes.push(
+            change("INTAKE_TRANSACTION", {
+              id: key,
+              intakeId: intake.id,
+              rowId: row.id,
+            }),
+          );
+        guards.push(absent("CARRIER_TRANSACTION", key));
+      }
       changes.push(
         change(
           intakeRowsKind(intake.id),
@@ -849,13 +927,10 @@ export async function intakeAction(
       policies,
       await policyReceiptEarnings(reviewedPolicies),
     );
-    const sourceKeys = allocations.map((a) => ({
-      rowId: a.rowId,
-      id: settlementRefKey(
-        intake.carrierId,
-        rows.find((r) => r.id === a.rowId)!.lineRef,
-      ),
-    }));
+    const sourceKeys = allocations.flatMap(a =>
+      transactionKeys(intake.carrierId, rows.find(r => r.id === a.rowId)!).map(id => ({rowId: a.rowId, id})));
+    if (new Set(sourceKeys.map(k=>k.id)).size !== sourceKeys.length)
+      throw new Error("Multiple lines identify the same carrier transaction. Review these references before posting.");
     const [claims, legacy] = await Promise.all([
       store.getMany<{ id: string; intakeId: string; rowId: string }>(
         sourceKeys.map((k) => ({ kind: "INTAKE_TRANSACTION", id: k.id })),

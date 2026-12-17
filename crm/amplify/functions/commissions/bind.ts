@@ -24,7 +24,7 @@ import {
 } from '../../../../shared/quotePackages';
 import { authorizedQuoteTerms } from '../../../../shared/quoteAuthorization';
 import {
-  selectCommissionTerms,
+  selectCommissionTerms, ownerTerms,
   selectCarrierPaymentTerms,
   type CommissionAccount,
   day,
@@ -41,7 +41,7 @@ import type { Event } from './handler';
 
 /** Financial snapshot, policy, quote status and client conversion share one
  * transaction. Retrying the same quote returns its original policy. */
-export async function bindPolicy(event: Event, input: Data) {
+export async function bindPolicy(event: Event, input: Data, isOwner = false) {
   const access = new AccountAccess(event.identity, undefined, event.request),
     quoteId = required(input.quoteId, 'a quote');
   const quote = await access.requireRecord('Quote', quoteId),
@@ -114,7 +114,18 @@ export async function bindPolicy(event: Event, input: Data) {
     throw new Error('Record valid policy dates and coverage lines.');
   const workflow = await access.get('Communication', `workflow:${accountId}`),
     commercial = await access.get('Communication', `commercial:${accountId}`);
-  const producerId = required(object(workflow?.data).salespersonId, 'an assigned producer');
+  const servicingId = required(object(workflow?.data).salespersonId, 'an assigned producer');
+  if (input.expectedSalespersonId !== undefined && input.expectedSalespersonId !== servicingId)
+    throw new Error('The account salesperson changed. Reopen binding to verify the original writer.');
+  const producerId = input.originalWriterId === undefined ? servicingId : required(input.originalWriterId, 'the original writer', 128);
+  const ownerWritten = input.ownerWritten === true;
+  if ((producerId !== servicingId || ownerWritten) && !isOwner)
+    throw new Error('Only an Owner can override the original writer or designate owner-written business.');
+  if (ownerWritten && !input.originalWriterId) throw new Error('Choose the owner who wrote this term.');
+  const writer = producerId !== servicingId || ownerWritten
+    ? await getCommunication<{userId:string; name:string; enabled:boolean}>('eligibility:'+producerId) : undefined;
+  if ((producerId !== servicingId || ownerWritten) && (!writer?.data.enabled || writer.data.userId !== producerId))
+    throw new Error('Choose an active original writer.');
   const commercialPlan = commercial?.data as CommercialPlan | undefined;
   const transaction = quote.renewalPolicyId ? 'RENEWAL' : 'NEW';
   if (!verifiedBinding && commercialPlan?.selectedOptionId && transaction === 'NEW') {
@@ -127,7 +138,7 @@ export async function bindPolicy(event: Event, input: Data) {
   }
   const plan = await get<CommissionPlan>('PLAN', producerId),
     carrierTerms = await get<CarrierCommissionTerms>('CARRIER', carrierId);
-  if (!plan) setupIssues.push('Assign the original producer commission agreement.');
+  if (!plan && !ownerWritten) setupIssues.push('Assign the original producer commission agreement.');
   if (!carrierTerms) setupIssues.push('Configure the carrier commission payment terms.');
   const at = new Date().toISOString(), today = agencyDay(at);
   let selectedCarrierTerms: CarrierCommissionTerms | undefined;
@@ -177,7 +188,10 @@ export async function bindPolicy(event: Event, input: Data) {
   let historyValid = true;
   try { accountFirstBoundOn = firstBindDate(commissionAccount,today,hasPolicies,earliestKnown); }
   catch(error){ historyValid=false;setupIssues.push((error as Error).message); }
-  if (plan) {try {selectedTerms=selectCommissionTerms(plan,commissionAccount,rateDate,transaction,accountFirstBoundOn);} catch(error){setupIssues.push((error as Error).message);}}
+  try {
+    if (ownerWritten) selectedTerms=ownerTerms(commissionAccount,rateDate);
+    else if (plan) selectedTerms=selectCommissionTerms(plan,commissionAccount,rateDate,transaction,accountFirstBoundOn);
+  } catch(error) { setupIssues.push((error as Error).message); }
   const firstBinding = commissionAccount?.neverBound === true && historyValid;
   const setupPending = setupIssues.length > 0;
   const fields = [
@@ -240,7 +254,10 @@ export async function bindPolicy(event: Event, input: Data) {
     carrierId,
     carrierName: carrierTerms?.name,
     producerId,
-    producerName: plan?.name,
+    producerName: writer?.data.name || plan?.name,
+    originalWriter: {id:producerId, name:writer?.data.name || plan?.name || producerId,
+      servicingId, recordedBy:access.actor, recordedAt:at},
+    ...(ownerWritten ? {ownerWritten:{by:access.actor,at,reason:'Confirmed owner-written at binding.'}} : {}),
     boundAt: at,
     effectiveDate,
     expirationDate,
@@ -254,12 +271,12 @@ export async function bindPolicy(event: Event, input: Data) {
     } : {}),
     brokerFeeCents: brokerFeeCents(quote.brokerFee as number|undefined),
     ...selectedTerms,
-    planVersion: plan?.version,
+    planVersion: ownerWritten ? 0 : plan?.version,
     carrierTerms: carrierSnapshotTerms,
     entries: [],
   };
   const billingGuard = bindBillingConditions(quote);
-  const handoff=await newPolicyHandoff(accountId,policyId,quoteId,producerId,at,setupPending);
+  const handoff=await newPolicyHandoff(accountId,policyId,quoteId,servicingId,at,setupPending);
   const guards: Transaction = [
     ...handoff.writes,
     ...(verifiedBinding?.checks.filter(g => !(g.ConditionCheck?.TableName === tableName('Quote') && g.ConditionCheck.Key?.id === quoteId)) ?? []),
@@ -307,6 +324,8 @@ export async function bindPolicy(event: Event, input: Data) {
       },
     },
     activeTeamUserCheck(producerId),
+    ...(producerId !== servicingId ? [activeTeamUserCheck(servicingId)] : []),
+    ...(writer ? [checkCommunication(writer)] : []),
   ];
   if (!firstBinding)
     guards.push({

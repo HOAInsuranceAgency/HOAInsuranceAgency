@@ -1,5 +1,6 @@
 import { payrollSourceLabel, payrollRevenueKind } from '../../../../shared/commissionPayroll';
 import { useState } from 'react';
+import { carrierPolicyNumber, displayPolicyNumber } from '../../lib/commissionPolicySearch';
 import {
 ACCOUNT_COMMISSION_CLASSES,
 batchPaidCents,
@@ -15,6 +16,7 @@ type CommissionOverview,
 type CommissionPolicy,
 type CommissionReconciliationBalances
 } from '../../../../shared/commissions';
+import { CommissionTermWriter } from '../../components/CommissionTermWriter';
 import CommissionPanel from '../../components/CommissionPanel';
 import { ReportDownload } from '../../components/ReportDownload';
 import { Button } from '../../components/ui/Button';
@@ -40,18 +42,31 @@ export function Ledger({
   const { target, navigate } = useCommissionWorkflow();
   const [search, setSearch] = useState('');
   const [earningsPage, setEarningsPage] = useState(0);
-  const displayed = data.policies.filter(p => (!target.policyId || p.id === target.policyId) && (p.policyNumber + ' ' + p.accountName + ' ' + p.producerName + ' ' + p.entries.map(e => e.lineRef + ' ' + commissionRevenueLabel(e.revenueKind)).join(' ')).toLowerCase().includes(search.toLowerCase()));
+  const needle = target.policyId ? '' : search.trim().toLowerCase();
+  const directory = !target.policyId && data.policies.length>1;
+  const [directoryPage,setDirectoryPage] = useState(0);
+  const displayed = data.policies.filter(p => target.policyId ? p.id===target.policyId :
+    [displayPolicyNumber(p.policyNumber,p.id),p.accountName,p.carrierName,p.producerName,p.effectiveDate,p.expirationDate,
+      ...p.entries.flatMap(e=>[e.lineRef,commissionRevenueLabel(e.revenueKind)])].join(' ').toLowerCase().includes(needle));
+  const pages = Math.max(1,Math.ceil(displayed.length/25));
+  const currentPage = Math.min(directoryPage,pages-1);
+  const visiblePolicies = displayed.slice(currentPage*25,(currentPage+1)*25);
+  const matchingIds = new Set(displayed.map(p=>p.id));
   const totals = data.policies.map(policyTotals),
     recoveries = data.policies.map((p) => recoveryBalances(p, data.batches)),
     paid = sum(data.batches.map(batchPaidCents));
   const earningRows = data.earnings ?? [];
-  const filteredEarnings = earningRows.filter(e => (!target.policyId || e.policyId === target.policyId) && [e.producerName,e.policyNumber,e.accountName,e.entryId,payrollSourceLabel(e)].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const filteredEarnings = earningRows.filter(e => target.policyId ? e.policyId===target.policyId : matchingIds.has(e.policyId) ||
+    [e.producerName,displayPolicyNumber(e.policyNumber,e.policyId),e.accountName,e.entryId,payrollSourceLabel(e)].join(' ').toLowerCase().includes(needle));
   const pageCount = Math.max(1, Math.ceil(filteredEarnings.length / 50));
   const page = Math.min(earningsPage, pageCount - 1);
   const visibleEarnings = filteredEarnings.slice(page * 50, (page + 1) * 50);
   const earned = sum([...totals.map((t) => t.earned), ...earningRows.filter(e=>e.status==='PAYABLE').map(e=>e.amountCents)]);
   return (
     <>
+      <section className="card commission-ledger-summary">
+      <div className="commission-section-heading"><div><h2>{owner?'Posted ledger totals':'My ledger totals'}</h2>
+        <p>Totals and downloads cover all posted records you can access. Search filters the lists below.</p></div></div>
       <div className="stat-row">
         {[
           ['Agency received', sum(totals.map((t) => t.receivedAgency))],
@@ -61,7 +76,7 @@ export function Ledger({
           ['Proposed paid recoveries', sum([...recoveries.map((t) => t.paidRecovery),...earningRows.filter(e=>e.source==='ADJUSTMENT'&&e.status==='REVIEW'&&e.amountCents<0).map(e=>-e.amountCents)])],
           ['Unpaid adjustments to review', sum(recoveries.map((t) => t.unpaidAdjustment))],
           ['Partially paid adjustments to review', sum(recoveries.map(t => t.partialAdjustment ?? 0))],
-        ].map(([label, value]) => (
+        ].filter(([,value],index)=>index<4 || !!value).map(([label, value]) => (
           <div className="stat" key={label}>
             <span className="l">{label}</span>
             <strong>{money(Number(value))}</strong>
@@ -71,7 +86,7 @@ export function Ledger({
       <p className="muted small">
         Proposed adjustments are shown separately and do not reduce payroll.{' '}
         {owner
-          ? 'Recovery collection is not enabled; review the agreement and permitted recovery method first.'
+          ? 'Recovery collection is disabled. Review the agreement and permitted recovery method first.'
           : 'Contact the Owner to review or dispute a statement line.'}
       </p>
       <ReportDownload
@@ -108,7 +123,7 @@ export function Ledger({
                 p.entries.map((e) => [
                   p.producerName,
                   p.accountName,
-                  p.policyNumber,
+                  displayPolicyNumber(p.policyNumber,p.id),
                   e.receivedOn,
                   e.kind + (e.allocationId ? ' · shared allocation' : '') + (e.supersededBy ? ' · corrected' : '') + (e.excludedByCase ? ' · excluded' : ''),
                   commissionRevenueLabel(e.revenueKind),
@@ -123,7 +138,7 @@ export function Ledger({
             {
               title: 'Employee earnings allocations (agency cash is recorded above)',
               columns: ['Employee', 'Account', 'Policy', 'Date', 'Source', 'Policy share (%)', 'Plan rate (%)', 'Employee amount (USD)', 'Status', 'Payment batch', 'Earning ID', 'Original receipt / adjustment ID'],
-              rows: earningRows.map(e => [e.producerName, e.accountName, e.policyNumber, e.receivedOn, payrollRevenueKind(e) ? payrollSourceLabel(e) : e.source, e.shareBps === undefined ? '' : e.shareBps / 100, e.source === 'ADJUSTMENT' ? '' : e.producerBps / 100, e.amountCents / 100, e.status, e.batchId ?? '', e.id, e.entryId]),
+              rows: earningRows.map(e => [e.producerName, e.accountName, displayPolicyNumber(e.policyNumber,e.policyId), e.receivedOn, payrollRevenueKind(e) ? payrollSourceLabel(e) : e.source, e.shareBps === undefined ? '' : e.shareBps / 100, e.source === 'ADJUSTMENT' ? '' : e.producerBps / 100, e.amountCents / 100, e.status, e.batchId ?? '', e.id, e.entryId]),
             },
             {
               title: 'Recorded payments',
@@ -133,18 +148,14 @@ export function Ledger({
           ],
         }}
       />
-      {!!earningRows.length && <section className="card"><h2>Shared commission & adjustment earnings</h2><div className="commission-scroll"><Table><thead><tr>{owner&&<th>Employee</th>}<th>Policy</th><th>Date</th><th>Source</th><th>Share / rate</th><th>Employee amount</th><th>Status</th></tr></thead><tbody>{visibleEarnings.map(e=><tr key={e.id}>{owner&&<td>{e.producerName}</td>}<td>{e.accountName}<div className="small muted">{e.policyNumber}</div></td><td>{e.receivedOn}</td><td>{payrollSourceLabel(e)}</td><td>{e.shareBps===undefined?'—':e.shareBps/100+'% share · '+e.producerBps/100+'% rate'}</td><td>{money(e.amountCents)}</td><td>{e.batchId?(data.batches.find(b=>b.id===e.batchId)?.status??'Allocated'):e.status}
-      {owner && e.status==='PAYABLE' && !e.batchId && e.amountCents>0 && <Button variant="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[JSON.stringify(['earning',e.id])],producerId:e.producerId})}>Prepare off-cycle payment</Button>}
-      {owner && <Button variant="secondary" onClick={()=>navigate((payrollRevenueKind(e)==='IPFS_FEE' || isIpfsBrokerEntry(e.entryId)) && !e.adjustmentId ? {tab:'ipfs',policyId:e.policyId} : {tab:'exceptions',...(e.adjustmentId?{adjustmentId:e.adjustmentId}:{policyId:e.policyId}),producerId:e.producerId})}>Review source & decisions</Button>}</td></tr>)}</tbody></Table></div>{pageCount > 1 && <nav aria-label="Earnings history pages"><Button variant="secondary" disabled={page === 0} onClick={()=>setEarningsPage(page-1)}>Previous earnings</Button><span> Page {page+1} of {pageCount} · {filteredEarnings.length} earnings </span><Button variant="secondary" disabled={page+1 === pageCount} onClick={()=>setEarningsPage(page+1)}>Next earnings</Button></nav>}<p className="small muted">Totals and downloads include the complete ledger. Shared receipt earnings reference their original transaction. Compensation adjustments do not change agency cash received.</p></section>}
-      {!data.policies.length && !earningRows.length && (
-        <div className="card">
-          No commission snapshots yet.{' '}
-          {owner
-            ? 'Configure producer agreements, account classifications, and carrier terms, then bind a policy.'
-            : 'Your policy commission records will appear here after binding.'}
-        </div>
-      )}
-      {owner && (
+      </section>
+      <div className="commission-ledger-toolbar">
+        {!target.policyId && <label className="field">Search ledger
+          <Input type="search" value={search} onChange={e=>{setSearch(e.target.value);setEarningsPage(0);setDirectoryPage(0);}}
+            placeholder="Account, policy, carrier, employee, date or transaction reference" />
+        </label>}
+        {target.policyId && <Button onClick={() => navigate({tab:'ledger'})}>Show all policies</Button>}
+        {owner && (
         <label className="field commission-asof">
           Receipt reconciliation as of
           <Input
@@ -155,9 +166,45 @@ export function Ledger({
           />
         </label>
       )}
-      <label className="field">Search ledger<Input type="search" value={search} onChange={e => {setSearch(e.target.value);setEarningsPage(0);}} placeholder="Policy, employee or transaction reference" /></label>
-      {target.policyId && <Button variant="secondary" onClick={() => navigate({ tab: 'ledger' })}>Show all policies</Button>}
-      {displayed.map((p) => {
+      </div>
+      {directory && <section className="card commission-policy-directory">
+        <h2>Policy terms <span className="small muted">({displayed.length})</span></h2>
+        {displayed.length ? <div className="commission-scroll"><Table className="commission-list-table" aria-label="Commission policy terms">
+          <thead><tr><th>Account / policy</th><th>Carrier / effective date</th><th>Producer</th>
+            <th className="commission-money">Agency received</th><th className="commission-money">Employee earned</th><th>Details</th></tr></thead>
+          <tbody>{visiblePolicies.map(p=>{
+            const totals=policyTotals(p);
+            const allocated=sum(earningRows.filter(e=>e.policyId===p.id&&e.status==='PAYABLE').map(e=>e.amountCents));
+            return <tr key={p.id}>
+              <td><strong>{p.accountName}</strong><div className="small muted">{displayPolicyNumber(p.policyNumber,p.id)}</div></td>
+              <td data-label="Carrier / effective date">{p.carrierName}<div className="small muted">{p.effectiveDate}</div></td>
+              <td data-label="Producer">{p.producerName}{p.ownerWritten && <div className="small muted">Owner-written · agency only</div>}</td>
+              <td data-label="Agency received" className="commission-money">{money(totals.receivedAgency)}</td>
+              <td data-label="Employee earned" className="commission-money">{money(totals.earned+allocated)}</td>
+              <td><Button onClick={()=>navigate({tab:'ledger',policyId:p.id})}>Open policy</Button></td>
+            </tr>;
+          })}</tbody>
+        </Table></div> : <p role="status">No matching policy terms. <Button variant="link" onClick={()=>{setSearch('');setDirectoryPage(0);setEarningsPage(0);}}>Clear search</Button></p>}
+        {pages>1&&<nav aria-label="Policy pages" className="intake-actions">
+          <Button disabled={!currentPage} onClick={()=>setDirectoryPage(currentPage-1)}>Previous policies</Button>
+          <span>Page {currentPage+1} of {pages}</span>
+          <Button disabled={currentPage+1===pages} onClick={()=>setDirectoryPage(currentPage+1)}>Next policies</Button>
+        </nav>}
+      </section>}
+      {!!filteredEarnings.length && <section className="card"><h2>Shared commission & adjustment earnings</h2><div className="commission-scroll"><Table className="commission-list-table"><thead><tr>{owner&&<th>Employee</th>}<th>Policy</th><th>Date</th><th>Source</th><th>Share / rate</th><th>Employee amount</th><th>Status</th></tr></thead><tbody>{visibleEarnings.map(e=><tr key={e.id}>{owner&&<td data-label="Employee">{e.producerName}</td>}<td data-label="Policy">{e.accountName}<div className="small muted">{displayPolicyNumber(e.policyNumber,e.policyId)}</div></td><td data-label="Date">{e.receivedOn}</td><td data-label="Source">{payrollSourceLabel(e)}</td><td data-label="Share / rate">{e.shareBps===undefined?'—':e.shareBps/100+'% share · '+e.producerBps/100+'% rate'}</td><td data-label="Employee amount">{money(e.amountCents)}</td><td data-label="Status">{e.batchId?(data.batches.find(b=>b.id===e.batchId)?.status??'Allocated'):e.status}
+      {owner && e.status==='PAYABLE' && !e.batchId && e.amountCents>0 && <Button variant="secondary" onClick={()=>navigate({tab:'payroll',earningKeys:[JSON.stringify(['earning',e.id])],producerId:e.producerId})}>Prepare off-cycle payment</Button>}
+      {owner && <Button variant="secondary" onClick={()=>navigate((payrollRevenueKind(e)==='IPFS_FEE' || isIpfsBrokerEntry(e.entryId)) && !e.adjustmentId ? {tab:'ipfs',policyId:e.policyId} : {tab:'exceptions',...(e.adjustmentId?{adjustmentId:e.adjustmentId}:{policyId:e.policyId}),producerId:e.producerId})}>Review source & decisions</Button>}</td></tr>)}</tbody></Table></div>{pageCount > 1 && <nav aria-label="Earnings history pages"><Button variant="secondary" disabled={page === 0} onClick={()=>setEarningsPage(page-1)}>Previous earnings</Button><span> Page {page+1} of {pageCount} · {filteredEarnings.length} earnings </span><Button variant="secondary" disabled={page+1 === pageCount} onClick={()=>setEarningsPage(page+1)}>Next earnings</Button></nav>}<p className="small muted">Totals and downloads include the complete ledger. Shared receipt earnings reference their original transaction. Compensation adjustments do not change agency cash received.</p></section>}
+      {!data.policies.length && !earningRows.length && (
+        <div className="card">
+          No commission snapshots yet.{' '}
+          {owner
+            ? 'Configure producer agreements, account classifications, and carrier terms, then bind a policy.'
+            : 'Your policy commission records will appear here after binding.'}
+        </div>
+      )}
+      {!directory && needle && !displayed.length && !filteredEarnings.length && <p role="status">No matching ledger entries. <Button variant="link" onClick={()=>setSearch('')}>Clear search</Button></p>}
+      {target.policyId && !data.policies.some(p=>p.id===target.policyId) && <p role="alert">This linked policy is unavailable. Check the account and term before making a correction.</p>}
+      {!directory && displayed.map((p) => {
         const t = policyTotals(p);
         const allocatedEarnings = earningRows.filter(e => e.policyId === p.id && e.status === 'PAYABLE');
         const employeeEarned = t.earned + sum(allocatedEarnings.map(e => e.amountCents));
@@ -165,17 +212,18 @@ export function Ledger({
         return (
           <CommissionTarget kind="policyId" id={p.id} key={p.id}><section className="card">
             <h2>
-              {p.accountName} · {p.policyNumber}
+              {p.accountName} · {displayPolicyNumber(p.policyNumber,p.id)}
             </h2>
             <p className="muted">
               {p.carrierName} · {p.effectiveDate} to {p.expirationDate} ·{' '}
               {p.transaction === 'NEW' ? 'New business' : 'Renewal'} · {p.producerName}
             </p>
             <p>
-              Premium {money(p.premiumCents)} · Agency {p.agencyRateUnits / 10000}% · {hasSharedReceipts ? 'Original producer rate' : 'Producer'}{' '}
+              Premium {money(p.premiumCents)} · Agency {p.agencyRateUnits / 10000}% · {p.ownerWritten?'Saved rate before owner designation':hasSharedReceipts ? 'Original producer rate' : 'Producer'}{' '}
               {p.producerBps / 100}% of agency commission
               {hasSharedReceipts && ' · Shared receipts use the individual shares and rates shown above.'}
             </p>
+            {owner && <CommissionTermWriter policy={p} refresh={refresh} key={p.id+':'+p.version}/>}
             {p.eligibility && (
               <p className="small">
                 {p.eligibility.eligible
@@ -207,7 +255,7 @@ export function Ledger({
                     refresh={refresh}
                   />
                 </CommissionPanel>
-                <PolicyNumber key={`${p.id}:${p.version}`} policy={p} refresh={refresh} />
+                <PolicyNumber key={`${p.id}:${p.version}`} policy={p} refresh={refresh} open={target.policyId===p.id} />
                 <PolicyReview key={`review:${p.id}:${p.version}`} policy={p} refresh={refresh} />
               </>
             ) : p.reconciliationBalances ? (
@@ -215,7 +263,7 @@ export function Ledger({
             ) : null}
             {p.entries.length ? (
               <div className="commission-scroll">
-                <Table>
+                <Table className="commission-list-table">
                   <thead>
                     <tr>
                       <th>Date</th>
@@ -229,15 +277,15 @@ export function Ledger({
                   <tbody>
                     {p.entries.map((e) => (
                       <tr key={e.id}>
-                        <td>{e.receivedOn}</td>
-                        <td>
+                        <td data-label="Date">{e.receivedOn}</td>
+                        <td data-label="Type">
                           {e.kind}{e.allocationId ? ' · shared allocation' : ''}{e.supersededBy ? ' · corrected' : ''}{e.excludedByCase ? ' · excluded' : ''}
                           <div className="small">{commissionRevenueLabel(e.revenueKind)}</div>
                           <div className="small muted">{e.lineRef}</div>
                         </td>
-                        <td>{money(e.agencyCents)}</td>
-                        <td>{e.allocationId ? 'See employee allocations' : money(e.producerCents)}</td>
-                        <td>
+                        <td data-label="Agency">{money(e.agencyCents)}</td>
+                        <td data-label="Producer">{e.allocationId ? 'See employee allocations' : money(e.producerCents)}</td>
+                        <td data-label="Payment">
                           {e.supersededBy ? 'Replaced by correction' : e.excludedByCase ? 'Excluded by approved review' : e.allocationId ? 'See employee allocations' : e.kind !== 'RECEIPT'
                             ? 'Proposed adjustment'
                             : e.batchId
@@ -461,15 +509,17 @@ export function ReceiptForecastEditor({
 export function PolicyNumber({
   policy,
   refresh,
+  open=false,
 }: {
+  open?: boolean;
   policy: CommissionPolicy;
   refresh: () => Promise<void>;
 }) {
   const [number, setNumber] = useState(
-    policy.policyNumber === policy.id ? '' : policy.policyNumber,
+    carrierPolicyNumber(policy.policyNumber,policy.id),
   );
   return (
-    <CommissionPanel title="Update carrier policy number">
+    <CommissionPanel title="Update carrier policy number" open={open}>
       <ActionForm
         title="Carrier policy number"
       draft={number}

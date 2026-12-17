@@ -1,3 +1,4 @@
+import { fetchStatementFile } from '../lib/commissionSourceFile';
 import { useState } from 'react';
 import { parseStatementCsv } from '../../../shared/commissionImport';
 import type { StatementIntake } from '../../../shared/commissionIntake';
@@ -15,17 +16,16 @@ export default function CommissionSourcePreview({ intake, onError }: { intake: S
       const { url, previewable } = await commissionAction<{url:string;previewable?:boolean}>('file', { key:intake.source, preview:true });
       const ext = intake.filename.split('.').at(-1)?.toLowerCase();
       if (ext === 'csv' || ext === 'xlsx') {
-        const response = await fetch(url);
-        if (!response.ok) throw Error('Could not load original source. Try again.');
+        const response=await fetchStatementFile(url,'Could not load original source. Try again.');
         const tables = ext === 'csv' ? [{ name: intake.filename, rows: parseStatementCsv(await response.text()) }] : readCommissionWorkbook(new Uint8Array(await response.arrayBuffer()));
         return { url, ext, tables };
       }
       return { url, ext, previewable, tables: undefined };
     } catch (error) { onError(error); throw error; }
   }, [intake.id, intake.source, intake.filename, shown], { clearDataOnError: () => true });
-  return <aside className="intake-original">
-    <div className="commission-section-heading"><h3>Original document</h3><Button variant="secondary" onClick={() => setShown(v=>!v)}>{shown ? 'Hide original' : 'Show original'}</Button></div>
-    {shown && <><p className="small">Compare with the source before confirming. Recognized amount columns display as currency; the original file is unchanged. {intake.filename}</p>
+  return <aside className={"intake-original"+(shown?" intake-original-open":"")}>
+    <div className="commission-section-heading"><h3>Original document</h3><Button variant="secondary" aria-expanded={shown} onClick={() => setShown(v=>!v)}>{shown ? 'Hide original' : 'Show original'}</Button></div>
+    {shown && <><p className="small">Compare with the source before confirming. Recognized amounts display as currency. The original file stays unchanged. {intake.filename}</p>
       {source.error && <p role="alert">{source.error}<Button variant="secondary" onClick={() => void source.refetch()}>Reload original</Button></p>}
       {source.loading && <p role="status">Loading original…</p>}
       {source.data && (source.data.tables ? source.data.tables.map((table,i) => <details key={i} open={i===0}><summary>{table.name}</summary><div className="commission-scroll"><Table><tbody>{table.rows.slice(0,200).map((r,j)=><tr key={j}>{r.map((cell,k)=><td key={k}>{j > 0 && k === suggestImportMapping(table.rows[0] ?? []).amount ? displayCommissionAmount(cell) : cell}</td>)}</tr>)}</tbody></Table></div>{table.rows.length>200 && <p>First 200 source rows shown. Open the original for the complete document.</p>}</details>) :

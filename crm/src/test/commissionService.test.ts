@@ -1,6 +1,6 @@
 import { departureWorklist, type CommissionDeparture, type CommissionEarning } from '../../../shared/commissionExceptions';
 import { buildPayrollApproval, defaultPayrollSettings, payrollPreview, payrollRowKey, validatePayrollCycle, type PayrollCycle } from '../../../shared/commissionPayroll';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { commissionPolicy, commissionAccount, line, statement } from './commissionFixtures';
 import {
   appendEntry,
@@ -82,6 +82,7 @@ const paymentArrangement = (patch: Partial<CarrierPaymentArrangement> = {}): Car
   ...patch,
 });
 let records: Map<string, unknown>;
+afterEach(() => { vi.unstubAllEnvs(); });
 beforeEach(() => {
   vi.resetAllMocks();
   records = new Map();
@@ -148,6 +149,7 @@ it.each([
     'getAccountClassification',
     'saveCarrier',
     'saveReceiptForecast',
+    'setTermOwnerWritten',
     'registerLegacyIpfsCollection',
     'saveIpfsFee',
     'postIpfsFee',
@@ -411,11 +413,13 @@ it('refuses the retired manual approval endpoint without reserving any earnings'
   expect(records.get('POLICY:p')).toEqual(own);
 });
 it('updates shared and private policy numbers in the same version-guarded transaction', async () => {
-  records.set('POLICY:p', commissionPolicy());
+  const snapshot = commissionPolicy();
+  records.set('POLICY:p', snapshot);
+  vi.stubEnv('COMMUNICATION_TABLE', 'communications');
+  vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX','byAccount');
   h.sources.set('Policy:p', {
-    id: 'p',
-    updatedAt: 'old',
-    commissionSnapshotId: 'p',
+    id: 'p', updatedAt: 'old', commissionSnapshotId: 'p',
+    accountId:snapshot.accountId, carrierId:snapshot.carrierId, effectiveDate:snapshot.effectiveDate,
   });
   expect(
     await handler(
@@ -1249,4 +1253,76 @@ it.each([{premium:'9999'},{boundOn:'2026-01-02'},{effectiveDate:'2026-02-02'},{e
 it('cannot replace a known bound agency rate while completing commission setup',async()=>{
   const input=pendingCommissionSetup();(records.get('PENDING_SETUP:pending') as any).agencyRateUnits=100000;
   expect(await handler(request('adoptPolicy',input))).toMatchObject({ok:false});expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('synchronizes from an active Owner policy edit without changing posted entries or approved reports',async()=>{
+  const snapshot=appendEntry(commissionPolicy(),line(),statement(),'paid');
+  records.set('POLICY:p',snapshot);
+  const policy={id:'p',commissionSnapshotId:'p',updatedAt:'rev',accountId:snapshot.accountId,carrierId:snapshot.carrierId,effectiveDate:snapshot.effectiveDate};
+  h.sources.set('Policy:p',policy);
+  vi.stubEnv('COMMUNICATION_TABLE','communications');
+  vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX','byAccount');
+  const input={id:'p',accountId:policy.accountId,policyUpdatedAt:'rev',policyNumber:'BP99000001'};
+  expect(await handler(request('updatePolicyNumber',input,'ADMIN'))).toMatchObject({ok:false});
+  for(const bad of [{policyUpdatedAt:'stale'},{policyNumber:'bound-12'},{accountId:'different'},{policyUpdatedAt:undefined}]){
+    expect(await handler(request('updatePolicyNumber',{...input,...bad}))).toMatchObject({ok:false});
+  }
+  h.sources.set('Communication:handoff:p',{id:'handoff:p'});
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:false});
+  h.sources.delete('Communication:handoff:p');
+  h.sources.set('Policy:p',{...policy,commissionSnapshotId:'another'});
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:false});
+  h.sources.set('Policy:p',policy);
+  h.db.mockResolvedValueOnce({Items:[{...policy,id:'duplicate',policyNumber:'bp99000001'}]});
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  const result=await handler(request('updatePolicyNumber',input));
+  expect(result).toMatchObject({ok:true,policyUpdatedAt:expect.any(String)});
+  const [changes,,extras]=h.commit.mock.calls[0];
+  expect(changes).toHaveLength(1);
+  expect(changes[0]).toMatchObject({kind:'POLICY',previous:snapshot,value:{...snapshot,policyNumber:input.policyNumber}});
+  expect(extras[0].Update.ExpressionAttributeValues).toMatchObject({':old':'rev',':number':input.policyNumber});
+  expect(extras[1].Put.ConditionExpression).toBe('attribute_not_exists(id)');
+  expect(extras[2].ConditionCheck.Key).toEqual({id:'handoff:p'});
+});
+
+it('rechecks pending setup revisions and rejects a changed agreement, CRM rate or stale policy before adoption',async()=>{
+  const setupVersions={pending:1,plan:1,account:2,carrier:1};
+  const input={...pendingCommissionSetup(),setupVersions,policyUpdatedAt:'bound'};
+  Object.assign(records.get('PENDING_SETUP:pending')!,{carrierId:'c'});
+  Object.assign(h.sources.get('Policy:pending')!,{premium:10000,commissionPct:12});
+  for (const change of [{setupVersions:{...setupVersions,plan:0}},{setupVersions:{...setupVersions,account:3}},
+    {setupVersions:{...setupVersions,carrier:2}},{setupVersions:{...setupVersions,pending:2}},{agencyRate:'11'},{policyUpdatedAt:'old'}])
+    expect(await handler(request('adoptPolicy',{...input,...change}))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(await handler(request('adoptPolicy',input))).toMatchObject({ok:true});
+});
+it('prevents a statement suggestion from replacing an existing policy number on either side',async()=>{
+  const snapshot={...commissionPolicy(),policyNumber:'bound-1'};
+  const crm={...snapshot,commissionSnapshotId:'p',updatedAt:'rev',policyNumber:'already set'};
+  records.set('POLICY:p',snapshot);h.sources.set('Policy:p',crm);
+  vi.stubEnv('COMMUNICATION_TABLE','communications');vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX','byAccount');
+  const input={id:'p',accountId:'a',policyUpdatedAt:'rev',version:1,missingOnly:true,policyNumber:'AC-23456',evidence:'Verified policy on binder'};
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:false});
+  h.sources.set('Policy:p',{...crm,policyNumber:''});
+  records.set('POLICY:p',{...snapshot,policyNumber:'existing'});
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  records.set('POLICY:p',snapshot);
+  expect(await handler(request('updatePolicyNumber',input))).toMatchObject({ok:true});
+  expect(records.get('POLICY:p')).toMatchObject({policyNumber:input.policyNumber,numberEvidence:input.evidence});
+});
+
+it('records an explicit, versioned owner designation on one term and leaves the ledger intact',async()=>{
+  const p=commissionPolicy();
+  records.set('POLICY:p',p);
+  const input={policyId:'p',version:1,ownerWritten:true,confirmed:true,reason:'Written by agency owner'};
+  for(const patch of [{confirmed:false},{reason:''},{version:0}])
+    expect(await handler(request('setTermOwnerWritten',{...input,...patch}))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  expect(await handler(request('setTermOwnerWritten',input))).toMatchObject({ok:true});
+  expect(records.get('POLICY:p')).toMatchObject({...p,version:2,ownerWritten:{by:'producer',reason:input.reason}});
+  expect(await handler(request('setTermOwnerWritten',{...input,version:2,ownerWritten:false}))).toMatchObject({ok:true});
+  expect(records.get('POLICY:p')).not.toHaveProperty('ownerWritten');
+  expect(records.get('POLICY:p')).toMatchObject({...p,version:3});
 });

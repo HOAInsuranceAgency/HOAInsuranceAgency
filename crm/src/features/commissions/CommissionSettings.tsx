@@ -1,5 +1,8 @@
 import { listAllPages } from '../../../../shared/pagination';
-import { useContext,useState } from 'react';
+import { useContext,useEffect,useState } from 'react';
+import { PayrollScheduleSettings } from '../../components/CommissionPayroll';
+import { displayPolicyNumber } from '../../lib/commissionPolicySearch';
+import { useCommissionWorkflow, type CommissionSection } from '../../lib/commissionWorkflow';
 import {
 COMMISSION_BASES,
 type CommissionOverview
@@ -13,10 +16,26 @@ import { communicationRequest, type TeamEligibility } from '../../lib/communicat
 import { useAsyncResource } from '../../lib/useAsyncResource';
 
 import { AccountClassifications } from './AccountClassifications';
+import CommissionSetupQueue from './CommissionSetupQueue';
+import { CarrierNames } from './CarrierAliases';
 import { CarrierEditor } from './CarrierTermsEditor';
 import { ActionForm,Field } from './CommissionForm';
 import { CommissionAccessContext } from './context';
 import { LegacyPolicies } from './LegacyPolicyImport';
+
+const sections: [CommissionSection, string, string][] = [
+  ['commission-agreements', 'Agreements', 'Plans and rates'],
+  ['commission-plan-assignments', 'Employee assignments', 'Producers and effective dates'],
+  ['commission-carrier-terms', 'Carriers', 'Rules and forecasts'],
+  ['commission-account-eligibility', 'Accounts', 'Eligibility and first bind'],
+  ['commission-existing-policies', 'Policies', 'Tracking and policy numbers'],
+  ['commission-payroll-schedules', 'Payroll schedules', 'Receipt cutoff and payday'],
+  ['commission-add-payroll-month', 'Add a payroll month', 'Create a monthly schedule'],
+  ['commission-report-delivery', 'Report delivery', 'Recipients and notifications'],
+];
+
+const payrollSection = (id?:CommissionSection) => id==='commission-payroll-schedules' ||
+  id==='commission-add-payroll-month' || id==='commission-report-delivery';
 
 export function Settings({ data, refresh }: { data: CommissionOverview; refresh: () => Promise<void> }) {
   const references = useAsyncResource(
@@ -42,18 +61,47 @@ export function Settings({ data, refresh }: { data: CommissionOverview; refresh:
   const [newCarrierId, setNewCarrierId] = useState(() => crypto.randomUUID());
   const [manageCarrier, setManageCarrier] = useState(false), [carrierDirty, setCarrierDirty] = useState(false), [addPolicy, setAddPolicy] = useState(false);
   const selectCarrier = (id: string) => { if (id === carrier) { setManageCarrier(true); return; } if (!carrierDirty || window.confirm('Discard unsaved carrier changes?')) { setCarrierDirty(false); setCarrier(id); setManageCarrier(true); } };
-  if (!references.data) return <div className="card"><p role={references.error ? 'alert' : undefined}>{references.error || 'Loading teammates and carriers…'}</p>{references.error && <Button variant="secondary" onClick={() => void references.refetch()}>Retry team & carriers</Button>}</div>;
+  const { target, navigate } = useCommissionWorkflow();
+  const [jump, setJump] = useState(() => ({ id: target.settingsSection ??
+    sections.find(([id]) => window.location.hash === '#' + id)?.[0] }));
+  const [schedules, showSchedules] = useState(payrollSection(jump.id));
+  const ready = !!references.data;
+  useEffect(() => {
+    if (!jump.id || (payrollSection(jump.id) && jump.id!=='commission-payroll-schedules')) return;
+    const section = document.getElementById(jump.id);
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: 'start' });
+    setJump({ id: undefined });
+  }, [jump, ready]);
   return <section className="commission-settings commission-settings-compact">
     <section className="card commission-setup-intro">
-      <div className="commission-section-heading"><div><h2>Agreements & carriers</h2><p>Review what is saved, then edit only what your policies need.</p></div><Button variant="secondary" disabled={references.loading} onClick={() => void references.refetch()}>Refresh team & carriers</Button></div>
-      <div className="commission-setup-totals"><span><strong>{(data.planDefinitions ?? []).length}</strong> plans</span><span><strong>{data.plans.length}</strong> assigned employees</span><span><strong>{data.carriers.length}</strong> configured carriers</span></div>
-      <p className="commission-setup-essential"><strong>Needed to process a receipt:</strong> an employee plan, account eligibility, a tracked policy, and proof of money received. Carrier forecasts are optional.</p>
-      <nav className="commission-setup-nav" aria-label="Setup sections"><a href="#commission-plan-assignments">Employees</a><a href="#commission-carrier-terms">Carriers</a><a href="#commission-account-eligibility">Accounts</a><a href="#commission-existing-policies">Policies</a></nav>
+      <div className="commission-section-heading"><div><h2>Setup overview</h2><p>Choose a section to review the saved rules or make a change.</p></div>
+        {ready && <Button variant="secondary" disabled={references.loading} onClick={() => void references.refetch()}>Refresh team & carriers</Button>}</div>
+      <div className="commission-setup-totals">
+        <span><strong>{(data.planDefinitions ?? []).length}</strong> {data.planDefinitions?.length===1?'plan':'plans'}</span>
+        <span><strong>{data.plans.length}</strong> assigned {data.plans.length===1?'employee':'employees'}</span>
+        <span><strong>{data.carriers.length}</strong> configured {data.carriers.length===1?'carrier':'carriers'}</span>
+      </div>
+      <nav className="commission-setup-nav" aria-label="Setup sections">
+        {sections.map(([id, name, description]) => <a key={id} href={'#' + id} aria-label={name}
+          onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            if (payrollSection(id)) showSchedules(true);
+            setJump({ id });
+          }}>{name}<small>{description}</small></a>)}
+      </nav>
     </section>
+    {schedules && <section className="card commission-setting-section" id="commission-payroll-schedules" tabIndex={-1}>
+      <h2>Payroll schedules</h2>
+      <PayrollScheduleSettings refreshLedger={refresh} onAccessDenied={invalidate} jump={jump} />
+    </section>}
+    {!references.data ? <div className="card"><p role={references.error ? 'alert' : undefined}>{references.error || 'Loading teammates and carriers…'}</p>{references.error && <Button variant="secondary" onClick={() => void references.refetch()}>Retry team & carriers</Button>}</div> : <>
     <CommissionPlanSettings definitions={data.planDefinitions ?? []} plans={data.plans} team={references.data.team} refresh={refresh} denied={invalidate} />
-    <section className="card commission-setting-section" id="commission-carrier-terms">
+    <section className="card commission-setting-section" id="commission-carrier-terms" tabIndex={-1}>
       <div className="commission-section-heading"><div><h2>Carriers</h2><p>Use actual receipts to calculate earnings. Add a forecast only when you know the carrier’s schedule.</p></div><div className="commission-inline-actions"><Button variant="secondary" type="button" onClick={() => { if (!manageCarrier || !carrierDirty || window.confirm('Discard unsaved carrier changes?')) { if (manageCarrier) { setCarrierDirty(false); setCarrier(''); } setManageCarrier(v => !v); } }}>{manageCarrier ? 'Close carrier editor' : 'Configure carrier'}</Button><Button variant="secondary" type="button" onClick={() => { setAddingCarrier(v => !v); setManageCarrier(true); }}>Add a carrier</Button></div></div>
-      {data.carriers.length ? <div className="commission-scroll"><Table aria-label="Saved carrier settings"><thead><tr><th>Carrier</th><th>Tracking / payment schedule</th><th>Applies to</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{data.carriers.map(c => <tr key={c.id}><td><strong>{c.name}</strong></td><td>{c.receiptOnly ? <><span>Actual receipts only</span><span className="commission-row-note">Payment timing not configured</span></> : c.arrangements?.length ? c.arrangements.map(a => <div className="commission-summary-period" key={a.id}><span>{COMMISSION_BASES[a.basis]} · {a.cadence === 'ONCE' ? 'Once per trigger' : a.cadence === 'MONTHLY' ? 'Monthly' : 'Quarterly'}</span><span className="commission-row-note">Paid by {a.payor} · {a.trigger === 'BIND' ? 'After binding' : a.trigger === 'EFFECTIVE' ? 'From effective date' : a.trigger === 'COLLECTION' ? 'After premium collection' : 'As coverage is earned'} · {a.lagDays} day lag{a.cutoffDay ? ' · Cutoff day ' + a.cutoffDay : ''}{a.paymentDay ? ' · Payment day ' + a.paymentDay : ''}</span></div>) : <><span>{COMMISSION_BASES[c.basis]} · {c.schedule}</span><span className="commission-row-note">Legacy terms · forecast not configured</span></>}</td><td>{c.arrangements?.map(a => <div className="commission-summary-period" key={a.id}><span>{a.from}{a.to ? ' – ' + a.to : ' onward'}</span><span className="commission-row-note">{a.lines?.join(', ') || 'All coverage lines'} · {a.transaction ? a.transaction === 'NEW' ? 'New business' : 'Renewals' : 'New & renewal'} · {a.billType ? a.billType === 'DIRECT' ? 'Direct bill' : 'Agency bill' : 'All billing types'}</span><span className="commission-row-note">Reference: {a.evidence}</span></div>) ?? 'All policy dates'}</td><td><Button variant="secondary" type="button" aria-label={'Edit carrier ' + c.name} onClick={() => selectCarrier(c.id)}>Edit</Button></td></tr>)}</tbody></Table></div> : <p className="commission-compact-empty">No carriers configured. Choose Configure carrier, then Use actual receipts only to begin.</p>}
+      {data.carriers.length ? <div className="commission-scroll"><Table className="commission-list-table" aria-label="Saved carrier settings"><thead><tr><th>Carrier</th><th>Tracking / payment schedule</th><th>Applies to</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{data.carriers.map(c => <tr key={c.id}><td><strong>{c.name}</strong><CarrierNames id={c.id} data={data} refresh={refresh}/></td><td data-label="Tracking / payment schedule">{c.receiptOnly ? <><span>Actual receipts only</span><span className="commission-row-note">Payment timing not configured</span></> : c.arrangements?.length ? c.arrangements.map(a => <div className="commission-summary-period" key={a.id}><span>{COMMISSION_BASES[a.basis]} · {a.cadence === 'ONCE' ? 'Once per trigger' : a.cadence === 'MONTHLY' ? 'Monthly' : 'Quarterly'}</span><span className="commission-row-note">Paid by {a.payor} · {a.trigger === 'BIND' ? 'After binding' : a.trigger === 'EFFECTIVE' ? 'From effective date' : a.trigger === 'COLLECTION' ? 'After premium collection' : 'As coverage is earned'} · {a.lagDays} day lag{a.cutoffDay ? ' · Cutoff day ' + a.cutoffDay : ''}{a.paymentDay ? ' · Payment day ' + a.paymentDay : ''}</span></div>) : <><span>{COMMISSION_BASES[c.basis]} · {c.schedule}</span><span className="commission-row-note">Legacy terms · forecast not configured</span></>}</td><td data-label="Applies to">{c.arrangements?.map(a => <div className="commission-summary-period" key={a.id}><span>{a.from}{a.to ? ' – ' + a.to : ' onward'}</span><span className="commission-row-note">{a.lines?.join(', ') || 'All coverage lines'} · {a.transaction ? a.transaction === 'NEW' ? 'New business' : 'Renewals' : 'New & renewal'} · {a.billType ? a.billType === 'DIRECT' ? 'Direct bill' : 'Agency bill' : 'All billing types'}</span><span className="commission-row-note">Reference: {a.evidence}</span></div>) ?? 'All policy dates'}</td><td><Button variant="secondary" type="button" aria-label={'Edit carrier ' + c.name} onClick={() => selectCarrier(c.id)}>Edit</Button></td></tr>)}</tbody></Table></div> : <p className="commission-compact-empty">No carriers configured. Choose Configure carrier, then Use actual receipts only to begin.</p>}
       {manageCarrier && <div className="commission-inline-editor">
         <div className="commission-section-heading"><h3>Carrier setup</h3><a className="commission-management-link" href="/carriers">Carrier directory</a></div>
       {addingCarrier && <div id="commission-new-carrier">
@@ -81,10 +129,13 @@ export function Settings({ data, refresh }: { data: CommissionOverview; refresh:
       </div>}
     </section>
     <AccountClassifications accounts={data.accounts ?? []} refresh={refresh} />
-    <section className="card commission-setting-section" id="commission-existing-policies">
-      <div className="commission-section-heading"><div><h2>Tracked policies</h2><p>Only add policies that appear on the statement you are testing.</p></div><Button type="button" variant="secondary" onClick={() => setAddPolicy(v => !v)}>{addPolicy ? 'Close policy form' : 'Add existing policy'}</Button></div>
-      {data.policies.length ? <div className="commission-scroll"><Table aria-label="Tracked commission policies"><thead><tr><th>Policy / account</th><th>Producer</th><th>Agency / producer rate</th><th>Policy dates</th></tr></thead><tbody>{data.policies.map(p => <tr key={p.id}><td><strong>{p.policyNumber}</strong><span className="commission-row-note">{p.accountName}</span></td><td>{p.producerName}</td><td>{p.agencyRateUnits / 10000}% / {p.producerBps / 100}%<span className="commission-row-note">{p.transaction === 'NEW' ? 'New business' : 'Renewal'}</span></td><td>{p.effectiveDate} – {p.expirationDate}</td></tr>)}</tbody></Table></div> : <p className="commission-compact-empty">No policies tracked yet.</p>}
+    <section className="card commission-setting-section" id="commission-existing-policies" tabIndex={-1}>
+      {!!data.pendingSetups?.length&&<CommissionSetupQueue items={data.pendingSetups} data={data} refresh={refresh} stale={!!references.refreshError||!!references.error}/>}
+      <div className="commission-section-heading"><div><h2>Tracked policies</h2><p>Open a policy to review tracking or correct its number. Check existing terms before adding a policy.</p></div><Button type="button" variant="secondary" onClick={() => setAddPolicy(v => !v)}>{addPolicy ? 'Close policy form' : 'Add existing policy'}</Button></div>
+      {data.policies.length ? <div className="commission-scroll"><Table className="commission-list-table" aria-label="Tracked commission policies"><thead><tr><th>Policy / account</th><th>Producer</th><th>Agency / producer rate</th><th>Policy dates</th></tr></thead><tbody>{data.policies.map(p => <tr key={p.id}><td><Button variant="link" onClick={() => navigate({tab:'ledger',policyId:p.id,settingsSection:'commission-existing-policies'})}
+          aria-label={'Review ' + p.accountName + ' · ' + displayPolicyNumber(p.policyNumber,p.id)}>{displayPolicyNumber(p.policyNumber,p.id)}</Button><span className="commission-row-note">{p.accountName}</span></td><td data-label="Producer">{p.producerName}</td><td data-label="Agency / producer rate">{p.agencyRateUnits / 10000}% / {p.producerBps / 100}%<span className="commission-row-note">{p.transaction === 'NEW' ? 'New business' : 'Renewal'}</span></td><td data-label="Policy dates">{p.effectiveDate} – {p.expirationDate}</td></tr>)}</tbody></Table></div> : <p className="commission-compact-empty">No policies tracked yet.</p>}
       <div hidden={!addPolicy} className="commission-inline-editor"><LegacyPolicies data={data} refresh={refresh} /></div>
     </section>
+    </>}
   </section>;
 }

@@ -508,3 +508,26 @@ it('cannot record a policy without current client proof and carrier confirmation
   h.binding.mockRejectedValue(new Error('Missing confirmed authorization'));
   await expect(bindPolicy(event,input())).rejects.toThrow('Missing confirmed authorization');expect(h.commit).not.toHaveBeenCalled();
 });
+
+it('freezes a different original writer without moving the service handoff',async()=>{
+  h.rows.set('Communication:eligibility:writer',{id:'eligibility:writer',version:2,data:{userId:'writer',name:'Other Writer',enabled:true}});
+  const base=h.get.getMockImplementation()!;
+  h.get.mockImplementation(async(k,id)=>k==='PLAN'?{...(await base(k,id)),producerId:id,id,name:'Other Writer'}:base(k,id));
+  await bindPolicy(event,{...input(),originalWriterId:'writer',expectedSalespersonId:'producer'},true);
+  expect(h.commit.mock.calls[0][0][0].value).toMatchObject({producerId:'writer',producerName:'Other Writer',producerBps:1600,
+    originalWriter:{id:'writer',servicingId:'producer',recordedBy:'owner'}});
+  expect(h.handoff.mock.calls[0][3]).toBe('producer');
+});
+it('supports a named owner without an employee agreement and checks authority, identity and stale servicing assignments',async()=>{
+  const args={...input(),originalWriterId:'owner',ownerWritten:true};
+  await expect(bindPolicy(event,args)).rejects.toThrow(/Only an Owner/);
+  await expect(bindPolicy(event,{...args,expectedSalespersonId:'old'},true)).rejects.toThrow(/salesperson changed/);
+  await expect(bindPolicy(event,args,true)).rejects.toThrow(/active original writer/);
+  expect(h.commit).not.toHaveBeenCalled();
+  h.rows.set('Communication:eligibility:owner',{id:'eligibility:owner',version:2,data:{userId:'owner',name:'Agency Owner',enabled:true}});
+  const base=h.get.getMockImplementation()!;
+  h.get.mockImplementation((k,id)=>k==='PLAN'?undefined:base(k,id));
+  await expect(bindPolicy(event,args,true)).resolves.toMatchObject({commissionSetupPending:false});
+  expect(h.commit.mock.calls[0][0][0].value).toMatchObject({producerId:'owner',producerBps:0,planVersion:0,ownerWritten:{by:'owner'},entries:[]});
+  expect(h.handoff.mock.calls[0][3]).toBe('producer');
+});

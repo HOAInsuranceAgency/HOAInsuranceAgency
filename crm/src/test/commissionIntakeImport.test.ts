@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
-  exactPolicyMatches,
+  exactPolicyMatches, INDIVIDUAL_REFERENCE,
   prepareIntakeRows,
   reuseImportMapping,
   rowIssues,
@@ -220,4 +220,67 @@ it("parses US effective dates while rejecting impossible dates and preserving ra
     {policy:0,reference:1,amount:2,effective:3,transaction:-1}, 'inbox',0,[],'c');
   expect(row.raw).toContain('02/30/26');
   expect(row.importIssue).toContain('effective date');
+});
+
+const mapSource = {policy:0, reference:1, amount:2, effective:3, transaction:-1};
+it("recognizes a Travelers BIP source only with a unique carrier, account and term, retaining the raw number",()=>{
+  const policy={...commissionPolicy(),carrierName:"Travelers",accountName:"Cedar Hill Trust",policyNumber:"BIP-X1234567-26-42",effectiveDate:"2026-10-13"};
+  const table=[["Policy","Transaction ID","Amount","Policy Effective Date","Insured Name"],
+    ["X1234567 BIP","TRAN-1","15.01","10/13/2026","CEDAR HILL TRUST"]];
+  const [source]=prepareIntakeRows(table,mapSource,"inbox",0,[policy],"c");
+  expect(source).toMatchObject({policyId:policy.id,policyNumber:"X1234567 BIP",reviewStatus:"PENDING",sourceDetails:{insured:"CEDAR HILL TRUST",transactionId:"TRAN-1"}});
+  expect(rowIssues({...source,reviewStatus:"ELIGIBLE"},"c",[policy])).toEqual([]);
+  for(const changed of [{effectiveDate:""},{effectiveDate:"2026-10-19"},{sourceDetails:{}},{sourceDetails:{insured:"Cedar Hills Trust"}},{policyNumber:"X1234567 CGL"}]) {
+    expect(exactPolicyMatches({...source,...changed},"c",[policy])).toEqual([]);
+  }
+  expect(exactPolicyMatches(source,"c",[{...policy,carrierName:"Another Carrier"}])).toEqual([]);
+  expect(exactPolicyMatches(source,"other",[policy])).toEqual([]);
+  const competing = {...policy,id:"other",accountId:"other",policyNumber:"BIP-X1234567-26-45"};
+  expect(exactPolicyMatches(source,"c",[policy,competing])).toEqual([]);
+  expect(rowIssues({...source,reviewStatus:"ELIGIBLE"},"c",[policy,competing])).toContain("Explain the source policy number difference");
+  const literal={...policy,id:"literal",policyNumber:source.policyNumber};
+  expect(exactPolicyMatches(source,"c",[policy,literal])).toEqual([literal]);
+});
+it("keeps Ryan invoice and payment dates separate from the matched policy start and blocks incorrect mappings",()=>{
+  const policy={...commissionPolicy(),carrierName:"Ryan Specialty Group",accountName:"Maple Bluff",policyNumber:"CPS9000001",effectiveDate:"2026-10-13"};
+  const table=[["Policy","Transaction ID","Amount","Policy effective date","Invoice date","Payment date","Insured"],
+    ["CPS9000001","ARL9000001","213.86","10/13/2026","10/19/2026","12/16/2026","Maple Bluff"]];
+  const prepare=(mapping=mapSource)=>prepareIntakeRows(table,mapping,"inbox",0,[policy],"c");
+  const [source]=prepare();
+  expect(source).toMatchObject({policyId:"p",effectiveDate:"2026-10-13",postedCents:0,sourceDetails:{invoiceDate:"10/19/2026",paymentDate:"12/16/2026"}});
+  for(const effective of [4,5])expect(()=>prepare({...mapSource,effective})).toThrow(/Invoice and payment dates/);
+  expect(()=>prepare({...mapSource,reference:6})).toThrow(/Insured name/);
+  expect(rowIssues({...source,lineRef:"MAPLE BLUFF",reviewStatus:"ELIGIBLE",note:"checked"},"c",[policy]).join(" ")).toMatch(/insured name/i);
+  expect(validateIntakeRow({...source,sourceDetails:{transactionId:"replacement"}},"inbox",source).sourceDetails).toEqual(source.sourceDetails);
+});
+it("makes stable invoice suggestions for distinct CAIS policies only, independent of row order",()=>{
+  const header=["Policy","Invoice #","Amount","Policy effective date"];
+  const lines=[["P-1","99001-0000001","43.06","10/18/2026"],["P-2","99001-0000001","131.49","10/13/2026"],["P-3","99001-0000001","362.34","11/12/2026"]];
+  const prepare=(lines:string[][])=>prepareIntakeRows([header,...lines],mapSource,"inbox",0,[],"c");
+  const rows=prepare(lines);
+  expect(rows.map(r=>r.sourceDetails?.invoiceLine)).toEqual(lines.map(line=>"99001-0000001 / "+line[0]));
+  expect(rows.every(r=>r.lineRef==="99001-0000001"&&r.reviewStatus==="PENDING")).toBe(true);
+  expect(prepare(lines.slice().reverse())[2].sourceDetails?.invoiceLine).toBe(rows[0].sourceDetails?.invoiceLine);
+  expect(prepare([...lines,lines[1]]).every(r=>!r.sourceDetails?.invoiceLine)).toBe(true);
+  expect(prepareIntakeRows([[...header,"Transaction ID"],...lines.map(line=>[...line,"TX1"])],mapSource,"inbox",0,[],"c")
+    .every(r=>!r.sourceDetails?.invoiceLine)).toBe(true);
+});
+
+it("allows pending individual references for an insured-only remittance and blocks a truncated GNY name",()=>{
+  const p={...commissionPolicy(),accountName:"Oakwood Gardens at the Harbor of North Bay"};
+  const table=[["Policy","Insured Name","Amount","Effective"],["POL-1","Oakwood Gardens at the Harbor","512.31","01/01/2026"]];
+  const [source]=prepareIntakeRows(table,{...mapSource,reference:INDIVIDUAL_REFERENCE},"inbox",0,[p],"c");
+  expect(source).toMatchObject({lineRef:"",policyId:p.id,sourceDetails:{insured:"Oakwood Gardens at the Harbor"},reviewStatus:"PENDING"});
+  expect(rowIssues({...source,reviewStatus:"ELIGIBLE"},"c",[p])).toContain("Missing transaction reference");
+  const corrected={...source,reviewStatus:"ELIGIBLE" as const,lineRef:"GNY-11-123"};
+  expect(rowIssues(corrected,"c",[p])).toEqual([]);
+  expect(rowIssues({...corrected,sourceDetails:undefined,lineRef:table[1][1],note:"checked"},"c",[p]).join(" ")).toMatch(/insured name/);
+});
+it("does not suggest a literal policy number belonging to a different known insured",()=>{
+  const p={...commissionPolicy(),accountName:"Oak Trust"};
+  const other={...p,id:"other",accountId:"other",policyNumber:"POL-2",accountName:"Birch Trust"};
+  const [source]=prepareIntakeRows([["Policy","Reference","Amount","Effective","Insured Name"],
+    ["POL-1","TX2","100.00","01/01/2026","Birch Trust"]],mapSource,"inbox",0,[p,other],"c");
+  expect(source.policyId).toBe("");
+  expect(rowIssues({...source,policyId:p.id,note:"checked",reviewStatus:"ELIGIBLE"},"c",[p,other]).join(" ")).toMatch(/Birch Trust.*Oak Trust/);
 });
