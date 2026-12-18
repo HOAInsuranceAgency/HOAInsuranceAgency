@@ -100,7 +100,7 @@ export function CoverageCalculator() {
   const [step, setStep] = useState<CalcStep>("address");
   const [address, setAddress] = useState("");
   const [stateAbbr, setStateAbbr] = useState("");
-  const [stateName, setStateName] = useState("");
+  const stateName = STATE_ABBR_TO_NAME[stateAbbr] || stateAbbr;
   const [unitInput, setUnitInput] = useState("");
   const [email, setEmail] = useState("");
   const [emailSent, setEmailSent] = useState(false);
@@ -143,7 +143,6 @@ export function CoverageCalculator() {
         const st = extractStateFromPlace(place);
         if (st) {
           setStateAbbr(st);
-          setStateName(STATE_ABBR_TO_NAME[st] || st);
           setUnsupported(false);
           setStep("units");
         } else {
@@ -151,7 +150,6 @@ export function CoverageCalculator() {
           setUnsupported(true);
           setNeedsManualState(true);
           setStateAbbr("");
-          setStateName("");
         }
       });
       autocompleteRef.current = ac;
@@ -185,7 +183,6 @@ export function CoverageCalculator() {
       return;
     }
     setStateAbbr(st);
-    setStateName(STATE_ABBR_TO_NAME[st] || st);
     setUnsupported(false);
     setStep("units");
   }
@@ -247,7 +244,6 @@ export function CoverageCalculator() {
     setStep("address");
     setAddress("");
     setStateAbbr("");
-    setStateName("");
     setUnitInput("");
     setEmail("");
     setEmailSent(false);
