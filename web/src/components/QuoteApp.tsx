@@ -16,7 +16,7 @@ import NumberField from "./quote/NumberField";
 import { attachAddressAutocomplete, loadGooglePlaces } from "../lib/googlePlaces";
 import { takeHandoff } from "../lib/addressHandoff";
 import { DARK, LIGHT, ThemeContext, isDaytime, type ThemeMode } from "./quote/theme";
-import { STEPS, getFlow, validateText, type FormData, type GroupField } from "./quote/schema";
+import { PROPERTY_KIND_OPTIONS, STEPS, getFlow, validateText, type FormData, type GroupField } from "./quote/schema";
 import {
   THEME_KEY,
   clearState,
@@ -125,7 +125,14 @@ function QuoteFlow({ isDay, onToggleTheme }: { isDay: boolean; onToggleTheme: ()
     const restoredFlow = getFlow(persisted?.role ?? null);
     const usable =
       Number.isInteger(saved) && saved > 0 && saved < restoredFlow.length - 1;
-    return usable ? saved : 0;
+    if (!usable) return 0;
+    // Older association drafts could advance without choosing a property type.
+    const associationStep = restoredFlow.indexOf("assocBoard");
+    if (associationStep >= 0 && saved > associationStep &&
+        !PROPERTY_KIND_OPTIONS.some(option => option.value === persisted?.data.propertyKind)) {
+      return associationStep;
+    }
+    return saved;
   });
   const [data, setData] = useState<FormData>(() => {
     const base = persisted?.data ?? {};
@@ -236,9 +243,10 @@ function QuoteFlow({ isDay, onToggleTheme }: { isDay: boolean; onToggleTheme: ()
 
   const goNext = useCallback(() => {
     setDirection(1);
-    setStepIndex((i) => Math.min(i + 1, flow.length - 1));
+    // Two delayed clicks on the role must not skip the association question.
+    setStepIndex((i) => i === stepIndex ? Math.min(i + 1, flow.length - 1) : i);
     resetInput();
-  }, [flow.length, resetInput]);
+  }, [flow.length, stepIndex, resetInput]);
 
   /**
    * Leave the wizard from the landing screen.
@@ -375,7 +383,7 @@ function QuoteFlow({ isDay, onToggleTheme }: { isDay: boolean; onToggleTheme: ()
       }
       const v = typeof raw === "string" ? raw : "";
       if (f.kind === "select") {
-        if (!v && !f.optional) errs[f.field] = "Please choose an option.";
+        if (!f.optional && !f.options?.some(option => option.value === v)) errs[f.field] = "Please choose an option.";
         else collected[f.field] = v;
         continue;
       }
@@ -603,6 +611,8 @@ function QuoteFlow({ isDay, onToggleTheme }: { isDay: boolean; onToggleTheme: ()
                         onChange={(v) => setGroupField(f, v)}
                         options={f.options ?? []}
                         placeholder={f.placeholder}
+                        required={!f.optional}
+                        errorId={groupErr[f.field] ? `qf-${f.field}-error` : undefined}
                       />
                     )}
 
@@ -665,7 +675,7 @@ function QuoteFlow({ isDay, onToggleTheme }: { isDay: boolean; onToggleTheme: ()
                       </div>
                     )}
 
-                    {groupErr[f.field] && <p className="qf-error">{groupErr[f.field]}</p>}
+                    {groupErr[f.field] && <p id={`qf-${f.field}-error`} className="qf-error">{groupErr[f.field]}</p>}
                   </div>
                 ))}
               </div>
