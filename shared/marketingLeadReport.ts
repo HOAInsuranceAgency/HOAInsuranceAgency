@@ -1,5 +1,5 @@
 import { agencyDay } from './agencyTime';
-import { acquisitionLabel, isLeadSource, websiteLeadSource } from "./leadSource";
+import { acquisitionLabel, isLeadSource, websiteBrand, websiteLeadSource } from "./leadSource";
 import { accountPropertyType, propertyTypeLabel, webLeadPropertyType } from "./propertyType";
 
 /** A read-only snapshot. Workers unwrap communication-store rows before calling. */
@@ -25,7 +25,7 @@ export const MARKETING_REPORT_HEADERS = [
   "Premium on Record ($)", "Premium Category", "In Incumbent Average", "Premium Basis", "Premium Note",
   "Other Premium on Record", "Policy Expiration Date", "Expiration Confidence", "Hold Reason", "Quote Lead",
   "Excluded", "Exclusion Reason", "Lead Age (Days)", "Days to Last Client Response", "Days Since Last Client Response",
-  "Days Since Last Agency Outbound", "Stalled", "Notes",
+  "Days Since Last Agency Outbound", "Stalled", "Notes", "Website Brand",
 ] as const;
 const missing = "Not recorded", dayMs = 86_400_000;
 const text = (r: ReportRecord | undefined, key: string) => typeof r?.[key] === "string" ? (r[key] as string).trim() : "";
@@ -131,6 +131,7 @@ export function buildMarketingLeadReport(snapshot: ReportSnapshot, asOf: string)
     "Editorial judgments such as competitor loss, exclusions, inquiry-only status and attribution confidence beyond recorded evidence require CRM data. Organic Website alone does not establish organic search.",
     "Dates and day counts use America/New_York. This snapshot describes current records as of generation and does not reconstruct historical states.",
     "Completed staff-filed input documents count as available. Their filing dates are not treated as client receipt dates. First receipt uses only known portal or inbound-message evidence; earlier untracked receipt may be unknown.",
+    "Website Brand identifies the site from the original intake form. Property type and advertising attribution do not determine the site.",
   ];
   const carriers = new Map(snapshot.carriers.map(c => [text(c, "id"), text(c, "name")]));
   const index = {
@@ -247,6 +248,7 @@ export function buildMarketingLeadReport(snapshot: ReportSnapshot, asOf: string)
         expiryValid ? dateCell(expiration) : null, expiryConfidence, (deferred ? `Deferred until ${text(workflow, "deferredUntil")}` : missing),
         quotes.length || bound ? "Y" : missing, missing, missing, days(inquiry, asOf), days(inquiry, lastReply?.at), days(lastReply?.at, asOf), days(lastOut?.at, asOf),
         missing, notes.join("\n") || missing,
+        websiteBrand(typeof account.source === "string" ? account.source : null) ?? missing,
       ];
       return row;
     });

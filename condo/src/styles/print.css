@@ -1,0 +1,110 @@
+/* Home only. Print the currently selected brief or the completed checklist. */
+@page {
+  size: letter portrait;
+  margin: 0.65in;
+}
+@media print {
+  :root {
+    --gutter: 0;
+    scrollbar-gutter: auto;
+  }
+  html,
+  body,
+  body:has(dialog[open]) {
+    margin: 0;
+    overflow: visible;
+    color: #102743;
+    background: white;
+  }
+
+  body > *:not(main),
+  main > *:not(.brief),
+  .brief .brief-copy,
+  dialog,
+  dialog::backdrop {
+    display: none !important;
+  }
+
+  .brief,
+  .brief .split,
+  .paper {
+    display: block;
+    position: static;
+    background: white;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    animation: none !important;
+  }
+  .paper {
+    font-size: 12pt;
+    line-height: 1.55;
+    break-inside: avoid;
+  }
+  .paper h3 {
+    font-size: 23pt;
+  }
+  .paper .paper-head {
+    margin-bottom: 25px;
+  }
+  .paper .paper-head .eyebrow,
+  .paper .paper-head span + span,
+  .metric small {
+    font-size: 10.5pt;
+  }
+  .paper .detail {
+    margin: 18px 0;
+  }
+  .paper .detail b {
+    font-size: 12pt;
+  }
+  .paper .note {
+    font-size: 10pt;
+  }
+
+  .paper .print-credit,
+  .print-agency {
+    display: block;
+    font-size: 10pt;
+    margin-top: 25px;
+    padding-top: 14px;
+    border-top: 1px solid var(--gold);
+  }
+  body.print-list .brief {
+    display: none;
+  }
+
+  body.print-list dialog[open] {
+    display: block !important;
+    background: white;
+    color: #102743;
+    position: static !important;
+    inset: auto !important;
+    margin: 0 !important;
+    border-radius: 0;
+    max-height: none;
+    width: 100%;
+    max-width: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  body.print-list .dialog-content,
+  body.print-list .dialog-top {
+    padding: 12px 0;
+    background: white;
+  }
+  body.print-list .dialog-content h2 {
+    font-size: 22pt;
+  }
+  body.print-list .dialog-content p,
+  body.print-list .todo label {
+    font-size: 12pt;
+  }
+  body.print-list .dialog-foot,
+  body.print-list .dialog-top button,
+  body.print-list .todo-links,
+  body.print-list .checklist-note {
+    display: none !important;
+  }
+}

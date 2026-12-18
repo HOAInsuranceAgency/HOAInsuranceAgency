@@ -13,14 +13,31 @@ export function acquisitionLabel(value: unknown, legacy?: string | null): string
   if (legacy?.toLowerCase().startsWith("website")) return "Website · attribution not recorded";
   return legacy?.trim() || "Not recorded";
 }
-/** Form identity is distinct from paid/organic acquisition attribution. */
+export const WEBSITE_BRANDS = ["ProtectMyCondo", "ProtectMyHOA"] as const;
+export type WebsiteBrand = typeof WEBSITE_BRANDS[number];
+/** Only recognized intake sources identify a site. Either site can submit condo
+ * or unit-owner leads through the same paid and organic acquisition channels. */
+function websiteForm(source?: string | null): { brand: WebsiteBrand; label: string } | null {
+  switch (source) {
+    case "website-condo-review": return { brand: "ProtectMyCondo", label: "Condo association review" };
+    case "website-condo-owner": return { brand: "ProtectMyCondo", label: "Condo unit owner form" };
+    case "website-quote": return { brand: "ProtectMyHOA", label: "Quote form" };
+    case "website-contact": return { brand: "ProtectMyHOA", label: "Contact form" };
+    case "website-coverage-calculator": return { brand: "ProtectMyHOA", label: "Coverage calculator" };
+    case "website-blog": return { brand: "ProtectMyHOA", label: "Blog insurance review" };
+    case "website-blog-briefing": return { brand: "ProtectMyHOA", label: "Board briefing signup" };
+  }
+  if (source?.startsWith("website-assessment:") && source.slice("website-assessment:".length).trim())
+    return { brand: "ProtectMyHOA", label: "Instant assessment" };
+  if (source?.startsWith("website-ho6:") && source.slice("website-ho6:".length).trim())
+    return { brand: "ProtectMyHOA", label: "Association / HO-6 form" };
+  return null;
+}
+export function websiteBrand(source?: string | null): WebsiteBrand | null {
+  return websiteForm(source)?.brand ?? null;
+}
 export function websiteFormLabel(source?: string | null): string {
-  if (source === 'website-quote') return 'Quote form';
-  if (source === 'website-contact') return 'Contact form';
-  if (source === 'website-coverage-calculator') return 'Coverage calculator';
-  if (source?.startsWith('website-assessment:')) return 'Instant assessment';
-  if (source?.startsWith('website-ho6:')) return 'Association / HO-6 form';
-  return 'Not recorded';
+  return websiteForm(source)?.label ?? "Not recorded";
 }
 export const ATTRIBUTION_KEYS = ["gclid", "gbraid", "wbraid", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "landingPath"] as const;
 export type LeadAttribution = Partial<Record<typeof ATTRIBUTION_KEYS[number], string>>;

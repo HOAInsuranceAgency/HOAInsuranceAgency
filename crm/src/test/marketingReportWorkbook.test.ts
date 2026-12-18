@@ -14,6 +14,7 @@ function sample(): MarketingLeadReport {
   set("Quote Amount ($)", 1234.5);
   set("Premium on Record ($)", 0);
   set("Lead Age (Days)", 27);
+  set("Website Brand", "ProtectMyCondo");
   return { headers: MARKETING_REPORT_HEADERS, rows: [row], asOf: "2026-09-28T12:00:00Z", warnings: ["Unknown values remain blank or Not recorded."] };
 }
 
@@ -23,11 +24,13 @@ describe("marketing report Excel package", () => {
     const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
     const doc = new DOMParser().parseFromString(sheet, "application/xml");
     expect(doc.querySelector("parsererror")).toBeNull();
-    expect(doc.querySelectorAll('row[r="1"] c')).toHaveLength(53);
+    expect(doc.querySelectorAll('row[r="1"] c')).toHaveLength(54);
     expect([...doc.querySelectorAll('row[r="1"] c')].map(cell => cell.textContent)).toEqual(MARKETING_REPORT_HEADERS);
     expect(doc.querySelector('c[r="D1"]')?.textContent).toBe("Property Type");
     expect(doc.querySelector('c[r="E1"]')?.textContent).toBe("Property Units");
     expect(doc.querySelector('c[r="BA1"]')?.textContent).toBe("Notes");
+    expect(doc.querySelector('c[r="BB1"]')?.textContent).toBe("Website Brand");
+    expect(doc.querySelector('c[r="BB2"]')?.textContent).toBe("ProtectMyCondo");
     expect(doc.querySelector('c[r="D2"]')?.textContent).toBe("HOA/COA");
     expect(doc.querySelector('c[r="E2"] v')?.textContent).toBe("148");
     expect(doc.querySelector('c[r="S2"] v')?.textContent).toBe("46293");
@@ -35,8 +38,8 @@ describe("marketing report Excel package", () => {
     expect(doc.querySelector('c[r="AJ2"] v')?.textContent).toBe("0");
     expect(doc.querySelector('c[r="AV2"] v')?.textContent).toBe("27");
     expect(doc.querySelector('c[r="T2"] v')).toBeNull();
-    expect(doc.querySelector("dimension")?.getAttribute("ref")).toBe("A1:BA2");
-    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BA2");
+    expect(doc.querySelector("dimension")?.getAttribute("ref")).toBe("A1:BB2");
+    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BB2");
     expect(doc.querySelector("pane")?.getAttribute("topLeftCell")).toBe("C2");
     expect(doc.querySelector("pane")?.getAttribute("xSplit")).toBe("2");
     expect(strFromU8(files["xl/workbook.xml"])).toContain('name="PMH Leads - Final"');
@@ -69,7 +72,7 @@ describe("marketing report Excel package", () => {
     expect(doc.querySelector('col[min="5"]')?.getAttribute("width")).toBe("20");
     expect(doc.querySelector('col[min="34"]')?.getAttribute("width")).toBe("32");
     expect(doc.querySelector('col[min="53"]')?.getAttribute("width")).toBe("56");
-    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BA3");
+    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BB3");
   });
 
   it("stores untrusted text as literal inline strings without formulas, links or invalid XML controls", () => {
@@ -87,9 +90,9 @@ describe("marketing report Excel package", () => {
     const files = unzipSync(buildMarketingReportWorkbook(report));
     const doc = new DOMParser().parseFromString(strFromU8(files["xl/worksheets/sheet1.xml"]), "application/xml");
     expect(doc.querySelectorAll("row")).toHaveLength(1);
-    expect(doc.querySelectorAll('row[r="1"] c')).toHaveLength(53);
-    expect(doc.querySelector("dimension")?.getAttribute("ref")).toBe("A1:BA1");
-    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BA1");
+    expect(doc.querySelectorAll('row[r="1"] c')).toHaveLength(54);
+    expect(doc.querySelector("dimension")?.getAttribute("ref")).toBe("A1:BB1");
+    expect(doc.querySelector("autoFilter")?.getAttribute("ref")).toBe("A1:BB1");
   });
 
   it.each([
@@ -105,7 +108,7 @@ describe("marketing report Excel package", () => {
   });
 
   it.each([0, MARKETING_REPORT_HEADERS.length - 1, MARKETING_REPORT_HEADERS.length + 1])("refuses malformed rows with %i cells", length => {
-    expect(() => buildMarketingReportWorkbook({ ...sample(), rows: [Array(length).fill(null)] })).toThrow("rows must contain all 53 columns");
+    expect(() => buildMarketingReportWorkbook({ ...sample(), rows: [Array(length).fill(null)] })).toThrow("rows must contain all 54 columns");
   });
 
   it.each([

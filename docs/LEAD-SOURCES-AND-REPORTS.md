@@ -1,28 +1,55 @@
 # Lead sources, last contact, and report downloads
 
-Lead-source implementation: September 10, 2026. Dashboard documentation updated September 30, 2026; the historical deployment record below describes the earlier release.
+The two public sites feed the same CRM. The September 2026 deployment record below predates the ProtectMyCondo integration.
 
 ## Lead source
 
-New lead creation requires exactly one of: Google Ad Website, Organic Website, Phone, Email, Meta Ad, or Property Manager. Account type (association, individual, or other commercial) remains separate.
+Each new lead has one acquisition channel from the six choices Google Ad Website, Organic Website, Phone, Email, Meta Ad and Property Manager. Account type (association, individual or other commercial) remains separate.
 
 The account overview displays the source as text. The generated Account API denies creation and denies changes to source, leadSource, and leadAttribution, including for administrators. New leads use the validated createLead or submitWebLead server handlers. An idempotent creation retry returns the existing lead without changing its source. Other account fields remain editable.
 
 Existing records keep their original source. A historical website lead without campaign evidence appears as “Website · attribution not recorded” in the work list. Historical records are not silently labelled organic or paid.
 
-All five website forms use the same attribution capture:
+Both ProtectMyHOA (`web/`) and ProtectMyCondo (`condo/`) use [the shared submission controller](../shared/webLead.ts) and the same `submitWebLead` mutation. Each site captures the landing path and allowed campaign parameters before navigation. A new tagged landing replaces the prior campaign in the same tab on that site. Storage is scoped to the site, so links between domains must carry the campaign parameters to preserve them. If storage is blocked, submission still works but attribution may be lost between pages.
 
-- Capture a tagged landing before the visitor navigates to a form. Retain it through navigation within that tab's browsing session; a new tagged campaign replaces it.
-- Google Ad Website: gclid, gbraid, wbraid, or a Google paid UTM source/medium pair.
-- Meta Ad: an explicit Meta/Facebook/Instagram paid UTM source/medium pair. A Facebook share identifier alone does not establish paid traffic.
-- Organic Website: no recognized paid campaign marker was captured. This includes direct and untagged website traffic; it is not a claim that analytics proved an organic search visit.
-- Store only the allowed campaign parameters and landing path, not full URLs or unrelated query parameters. Preserve click-ID case. The browser can still submit if storage is blocked, but cross-page attribution cannot then be guaranteed.
+The server assigns `leadSource` from the captured campaign evidence.
 
-The server classifies the captured information at creation. Campaign evidence is retained separately from the existing website form/association lineage. The agent intake email and Front sidebar show the friendly source. Existing emails are unchanged.
+- **Google Ad Website** applies to a `gclid`, `gbraid`, `wbraid`, or Google paid UTM source and medium pair.
+- **Meta Ad** requires an explicit Meta, Facebook or Instagram paid UTM source and medium pair. A Facebook share identifier alone does not establish paid traffic.
+- **Organic Website** includes direct visits and other website submissions without a recognized paid marker. This label alone cannot establish organic search.
+
+The CRM retains campaign evidence in `leadAttribution` separately from the original form identifier. Click IDs retain their case. The shared capture excludes full URLs and unrelated query parameters.
 
 Google documents [auto-tagging and GCLID](https://support.google.com/google-ads/answer/3095550?hl=en-au), [GBRAID/WBRAID measurement](https://support.google.com/analytics/answer/11367152?hl=en), and [manual UTM tagging](https://support.google.com/analytics/answer/11242870?hl=en). Ad links must retain these markers for automatic classification; untagged historical visits cannot be reconstructed reliably.
 
-The additive website argument uses intake readiness contract 2. The website hosting build waits for the schema and handler to support it. Contract 1 remains supported for older clients.
+The ProtectMyHOA hosting build checks [intake readiness](../web/scripts/wait-for-intake-contract.mjs) for contract version 3, which includes attribution and property fields.
+
+## Website brand and form
+
+`websiteBrand(Account.source)` and `websiteFormLabel(Account.source)` in [shared/leadSource.ts](../shared/leadSource.ts) read the original intake form. A later enquiry, property classification change or campaign name cannot reassign that website. Existing accounts with a recognized source get the label without a data migration.
+
+On ProtectMyCondo, boards and property managers use `/master-policy-review/` for an association lead. Individual owners use `/unit-owners/` for a personal HO-6 review. This route shows the agency phone number until the [deployment check](../condo/README.md) confirms the CRM can route personal requests without the automatic association document email. Viewing or printing an example or checklist creates no CRM record.
+
+| Original `source` | Website brand | Website form |
+| --- | --- | --- |
+| `website-condo-review` | ProtectMyCondo | Condo association review |
+| `website-condo-owner` | ProtectMyCondo | Condo unit owner form |
+| `website-quote` | ProtectMyHOA | Quote form |
+| `website-contact` | ProtectMyHOA | Contact form |
+| `website-coverage-calculator` | ProtectMyHOA | Coverage calculator |
+| `website-assessment:<source>` | ProtectMyHOA | Instant assessment |
+| `website-ho6:<property slug>` | ProtectMyHOA | Association / HO-6 form |
+| `website-blog` | ProtectMyHOA | Blog insurance review |
+| `website-blog-briefing` | ProtectMyHOA | Board briefing signup |
+
+The two prefixed forms require a nonblank suffix. A phone call, direct staff entry, bare `website` source, or unrecognized form leaves the brand unknown. Neither the phone number, the advertising channel nor the words “condo” or “HO-6” establish which site a person used. A visitor who arrives directly and **submits a recognized form** still has a known website brand. For example, an untagged request through ProtectMyCondo’s unit-owner page has website brand **ProtectMyCondo**, lead source **Organic Website** and account type **Personal**.
+
+### Where staff see the brand
+
+- **Leads** includes Website brand in the default columns. Use Columns to add it to a customized view, search for either brand, or use Filters → Website brand to select one. Downloads follow the visible columns and filters.
+- **Account overview** shows a known website brand beside the source and form details. The Front sidebar and new internal intake briefs also identify the site when recognized. New ProtectMyCondo text alerts use the “ProtectMyCondo lead” heading.
+- **Dashboard → Leads → Lead work list** shows the brand under the lead name. Its CSV and print/PDF reports include a separate Website brand column. Commission by lead source continues to group by acquisition channel.
+- The [weekly marketing workbook](WEEKLY-MARKETING-REPORT.md) appends Website Brand in column BB, including for converted clients. Missing evidence appears as `Not recorded`.
 
 ## Last contact
 

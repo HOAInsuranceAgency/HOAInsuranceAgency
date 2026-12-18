@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { captureLeadAttribution, createWebLeadSubmission } from "../../../shared/webLead";
+import { submitCrmLead } from "../../../web/src/lib/crmLead";
 
 /**
  * Every field a website lead can carry has to be named in four places, none of
  * which the compiler connects:
  *
- *   1. `CrmLeadInput` in `web/src/lib/crmLead.ts`   — what a form may pass
+ *   1. `CrmLeadInput` in `shared/webLead.ts`        — what a form may pass
  *   2. the GraphQL variable signature               — what is declared
  *   3. the `submitWebLead(...)` argument list       — what is forwarded
  *   4. `submitWebLead.arguments` in the CRM schema  — what AppSync accepts
@@ -16,20 +18,18 @@ import { describe, expect, it } from "vitest";
  * answers reached the CRM only as a line of prose in `notes` while the columns
  * that drive the Units list and the renewal pipeline stayed empty.
  *
- * Source text rather than imports because `crmLead.ts` reads
- * `import.meta.env` at module scope and the mutation is a template string, so
- * there is nothing importable to compare.
+ * Compare the source because the interface is erased at runtime.
  */
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
-const CRM_LEAD = read("../../../web/src/lib/crmLead.ts");
+const CRM_LEAD = read("../../../shared/webLead.ts");
 const SCHEMA = read("../../amplify/data/resource.ts");
 
 /** The `CrmLeadInput` interface body → its field names. */
 function inputFields(): string[] {
   const body = CRM_LEAD.match(/export interface CrmLeadInput \{([\s\S]*?)\n\}/)?.[1];
-  if (!body) throw new Error("CrmLeadInput not found in web/src/lib/crmLead.ts");
+  if (!body) throw new Error("CrmLeadInput not found in shared/webLead.ts");
   return [...body.matchAll(/^\s{2}(\w+)\??:/gm)].map((m) => m[1]);
 }
 
@@ -88,5 +88,69 @@ describe("web lead fields agree across all four declarations", () => {
       expect(forwardedArguments()).toContain(field);
       expect(schemaArguments()).toContain(field);
     }
+  });
+});
+
+describe("shared public website lead submission", () => {
+  const endpoint = { url: "https://api.example.test/graphql", key: "public-test-key" };
+  const receipt = () => Response.json({
+    data: { submitWebLead: JSON.stringify({ ok: true, id: "receipt", uploadToken: "upload-proof" }) },
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it.each([
+    ["website-condo-review", "ASSOCIATION"],
+    ["website-condo-owner", "PERSONAL"],
+  ] as const)("keeps the fixed %s source separate from campaign and form input", async (source, type) => {
+    const request = vi.fn().mockResolvedValue(receipt());
+    vi.stubGlobal("fetch", request);
+    window.history.replaceState(null, "", "/start/?gclid=AdClick&token=private&source=website-quote");
+    captureLeadAttribution(window);
+    window.history.replaceState(null, "", "/review/");
+    const form = createWebLeadSubmission({ ...endpoint, source }, window);
+    const input = { name: "Example", type, source: "website-contact", attribution: "{}", extra: "private" };
+    await expect(form.submit(input)).resolves.toEqual({ accountId: "receipt", uploadToken: "upload-proof" });
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, init] = request.mock.calls[0];
+    expect(url).toBe(endpoint.url);
+    expect(init).toMatchObject({ headers: { "x-api-key": endpoint.key }, credentials: "omit", referrerPolicy: "no-referrer" });
+    const { variables } = JSON.parse(init.body);
+    expect(variables).toMatchObject({ name: "Example", type, source });
+    expect(JSON.parse(variables.attribution)).toEqual({ gclid: "AdClick", landingPath: "/start/" });
+    expect(init.body).not.toContain("private");
+    expect(JSON.stringify(sessionStorage)).not.toMatch(/private|retryProof|upload-proof/);
+  });
+
+  it("retries a lost receipt after reload without storing form answers or keeping proofs after success", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce(receipt());
+    vi.stubGlobal("fetch", request);
+    const config = { ...endpoint, source: "website-condo-review" };
+    const name = "Example Condominium", contactEmail = "board@example.test";
+    await expect(createWebLeadSubmission(config, window).submit({ name, contactEmail })).rejects.toThrow("Response lost");
+    const recovery = JSON.stringify(sessionStorage);
+    expect(recovery).toContain("retryProof");
+    expect(recovery).not.toContain(name);
+    expect(recovery).not.toContain(contactEmail);
+    await createWebLeadSubmission(config, window).submit({ contactEmail, name });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1][1].body).toEqual(request.mock.calls[0][1].body);
+    expect(JSON.stringify(sessionStorage)).not.toMatch(/retryProof|upload-proof/);
+  });
+
+  it("does not send a lead from a viewing-only HOA preview or an unconfigured site", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    vi.stubEnv("PUBLIC_HOA_MIGRATION_PREVIEW", "true");
+    vi.stubEnv("PUBLIC_CRM_API_URL", endpoint.url);
+    vi.stubEnv("PUBLIC_CRM_API_KEY", endpoint.key);
+    await expect(submitCrmLead({ name: "Example" }, { submissionId: "id", retryProof: "proof" })).rejects.toThrow("viewing-only");
+    await expect(createWebLeadSubmission({ source: "website-condo-owner" }, window).submit({ name: "Example" }))
+      .rejects.toThrow("temporarily unavailable");
+    expect(request).not.toHaveBeenCalled();
   });
 });

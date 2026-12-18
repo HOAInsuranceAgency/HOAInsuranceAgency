@@ -4,7 +4,7 @@ import { Select } from "../../components/ui/Select";
 import { Button } from "../../components/ui/Button";
 import { Table } from "../../components/ui/Table";
 import { ReportDownload } from "../../components/ReportDownload";
-import { acquisitionLabel, websiteFormLabel } from "../../../../shared/leadSource";
+import { acquisitionLabel, websiteBrand, websiteFormLabel, type WebsiteBrand } from "../../../../shared/leadSource";
 import { loadCommercial, teammateName, type CommercialData } from '../../lib/commercial';
 import { EMPTY_LEADS_DATA, loadDashboardAccountQuotes, loadLeadsDashboard, type CompactQuote } from '../../lib/dashboardLeadData';
 import { unfinishedSelectedPackage } from '../../../../shared/dashboardLeadSelection';
@@ -46,6 +46,7 @@ interface LeadRow {
   id: string;
   name: string;
   source: string | null;
+  brand: WebsiteBrand | null;
   lastContact: string | null;
   /** ISO datetime — when the lead entered the pipeline. */
   entered: string | null;
@@ -130,6 +131,7 @@ export default function LeadsTab() {
         id: l.id,
         name: l.name,
         source: acquisitionLabel(l.leadSource, l.source),
+        brand: websiteBrand(l.source),
         lastContact: contactHistory.contacts[l.id]?.at ?? null,
         entered: l.createdAt ?? null,
         expires: l.currentPolicyExpiration ?? null,
@@ -178,7 +180,7 @@ export default function LeadsTab() {
       <div className="card">
         <div className="card-head">
           <h2>Lead work list</h2>
-          <ReportDownload disabled={!salespersonSelection || !worklistReady || worklist.loading || contactHistory.loading || !!contactHistory.error} report={{ title: "Lead work list", filters: `Open leads and packages being bound · sorted by ${sortKey} (${dir}) · Salesperson: ${people.find(person => person.key === salespersonSelection)?.label ?? 'Choose a salesperson'}`, sections: [{ title: "Leads", columns: ["Lead", "Salesperson", "City", "State", "Lead source", "Website form", "Estimated opportunity (USD)", "Pending commission (USD)", "Commission basis", "Last contact (local)", "Entered", "Incumbent expires", "Pipeline", "Quote count", "TIV (USD)"], rows: sorted.map(r => [r.name, r.salesperson, r.city, r.state, r.source, r.form, r.estimate == null ? null : r.estimate / 100, r.pending == null ? null : r.pending / 100, r.basis, r.lastContact ? fmtDateTime(r.lastContact) : "No contact recorded", r.entered?.slice(0, 10), r.expires, r.standing?.status ?? "Unworked", r.standing?.count ?? 0, r.tiv]) }] }} />
+          <ReportDownload disabled={!salespersonSelection || !worklistReady || worklist.loading || contactHistory.loading || !!contactHistory.error} report={{ title: "Lead work list", filters: `Open leads and packages being bound · sorted by ${sortKey} (${dir}) · Salesperson: ${people.find(person => person.key === salespersonSelection)?.label ?? 'Choose a salesperson'}`, sections: [{ title: "Leads", columns: ["Lead", "Salesperson", "City", "State", "Lead source", "Website form", "Estimated opportunity (USD)", "Pending commission (USD)", "Commission basis", "Last contact (local)", "Entered", "Incumbent expires", "Pipeline", "Quote count", "TIV (USD)", "Website brand"], rows: sorted.map(r => [r.name, r.salesperson, r.city, r.state, r.source, r.form, r.estimate == null ? null : r.estimate / 100, r.pending == null ? null : r.pending / 100, r.basis, r.lastContact ? fmtDateTime(r.lastContact) : "No contact recorded", r.entered?.slice(0, 10), r.expires, r.standing?.status ?? "Unworked", r.standing?.count ?? 0, r.tiv, r.brand]) }] }} />
           <span className="muted small">sorted by incumbent expiration</span>
         </div>
         <p className="muted small">Last contact includes prospect emails, calls and texts in either direction. Times are shown in your local time zone.</p>
@@ -212,6 +214,7 @@ export default function LeadsTab() {
                   >
                     <td>
                       <strong>{r.name}</strong>
+                      {r.brand && <div className="muted small">{r.brand}</div>}
                       {r.partiallyBound && <div><span className="badge amber">Binding in progress</span></div>}
                     </td>
                     <td>{r.salesperson}</td><td>{r.city || '—'}</td><td>{r.state || '—'}</td><td>{r.form}</td>

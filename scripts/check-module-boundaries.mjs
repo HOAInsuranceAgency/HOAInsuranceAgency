@@ -15,7 +15,7 @@ export function inspectSource(source, filename, repository = root) {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, filename.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const local = normalized(relative(repository, filename));
   const shared = within(local, 'shared');
-  const browser = within(local, 'crm/src') || within(local, 'web/src');
+  const browser = within(local, 'crm/src') || within(local, 'web/src') || within(local, 'condo/src');
   const primitive = within(local, 'crm/src/components/ui');
   const server = within(local, 'crm/amplify');
   const errors = [];
@@ -31,7 +31,7 @@ export function inspectSource(source, filename, repository = root) {
     const target = name.startsWith('.') ? normalized(relative(repository, resolve(dirname(filename), name))) : name;
     if (shared && (!name.startsWith('.') || !within(target, 'shared'))) report(node, 'Shared business rules may depend only on other shared modules.');
     if (browser && !typeOnly && within(target, 'crm/amplify')) report(node, 'Browser code must not load server runtime modules; use a shared contract or type-only schema import.');
-    if (browser && (['crm/fixtures', 'crm/scripts', 'crm/src/test', 'web/tests'].some(directory => within(target, directory)) || /\.(?:test|spec)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/.test(target))) report(node, 'Production browser modules must not depend on test fixtures or preview tools.');
+    if (browser && (['crm/fixtures', 'crm/scripts', 'crm/src/test', 'web/tests', 'condo/tests', 'condo/scripts'].some(directory => within(target, directory)) || /\.(?:test|spec)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/.test(target))) report(node, 'Production browser modules must not depend on test fixtures or preview tools.');
     if (primitive && name.startsWith('.') && !within(target, 'crm/src/components/ui')) report(node, 'UI primitives must not depend on feature or data modules.');
     if (server && within(target, 'crm/src')) report(node, 'Server code must not import frontend modules; use shared business rules.');
   }
@@ -102,7 +102,7 @@ export function moduleBoundaryViolations(repository = root) {
         ? inspectFile(readFileSync(path, 'utf8'), path, repository) : [];
     });
   }
-  return ['shared', 'crm/src', 'crm/amplify', 'web/src'].flatMap(path => walk(join(repository, path)));
+  return ['shared', 'crm/src', 'crm/amplify', 'web/src', 'condo/src'].flatMap(path => walk(join(repository, path)));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -19,12 +19,12 @@ export const friendlyError = (error: unknown) => error instanceof Error ? error.
 const today = agencyDay(new Date());
 const copy = <T,>(value: T): T => structuredClone(value);
 export const accounts = [
-  { id: 'maple', name: 'Maple Grove Condominium (fictional)', city: 'Worcester', state: 'MA', unitCount: 84, totalInsuredValue: 24000000, currentPolicyExpiration: addCalendarDays(today, 55) },
-  { id: 'willow', name: 'Willow Court Condominium (fictional)', city: 'Boston', state: 'MA', unitCount: 32, totalInsuredValue: 6850000, currentPolicyExpiration: addCalendarDays(today, 80) },
-  { id: 'cedar', name: 'Cedar Landing Association (fictional)', city: 'Providence', state: 'RI', unitCount: 120, totalInsuredValue: 31000000, currentPolicyExpiration: addCalendarDays(today, 22) },
+  { id: 'maple', source: 'website-condo-review', leadSource: 'ORGANIC_WEBSITE', name: 'Maple Grove Condominium (fictional)', city: 'Worcester', state: 'MA', unitCount: 84, totalInsuredValue: 24000000, currentPolicyExpiration: addCalendarDays(today, 55) },
+  { id: 'willow', source: 'website-quote', leadSource: 'ORGANIC_WEBSITE', name: 'Willow Court Condominium (fictional)', city: 'Boston', state: 'MA', unitCount: 32, totalInsuredValue: 6850000, currentPolicyExpiration: addCalendarDays(today, 80) },
+  { id: 'cedar', source: 'website-contact', leadSource: 'GOOGLE_AD_WEBSITE', name: 'Cedar Landing Association (fictional)', city: 'Providence', state: 'RI', unitCount: 120, totalInsuredValue: 31000000, currentPolicyExpiration: addCalendarDays(today, 22) },
   { id: 'harbor', name: 'Harbor Point Association (fictional)', city: 'New Haven', state: 'CT', unitCount: 60, totalInsuredValue: 17000000, currentPolicyExpiration: addCalendarDays(today, 110) },
-  { id: 'pine', name: 'Pine Ridge Condominium (fictional)', city: 'Portland', state: 'ME', unitCount: 18, totalInsuredValue: 4200000, currentPolicyExpiration: null },
-  { id: 'oak', name: 'Oak Terrace Association (fictional)', city: 'Lowell', state: 'MA', unitCount: 45, totalInsuredValue: 12000000, currentPolicyExpiration: addCalendarDays(today, 14) },
+  { id: 'pine', source: 'website-condo-review', leadSource: 'GOOGLE_AD_WEBSITE', name: 'Pine Ridge Condominium (fictional)', city: 'Portland', state: 'ME', unitCount: 18, totalInsuredValue: 4200000, currentPolicyExpiration: null },
+  { id: 'oak', source: 'website-blog', leadSource: 'ORGANIC_WEBSITE', name: 'Oak Terrace Association (fictional)', city: 'Lowell', state: 'MA', unitCount: 45, totalInsuredValue: 12000000, currentPolicyExpiration: addCalendarDays(today, 14) },
 ].map(a => ({ ...a, stage: 'LEAD', type: 'ASSOCIATION', createdAt: today + 'T12:00:00Z', updatedAt: today + 'T12:00:00Z', address: '125 Sample Drive', zip: '01608', county: 'Sample County', notes: 'Fictional local review record.' })) as Account[];
 const contacts = accounts.map((a, i) => ({ id: `contact-${a.id}`, accountId: a.id, name: ['Jordan Ellis', 'Riley Chen', 'Sam Rivera', 'Morgan Lee', 'Taylor Clark', 'Casey Kim'][i] + ' (fictional)', email: `${a.id}@example.invalid`, phone: '(617) 555-0100', isPrimary: true })) as Contact[];
 const entries: Record<string, CommercialEntry> = Object.fromEntries(accounts.map((a, i) => [a.id, {

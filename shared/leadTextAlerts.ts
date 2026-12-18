@@ -1,4 +1,5 @@
 import { accountPath } from './crmRoutes';
+import { websiteBrand } from './leadSource';
 /**
  * Who gets texted when a web lead lands, and what the text says.
  *
@@ -104,7 +105,7 @@ export function leadText(lead: LeadSummary, baseUrl: string): string {
   const who = [lead.contactName, lead.contactPhone].filter(Boolean).join(" ");
   const detail = [where, who].filter(Boolean).join(" - ");
 
-  const head = "New HOA lead: ";
+  const head = websiteBrand(lead.source) === "ProtectMyCondo" ? "ProtectMyCondo lead: " : "New HOA lead: ";
   const parts = detail ? 3 : 2;
   // Everything but the association name is a fixed cost, including the ". "
   // between each part. Whatever is left is the name's.

@@ -1,6 +1,6 @@
 import { withAccountTab } from '../../../shared/crmRoutes';
 import { Button } from "./ui/Button";
-import { acquisitionLabel } from "../../../shared/leadSource";
+import { acquisitionLabel, websiteBrand } from "../../../shared/leadSource";
 import { communicationRequest as request } from "../lib/communications";
 import { useAsyncResource } from "../lib/useAsyncResource";
 import { fmtDate, fmtProviderPhone } from "../lib/client";
@@ -10,8 +10,12 @@ export default function CommunicationAccountSummary({ accountId, open }: { accou
   const resource = useAsyncResource(() => request("accountSummary", { accountId }), [accountId], { initialData: null, errorMessage: "Account details are temporarily unavailable" , live: true });
   if (!resource.data) return <div className="front-lead-summary"><p className="muted small">{resource.error || "Loading account details…"}</p>{resource.error && <Button variant="secondary"  onClick={() => void resource.refetch()}>Retry account details</Button>}</div>;
   const s = resource.data.summary;
+  const brand = websiteBrand(s.source);
   return <section className="front-lead-summary" aria-label="Lead summary">
-    <p className="front-eyebrow">{s.leadSource ? acquisitionLabel(s.leadSource) : leadSourceLabel(s.source)}</p><h1>{s.name}</h1>
+    <p className="front-eyebrow">
+      {brand && <><span>{brand}</span> · </>}
+      <span>{s.leadSource ? acquisitionLabel(s.leadSource) : leadSourceLabel(s.source)}</span>
+    </p><h1>{s.name}</h1>
     {s.contacts.map(c => <div className="front-contact" key={c.id}>
       {c.name && c.name !== s.name && <strong>{c.name}</strong>}
       {c.email && <ContactActions kind="email" value={c.email} contactName={c.name} />}

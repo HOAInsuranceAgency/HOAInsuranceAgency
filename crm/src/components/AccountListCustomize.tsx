@@ -15,6 +15,7 @@ import type {
   AccountListStage,
 } from "../../../shared/accountViews";
 import { LEAD_PROGRESS_LABELS } from "../../../shared/leadProgress";
+import { WEBSITE_BRANDS } from "../../../shared/leadSource";
 import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
 import Modal from "./Modal";
 import { Button } from "./ui/Button";
@@ -215,6 +216,8 @@ export default function AccountListCustomize({
                 <div className="account-filter-rules">
                   {filters.map((rule, index) => {
                     const kind = ACCOUNT_LIST_FIELDS[rule.field].kind;
+                    const choices = rule.field === "brand" ? WEBSITE_BRANDS
+                      : rule.field === "status" ? Object.values(LEAD_PROGRESS_LABELS) : null;
                     const update = (patch: Partial<AccountListFilter>) =>
                       setFilters(
                         filters.map((r, i) =>
@@ -230,7 +233,7 @@ export default function AccountListCustomize({
                             onChange={(e) =>
                               update({
                                 field: e.target.value,
-                                operator: filterOperators(
+                                operator: e.target.value === "brand" ? "eq" : filterOperators(
                                   ACCOUNT_LIST_FIELDS[e.target.value].kind,
                                 )[0],
                                 value: "",
@@ -276,7 +279,7 @@ export default function AccountListCustomize({
                                 <option value="true">Yes</option>
                                 <option value="false">No</option>
                               </Select>
-                            ) : rule.field === "status" &&
+                            ) : choices &&
                               ["eq", "ne"].includes(rule.operator) ? (
                               <Select
                                 aria-label={`Filter ${index + 1} value`}
@@ -286,7 +289,7 @@ export default function AccountListCustomize({
                                 }
                               >
                                 <option value="">Choose…</option>
-                                {Object.values(LEAD_PROGRESS_LABELS).map(
+                                {choices.map(
                                   (label) => (
                                     <option key={label}>{label}</option>
                                   ),

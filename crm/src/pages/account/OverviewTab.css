@@ -39,6 +39,10 @@
   overflow-wrap: anywhere;
 }
 
+.overview-source dd + dt {
+  margin-top: 6px;
+}
+
 .overview-details-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

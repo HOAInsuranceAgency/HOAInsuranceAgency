@@ -1,0 +1,32 @@
+---
+import Site from "../layouts/Site.astro";
+import Review from "../components/Review.astro";
+import Icon from "../components/Icon.astro";
+import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
+// Keep the association-only document request out of personal policy inquiries.
+const online = import.meta.env.PUBLIC_OWNER_INTAKE === "true";
+---
+<Site title="Condo unit owner insurance and HO-6 reviews | ProtectMyCondo"
+  description="Request an individual HO-6 review. Compare your coverage for unit interiors, personal belongings and loss assessments with the association’s policy.">
+  {online ? <Review audience="owner" /> :
+    <section class="wrap owner-review">
+      <div>
+        <div class="kicker">For condo unit owners</div>
+        <h1>Where does your unit coverage begin?</h1>
+        <p class="lead">Your association’s master policy may leave you responsible for some interior finishes, personal belongings or a share of a deductible. Ask {AGENCY.name} for an individual HO-6 review.</p>
+        <a class="btn" href={AGENCY_FMT.phoneHref}><Icon name="phone" /> Call {AGENCY.phone}</a>
+        <p>Have your current policy, the building’s insurance certificate and any lender requirements handy. Tell our team you found us through ProtectMyCondo.</p>
+        <a class="textlink" href="/master-policy-review/"><span>Need a policy for the building?</span><Icon name="arrow" /></a>
+      </div>
+      <img src="/images/ho6-unit-owner.jpg" width="1200" height="960" alt="A unit owner reviewing her insurance paperwork." />
+    </section>
+  }
+</Site>
+<style>
+  .owner-review{display:grid;grid-template-columns:1fr 1fr;gap:clamp(36px,6vw,90px);padding-block:clamp(44px,6vw,92px);align-items:center}
+  h1{margin:22px 0}
+  p{margin-bottom:24px;color:var(--slate)}
+  .btn{margin-bottom:24px}
+  img{width:100%;height:auto;border-radius:8px}
+  @media(max-width:800px){.owner-review{grid-template-columns:1fr}}
+</style>

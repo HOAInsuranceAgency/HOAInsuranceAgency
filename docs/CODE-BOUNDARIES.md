@@ -5,10 +5,44 @@ adapters in `crm/src/lib`, server infrastructure under `crm/amplify`, and pure
 business rules and cross-app contracts in `shared`. Feature components compose
 those layers and retain their domain-specific workflow decisions.
 
+## Public sites and shared intake
+
+`web/` builds ProtectMyHOA. The sibling Astro app in `condo/` builds ProtectMyCondo
+with its own routes, layout, static assets, forms and lockfile. Both sites submit
+to the same CRM. The condo homepage examples and checklists run locally. Only
+the review forms create leads.
+
+| Owner | Responsibility |
+| --- | --- |
+| [condo/src/lib/intake.ts](../condo/src/lib/intake.ts) and [review.ts](../condo/src/lib/review.ts) | Validate and map the two review routes. Bind `website-condo-review` for association requests and `website-condo-owner` for personal HO-6 requests. |
+| [web/src/lib/crmLead.ts](../web/src/lib/crmLead.ts) | Adapt the shared controller for React. Keep the ProtectMyHOA preview guard and document-upload workflow in this app. |
+| [shared/webLead.ts](../shared/webLead.ts) and [webLeadApi.ts](../shared/webLeadApi.ts) | Capture allowed attribution fields, submit the declared GraphQL variables, handle retry identity and validate the intake receipt. Callers supply browser capabilities, endpoint configuration and transport. |
+| [shared/leadSource.ts](../shared/leadSource.ts) | Classify acquisition from campaign evidence. Derive website brand and form from the recognized original `Account.source` through `websiteBrand` and `websiteFormLabel`. |
+| [crm/amplify/functions/lead-intake](../crm/amplify/functions/lead-intake) | Validate submissions, enforce idempotency, persist the original source and channel, and queue follow-up. |
+
+Each form owns one submission controller. An unchanged request can reuse its
+identity after an uncertain response. Session storage holds a fingerprint and
+retry proof for recovery. Changed answers start a new attempt. The controller
+does not schedule background retries.
+
+Use the same brand mapping in staff views, alerts and reports. Phone calls and
+direct staff entries carry no website identity unless there is a recognized
+original form. Never infer the brand from property type, a campaign or contact
+information. See [Lead sources and reports](LEAD-SOURCES-AND-REPORTS.md) for
+the mapping and staff-facing labels.
+
+## Verification
+
 `npm run verify` is the repository's standard validation entry point. Its plan is
-defined in `scripts/verify.mjs`; `.github/workflows/verify.yml` runs that same plan
-for every PR targeting main or staging. Both app dependency sets are installed
-from their existing lockfiles; there is no third dependency installation.
+defined in `scripts/verify.mjs`. The workflow in `.github/workflows/verify.yml` runs
+the same plan for every PR targeting main or staging. CI installs locked
+dependencies for `crm/`, `web/`, `condo/` and `.github/blog/`.
+
+Run `npm run verify:condo` from the repository root for the tooling tests, module
+boundaries, condo tests, type checks, static build and generated-site checks.
+The verifier strips public CRM configuration and `PUBLIC_ALLOW_INDEXING` from
+its environment. Use the full verification plan for changes to the shared intake
+contract so both sites and the CRM are covered.
 
 The verifier runs the existing tests and compilation/build commands. Backend
 synthesis uses non-secret settings from the retained deployment contracts and
@@ -28,10 +62,14 @@ Node 22 and 24 run the identical verifier in CI. Bounded fork workers preserve
 per-process timezone semantics, and TypeScript validation scripts use Node's tsx loader without
 opening a local IPC listener.
 
-Architecture rules enforced by `scripts/check-module-boundaries.mjs`:
+## Module boundaries
 
-- Shared business rules import only other shared modules. Pass configuration and
-  data into these rules instead of accessing browser storage or process.env.
+`scripts/check-module-boundaries.mjs` checks the following rules across the
+three apps and shared modules.
+
+- Shared modules import only other shared modules. Inject browser capabilities
+  and configuration at the app boundary. Keep platform globals and environment
+  reads out of shared code.
 - UI primitives depend on other primitives and UI libraries, rather than feature
   components, pages, or API/data helpers.
 - Browser code cannot load server runtime modules, including pure-looking helpers.
@@ -45,7 +83,13 @@ and JSON-LD are handled separately. Its tests introduce forbidden dependencies a
 verify they are caught, including deployed Lambda monitoring wrappers and static
 script sources. This is the single source-boundary checker; the shared enum/schema
 compile proofs remain in the CRM's `schemaContracts.test.ts`.
-Production browser source also cannot import fictional records, test helpers or preview tools, including their types. The CRM verifier compiles every local preview using its declared replacements; ordinary component tests use isolated test clients and data-only builders instead of importing preview entry points.
+
+Production browser source in `crm/src`, `web/src` and `condo/src` cannot import
+test fixtures or preview tools, including their types. Keep condo verification
+helpers under `condo/tests` or `condo/scripts` and browser behavior under
+`condo/src/scripts` or `condo/src/lib`. The CRM verifier compiles each local
+preview with its declared replacements. Component tests use isolated test
+clients and data-only builders.
 
 The existing control architecture suite additionally checks native controls,
 inline styling, CSS recipes and component usage.

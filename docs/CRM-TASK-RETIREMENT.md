@@ -14,7 +14,7 @@ September 29, 2026. This implementation is intended for review through a pull re
 
 No task tables or task data are deleted by this change. The old MarketingTask model remains for storage compatibility, while signed-in browser access is denied. Old communication tasks and notifications retain their data; the worker can remove their obsolete queue metadata without generating reminders or new tasks.
 
-The weekly marketing workbook retains its 53 columns and includes all CRM leads and converted clients. Historical task due dates, blockers and document requests no longer establish a current status. The report continues to use recorded accounts, communication, documents, quotes and policies. Where no current evidence exists, fields stay `Not recorded`.
+The weekly marketing workbook retains its original 53 columns, appends Website Brand as column BB and includes all CRM leads and converted clients. Historical task due dates, blockers and document requests no longer establish a current status. The report continues to use recorded accounts, communication, documents, quotes and policies. Where no current evidence exists, fields stay `Not recorded`.
 
 ## Staging acceptance
 
