@@ -1,6 +1,7 @@
 import {get as getCommunication,check as checkCommunication,put as putCommunication,row as communicationRow} from '../communications/store';
 import { newPolicyHandoff } from '../communications/policyHandoff';
 import { confirmedBindingChecks } from '../communications/bindingWorkflow';
+import { carrierPolicyNumber } from '../../../../shared/policyNumber';
 import { agencyDay } from '../../../../shared/agencyTime';
 import { ipfsFinancedCents, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
 import { allocateIpfsAgreement, bindBillingConditions, normalizedIpfsRef, assertPriorIpfsBilling } from './ipfs-bind';
@@ -222,6 +223,9 @@ export async function bindPolicy(event: Event, input: Data, isOwner = false) {
   const agreement = ipfsAgreementRef ? await allocateIpfsAgreement(accountId, ipfsAgreementRef, quote) : undefined;
   const initialFee=brokerFeeCents(quote.brokerFee as number|undefined)>0?await getFee(quoteId):undefined;
   const history = external ? await quoteSourceBillingHistory(quote, initialFee) : undefined;
+  const issuedNumber = typeof input.policyNumber === 'string' ? input.policyNumber.trim() : '';
+  if (issuedNumber && !carrierPolicyNumber(issuedNumber, policyId))
+    throw new Error('Enter the carrier policy number or leave it blank until issued.');
   const policy = {
     ...(quote.clientBillingSelected === true ? {clientBillingSelected:true} : {}),
     ...(!setupPending ? {commissionSnapshotId:policyId} : {}),
@@ -236,7 +240,7 @@ export async function bindPolicy(event: Event, input: Data, isOwner = false) {
     __typename: 'Policy',
     accountId,
     quoteId,
-    policyNumber: typeof input.policyNumber === 'string' ? input.policyNumber.trim() : '',
+    policyNumber: issuedNumber,
     status: 'ACTIVE',
     datePolicyBound: at,
     billType: input.billType,

@@ -115,6 +115,13 @@ beforeEach(() => {
   h.send.mockResolvedValue({ Items: [] });
   h.commit.mockResolvedValue(undefined);
 });
+
+it('allows binding without an issued number but rejects a pasted placeholder', async () => {
+  await expect(bindPolicy(event, { ...input(), policyNumber: 'Policy number pending' })).rejects.toThrow('leave it blank');
+  expect(h.commit).not.toHaveBeenCalled();
+  await bindPolicy(event, { ...input(), policyNumber: '' });
+  expect(h.commit).toHaveBeenCalledTimes(1);
+});
 it('atomically binds, converts the lead, and freezes the original producer rate without a receipt', async () => {
   const result = await bindPolicy(event, input());
   expect(result.policy.passThroughCharges).toEqual([]);

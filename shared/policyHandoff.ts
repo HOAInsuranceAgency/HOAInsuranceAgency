@@ -6,7 +6,7 @@ export interface PolicyNumberChange {
  reviewedBy?:string; reviewedAt?:string; reviewEvidence?:string;
 }
 export interface PolicyHandoff {accountId:string;policyId:string;quoteId:string;ownerId:string;requestedOwnerId?:string;acceptedAt?:string;tasks:HandoffTask[];createdAt:string;policyNumberChange?:PolicyNumberChange;discrepancy?:{description:string;reportedAt:string;reportedBy:string;resolvedAt?:string;resolvedBy?:string;resolution?:string};}
-export interface HandoffView extends PolicyHandoff {version:number;escalations:Record<string,'NONE'|'OWNER'|'MANAGER'|'ADMINISTRATOR'>;escalationTargets?:Record<string,string>;calendarReviewNeeded?:boolean;}
+export interface HandoffView extends PolicyHandoff {missingPolicyNumber?:boolean;version:number;escalations:Record<string,'NONE'|'OWNER'|'MANAGER'|'ADMINISTRATOR'>;escalationTargets?:Record<string,string>;calendarReviewNeeded?:boolean;}
 
 /** Waiting on prerequisites is not overdue work. Shared by the panel and routing. */
 export function handoffTaskBlocked(handoff:PolicyHandoff,task:HandoffTask):string|undefined {

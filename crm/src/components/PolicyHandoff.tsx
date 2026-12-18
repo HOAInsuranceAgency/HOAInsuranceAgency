@@ -1,4 +1,5 @@
 import Modal from './Modal';
+import {carrierPolicyNumber} from '../../../shared/policyNumber';
 import {automaticTask} from '../../../shared/handoffFacts';
 import HandoffResources from './HandoffResources';
 import {reviewPolicyNumber} from '../lib/commissions';
@@ -21,7 +22,7 @@ function localDateTime(value?:string){
  const pad=(n:number)=>String(n).padStart(2,'0');
  return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes());
 }
-export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary}:{accountId:string;onSummary?:(rows:HandoffView[]|undefined)=>void;policyNumbers?:Record<string,string>;onLoaded?:(policyIds:string[])=>void}){
+export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary,onNumberApplied}:{onNumberApplied?:()=>Promise<void>;accountId:string;onSummary?:(rows:HandoffView[]|undefined)=>void;policyNumbers?:Record<string,string>;onLoaded?:(policyIds:string[])=>void}){
   const resource=useAsyncResource(()=>communicationRequest('policyHandoffs',{accountId}),[accountId],{live:true});
   useEffect(()=>{if(resource.data)onLoaded?.(resource.data.handoffs.map(h=>h.policyId));},[resource.data,onLoaded]);
   useEffect(()=>{onSummary?.(resource.error||resource.refreshError?undefined:resource.data?.handoffs);},[onSummary,resource.data,resource.error,resource.refreshError]);
@@ -58,7 +59,11 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   async function reviewNumber(decision:'APPROVE'|'REJECT'){
     if(!numberChange?.handoff.policyNumberChange||busy)return;setBusy(true);setError('');
     const handoff=numberChange.handoff;
-    try{await reviewPolicyNumber({accountId,policyId:handoff.policyId,version:handoff.version,requestId:handoff.policyNumberChange!.id,decision,evidence});setNumberChange(null);await resource.refetch();}
+    try{
+      await reviewPolicyNumber({accountId,policyId:handoff.policyId,version:handoff.version,requestId:handoff.policyNumberChange!.id,decision,evidence});
+      setNumberChange(null);
+      await Promise.all([resource.refetch(),decision==='APPROVE' && onNumberApplied?.()]);
+    }
     catch(e){setError(friendlyError(e,'Could not review the policy number.'));}finally{setBusy(false);}
   }
   function changeOwner(handoff:HandoffView,task?:HandoffTask){setError('');setOwnerChange({handoff,task,userId:task?.requestedOwnerId||task?.ownerId||'',backupIds:task?.backupIds??[]});}
@@ -79,7 +84,15 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   }
   if(!resource.data?.handoffs.length&&!resource.error&&!resource.refreshError)return null;
   const active=editing?.handoff??ownerChange?.handoff??numberChange?.handoff??discrepancy;
-  const policyLabel=active?.policyNumberChange?.status==='APPLIED' ? active.policyNumberChange.proposedNumber : active&&policyNumbers[active.policyId];
+  const finalNumber=(h:HandoffView)=>carrierPolicyNumber(
+    h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId],h.policyId);
+  const policyLabel=active && finalNumber(active);
+  const validNumber=numberChange && carrierPolicyNumber(numberChange.number,numberChange.handoff.policyId);
+  const unchanged=numberChange && !numberChange.review && validNumber && validNumber===policyLabel;
+  const reviewNeedsNumber=editing?.taskId==='policyReview' && !policyLabel;
+  const tasks=resource.data?.handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'))??[];
+  const unassigned=tasks.filter(t=>!t.ownerId);
+  const provisional=tasks.some(t=>t.provisional);
   const resolution=editing?.taskId==='discrepancyTriage'&&status==='DONE';
   function closePanel(){
     if(busy)return;
@@ -87,22 +100,41 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   }
   return <section ref={surfaceRef} onClickCapture={e=>{
     if(!formOpen && e.target instanceof Element) returnFocusRef.current=e.target.closest('button');
-  }} className="policy-handoff workflow-surface"><div className="section-header"><div><h3>Post-bind handoff</h3><p className="small muted">Issuance, delivery and billing — with a clear owner for each step.</p></div>{!resource.error && !resource.refreshError && resource.data && <span className="workflow-tag">{resource.data?.handoffs.reduce((n,h)=>n+h.tasks.filter(t=>t.status!=='DONE').length,0)??0} outstanding</span>}</div>{(resource.error||resource.refreshError)&&<p role="alert">{resource.error||resource.refreshError} <Button variant="secondary" disabled={resource.loading||busy} onClick={()=>void resource.refetch()}>Retry handoff</Button></p>}
-    {resource.data?.administrator&&resource.data.handoffs.some(h=>h.calendarReviewNeeded)&&<p className="small warning-text">The holiday calendar is nearing its end or has expired. Review Hours &amp; holidays in Admin Settings.</p>}
+  }} className="policy-handoff workflow-surface"><div className="section-header"><div><h3>Post-bind handoff</h3><p className="small muted">Issuance, delivery and billing — with a clear owner for each step.</p></div>{!resource.error && !resource.refreshError && resource.data && <span className="workflow-tag">{tasks.length} outstanding</span>}</div>{(resource.error||resource.refreshError)&&<p role="alert">{resource.error||resource.refreshError} <Button variant="secondary" disabled={resource.loading||busy} onClick={()=>void resource.refetch()}>Retry handoff</Button></p>}
+    {!resource.error && !resource.refreshError && <div className="handoff-notices">
+      {unassigned.length>0 && <p><strong>{unassigned.length} unassigned</strong> · {[...new Set(unassigned.map(t=>t.label))].join(', ')}. The handoff owner or administrator can request an assignment under Manage owner.</p>}
+      {provisional && <p><strong>Provisional dates</strong> · Confirm the marked targets against the agency calendar. Carrier deadlines still apply.</p>}
+      {resource.data?.administrator && (provisional || resource.data.handoffs.some(h=>h.calendarReviewNeeded)) &&
+        <p>Check the calendar period and closures in Admin Settings → Hours &amp; holidays. Review existing targets separately.</p>}
+    </div>}
     {resource.data?.handoffs.map(h=>{
       const issueOpen=!!h.discrepancy&&!h.discrepancy.resolvedAt,reviewer=h.tasks.find(t=>t.id==='policyReview');
+      const openTasks=h.tasks.filter(t=>t.status!=='DONE');
+      const missingOwners=openTasks.filter(t=>!t.ownerId).length;
+      const pending=h.policyNumberChange?.status==='PENDING';
+      const number=finalNumber(h);
+      const needsNumber=!number && !pending && reviewer && reviewer.status!=='DONE' && h.tasks.some(t=>t.id==='policyCollection' && t.status==='DONE');
       return <details key={h.policyId} open={resource.data?.handoffs.length===1}>
-        <summary><span className="handoff-policy-title"><strong>{h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||'Policy number pending'}</strong><span>{name(h.ownerId)}</span></span><span className="workflow-tag">{h.tasks.filter(t=>t.status!=='DONE').length} outstanding</span></summary>
+        <summary>
+          <span className="handoff-policy-title">
+            <strong>{number||'Policy number pending'}</strong><span>{name(h.ownerId)}</span>
+            {issueOpen && <small>Discrepancy open</small>}
+            {pending && <small>Awaiting number review</small>}
+            {needsNumber && <small>Final number needed</small>}
+            {missingOwners>0 && <small>{missingOwners} unassigned</small>}
+          </span>
+          <span className="workflow-tag">{openTasks.length} outstanding</span>
+        </summary>
         <div className="toolbar">
           <p className="small muted">{h.requestedOwnerId?`Awaiting ${name(h.requestedOwnerId)} to accept. ${name(h.ownerId)} remains responsible.`:'The current owner remains responsible until a teammate accepts.'}</p>
           {permissions.edit&&h.requestedOwnerId===actor&&!!actor&&<Button disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_OWNER'})}>Accept handoff</Button>}
           {canManage(h)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h)}>Transfer ownership</Button>}
-          {canManage(h,reviewer)&&h.policyNumberChange?.status!=='PENDING'&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number:h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||''});setEvidence('');setError('');}}>Propose final policy number</Button>}
+          {(canManage(h,reviewer)||reviewer&&canUpdate(h,reviewer))&&!pending&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number});setEvidence('');setError('');}}>Propose final policy number</Button>}
           {!issueOpen&&reviewer&&canUpdate(h,reviewer)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setDiscrepancy(h);setEvidence('');setError('');}}>Report discrepancy</Button>}
         </div>
-        {h.policyNumberChange&&<div className={h.policyNumberChange.status==='PENDING'?'alert warning':'small muted'}>
+        {h.policyNumberChange&&<div className={h.policyNumberChange.status==='PENDING'?'handoff-number alert warning':'handoff-number small muted'}>
           <strong>{h.policyNumberChange.status==='PENDING'?'Policy number awaiting review':h.policyNumberChange.status==='APPLIED'?'Policy number updated':'Policy number returned for correction'}</strong>
-          <p>{h.policyNumberChange.previousNumber||'Not recorded'} → {h.policyNumberChange.proposedNumber}</p>
+          <p>{carrierPolicyNumber(h.policyNumberChange.previousNumber,h.policyId)||'Not recorded'} → {h.policyNumberChange.proposedNumber}</p>
           <details><summary>Source &amp; review reference</summary><p>{h.policyNumberChange.evidence}</p>{h.policyNumberChange.reviewEvidence&&<p>{h.policyNumberChange.reviewEvidence}</p>}</details>
           {h.policyNumberChange.status==='PENDING'&&resource.data?.canApprovePolicyNumber&&<Button disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:true,number:h.policyNumberChange!.proposedNumber});setEvidence('');setError('');}}>Review policy number</Button>}
         </div>}
@@ -117,6 +149,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
             const blockedByIssue=issueOpen&&['policyReview','policyDelivery'].includes(t.id);
             const waitingOnNumber=h.policyNumberChange?.status==='PENDING'&&['policyReview','policyDelivery'].includes(t.id);
             const waiting=waitingOnNumber||blockedByIssue||!!dependency&&h.tasks.find(x=>x.id===dependency)?.status!=='DONE';
+            const missingNumber=t.id==='policyReview' && needsNumber && !waiting;
             return <tr key={t.id}>
               <td>{t.label}{automaticTask(t.id)?<small>{t.evidence}</small>:t.evidence&&<details><summary className="small">Reference</summary><p>{t.evidence}</p></details>}</td>
               <td>{name(t.ownerId)}
@@ -125,9 +158,9 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
                 {permissions.edit&&t.requestedOwnerId===actor&&!!actor&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_TASK_OWNER',taskId:t.id})}>Accept task</Button>}
                 {t.status!=='DONE'&&canManage(h,t)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h,t)}>Manage owner</Button>}
               </td>
-              <td>{t.status==='DONE'?t.completedAt?new Date(t.completedAt).toLocaleDateString():'—':waiting?(waitingOnNumber?'After policy number review':blockedByIssue?'After discrepancy resolution':'After preceding step'):<>{new Date(handoffTaskActionAt(t)).toLocaleDateString()}{t.status==='WAITING'&&<small>{new Date(handoffTaskActionAt(t)).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</small>}{t.carrierPromisedAt&&<small className="muted"> · Carrier promise {new Date(t.carrierPromisedAt).toLocaleString()}</small>}{t.provisional&&<small className="muted"> · Calendar review needed</small>}</>}</td>
-              <td>{waiting?(waitingOnNumber?'Number review pending':blockedByIssue?'Needs resolution':'Waiting on prior step'):t.status==='DONE'?'Complete':t.status==='WAITING'?'Waiting':'Outstanding'}{!waiting&&h.escalations[t.id]&&h.escalations[t.id]!=='NONE'&&<small className="warning-text"> · {h.escalations[t.id].toLowerCase()} follow-up{h.escalationTargets?`: ${h.escalationTargets[t.id]?name(h.escalationTargets[t.id]):'needs assignment'}`:''}</small>}</td>
-              <td>{automaticTask(t.id)?<span className="handoff-auto">Automatic</span>:<Button controlSize="compact" variant="link" disabled={!canUpdate(h,t)||busy||formOpen||waiting} onClick={()=>{setEditing({handoff:h,taskId:t.id});setStatus(t.status==='WAITING'?'WAITING':t.status==='DONE'?'OPEN':'DONE');setEvidence(t.status==='WAITING'?t.evidence??'':'');setFollowUp(localDateTime(t.nextFollowUpAt));setCarrierPromise(localDateTime(t.carrierPromisedAt));setError('');}}>Update</Button>}</td>
+              <td>{t.status==='DONE'?t.completedAt?new Date(t.completedAt).toLocaleDateString():'—':waiting?(waitingOnNumber?'After policy number review':blockedByIssue?'After discrepancy resolution':'After preceding step'):<>{t.provisional && t.status!=='WAITING' && !t.carrierPromisedAt && 'Provisional · '}{new Date(handoffTaskActionAt(t)).toLocaleDateString()}{t.status==='WAITING'&&<small>{new Date(handoffTaskActionAt(t)).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</small>}{t.carrierPromisedAt&&<small className="muted"> · Carrier promise {new Date(t.carrierPromisedAt).toLocaleString()}</small>}</>}</td>
+              <td>{missingNumber?'Record the final policy number first':waiting?(waitingOnNumber?'Number review pending':blockedByIssue?'Needs resolution':'Waiting on prior step'):t.status==='DONE'?'Complete':t.status==='WAITING'?'Waiting':'Outstanding'}{!waiting&&h.escalations[t.id]&&h.escalations[t.id]!=='NONE'&&<small className="warning-text"> · {h.escalations[t.id].toLowerCase()} follow-up{h.escalationTargets?`: ${h.escalationTargets[t.id]?name(h.escalationTargets[t.id]):'needs assignment'}`:''}</small>}</td>
+              <td>{automaticTask(t.id)?<span className="handoff-auto">Automatic</span>:<Button controlSize="compact" variant="link" disabled={!canUpdate(h,t)||busy||formOpen||waiting} onClick={()=>{setEditing({handoff:h,taskId:t.id});setStatus(t.status==='WAITING'?'WAITING':t.status==='DONE'||missingNumber?'OPEN':'DONE');setEvidence(t.status==='WAITING'?t.evidence??'':'');setFollowUp(localDateTime(t.nextFollowUpAt));setCarrierPromise(localDateTime(t.carrierPromisedAt));setError('');}}>Update</Button>}</td>
             </tr>;
           })}
         </tbody></Table></div>
@@ -136,9 +169,11 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     {formOpen && <Modal title={policyLabel?'Policy handoff · '+policyLabel:'Policy handoff'} className="modal-form handoff-modal" onClose={closePanel}>
     {numberChange&&<section className="quote-flow-panel">
       <h4 tabIndex={-1}>{numberChange.review?'Review final policy number':'Propose final policy number'}</h4><p className="small muted">Approval updates the policy and its commission reference together. Original issued documents and payroll reports retain their recorded numbers.</p>
-      <label className="field">Carrier policy number<Input value={numberChange.number} maxLength={128} disabled={busy||numberChange.review} onChange={e=>setNumberChange({...numberChange,number:e.target.value})}/></label>
+      <label className="field">Carrier policy number<Input placeholder="Policy number pending" value={numberChange.number} maxLength={128} disabled={busy||numberChange.review} onChange={e=>setNumberChange({...numberChange,number:e.target.value})}/></label>
+      {numberChange.number.trim() && !validNumber && <p className="warning-text" role="alert">{numberChange.review?'Return this placeholder for correction.':'Enter the final number printed on the carrier policy.'}</p>}
+      {unchanged && <p className="small muted">This number is already recorded.</p>}
       <label className="field">{numberChange.review?'Review evidence':'Issued policy or carrier confirmation reference'}<Input value={evidence} maxLength={2000} disabled={busy} onChange={e=>setEvidence(e.target.value)}/></label>
-      <div className="form-actions">{numberChange.review?<><Button variant="primary" disabled={busy||!evidence.trim()} onClick={()=>void reviewNumber('APPROVE')}>Approve &amp; synchronize</Button><Button disabled={busy||!evidence.trim()} onClick={()=>void reviewNumber('REJECT')}>Return for correction</Button></>:<Button variant="primary" disabled={busy||!evidence.trim()||!numberChange.number.trim()} onClick={()=>void update(numberChange.handoff,{action:'PROPOSE_POLICY_NUMBER',policyNumber:numberChange.number,evidence})}>Submit for review</Button>}<Button disabled={busy} onClick={()=>{setNumberChange(null);setError('');}}>Cancel</Button></div>
+      <div className="form-actions">{numberChange.review?<><Button variant="primary" disabled={busy||!evidence.trim()||!validNumber} onClick={()=>void reviewNumber('APPROVE')}>Approve &amp; synchronize</Button><Button disabled={busy||!evidence.trim()} onClick={()=>void reviewNumber('REJECT')}>Return for correction</Button></>:<Button variant="primary" disabled={busy||!evidence.trim()||!validNumber||!!unchanged} onClick={()=>void update(numberChange.handoff,{action:'PROPOSE_POLICY_NUMBER',policyNumber:numberChange.number.trim(),evidence})}>Submit for review</Button>}<Button disabled={busy} onClick={()=>{setNumberChange(null);setError('');}}>Cancel</Button></div>
     </section>}
     {ownerChange&&<div className="quote-flow-panel">
       <h4 tabIndex={-1}>{ownerChange.task?`${ownerChange.task.label} · responsibility`:'Transfer handoff ownership'}</h4>
@@ -163,11 +198,12 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     {editing&&<div className="quote-flow-panel">
       <h4 tabIndex={-1}>{editing.handoff.tasks.find(t=>t.id===editing.taskId)?.label}</h4>
       <p className="small muted">Save progress after the work is done. The CRM links this update to the policy and records who saved it and when.</p>
+      {reviewNeedsNumber && <p className="warning-text">Propose the final carrier number and get approval before completing policy review. You can still schedule a follow-up.</p>}
       <div className="form-grid">
         <label className="field">Status<Select value={status} disabled={busy} onChange={e=>{
           setStatus(e.target.value);setError('');
           if(evidence===editing.handoff.tasks.find(t=>t.id===editing.taskId)?.evidence)setEvidence('');
-        }}><option value="DONE">Complete</option><option value="WAITING">Waiting</option><option value="OPEN">Outstanding</option></Select></label>
+        }}><option value="DONE" disabled={reviewNeedsNumber}>Complete</option><option value="WAITING">Waiting</option><option value="OPEN">Outstanding</option></Select></label>
         {status==='WAITING'&&<label className="field">Next follow-up (your local time)<Input type="datetime-local" value={followUp} onChange={e=>setFollowUp(e.target.value)} disabled={busy}/></label>}
       </div>
       {status==='WAITING'&&editing.taskId==='policyCollection'&&<details className="workflow-optional" open={!!carrierPromise}><summary>Carrier promised delivery <span>When provided</span></summary><label className="field">Promised delivery (your local time)<Input type="datetime-local" value={carrierPromise} onChange={e=>setCarrierPromise(e.target.value)} disabled={busy}/></label><p className="small muted">The exact carrier promise replaces the internal collection target. Follow-up can be earlier; holidays never move the promise.</p></details>}
@@ -178,7 +214,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
         </details>}
       {status==='WAITING'&&!followUp&&<p className="small muted">Choose the next follow-up time to save.</p>}
       <div className="form-actions">
-        <Button variant="primary" disabled={busy||resolution&&!evidence.trim()||status==='WAITING'&&!followUp} onClick={()=>void save()}>{busy?'Saving…':'Save progress'}</Button>
+        <Button variant="primary" disabled={busy||reviewNeedsNumber&&status==='DONE'||resolution&&!evidence.trim()||status==='WAITING'&&!followUp} onClick={()=>void save()}>{busy?'Saving…':'Save progress'}</Button>
         <Button variant="secondary" disabled={busy} onClick={closePanel}>Cancel</Button>
       </div>
     </div>}

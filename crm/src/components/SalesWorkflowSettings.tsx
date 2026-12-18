@@ -3,7 +3,7 @@ import './SalesWorkflowSettings.css';
 import { Tabs } from './ui/Tabs';
 import { useRef, useState } from 'react';
 import { DEADLINE_KINDS, OWNER_ROLES, parseSalesWorkflowSettings, type OwnerRole, type SalesWorkflowSettings as Settings } from '../../../shared/salesWorkflowSettings';
-import { calendarRenewalNeeded } from '../../../shared/salesWorkflowCalendar';
+import { agencyClock, calendarRenewalNeeded } from '../../../shared/salesWorkflowCalendar';
 import { communicationRequest as request } from '../lib/communications';
 import { useAsyncResource } from '../lib/useAsyncResource';
 import { useFormState } from '../lib/useFormState';
@@ -34,6 +34,11 @@ function SettingsEditor({ snapshot, users, usersReady, onSaved }: { snapshot: Sn
   const [section, setSection] = useState('people');
   const { form, setF, dirty, markSaved } = useFormState(snapshot.settings);
   const status = useSaveStatus(), inFlight = useRef(false);
+  const today = agencyClock(new Date().toISOString(), snapshot.settings).date;
+  const missingOwners = (['billing','commission','administrator'] as const)
+    .filter(role => !users.some(user => user.id === form.owners[role].primaryUserId));
+  const hasManager = form.managers.some(row => row.userId && row.managerId);
+  const futureCalendar = today < form.calendarFrom;
   const selectUser = (label: string, value: string, update: (id: string) => void, empty = 'Unassigned — needs attention') => <label className="field">{label}<Select value={value} onChange={e => update(e.target.value)}><option value="">{empty}</option>{value && !users.some(u => u.id === value) && <option value={value}>Unavailable user — choose a replacement</option>}{users.map(u => <option value={u.id} key={u.id}>{u.name}</option>)}</Select></label>;
   async function save() {
     if (inFlight.current) return;
@@ -48,8 +53,14 @@ function SettingsEditor({ snapshot, users, usersReady, onSaved }: { snapshot: Sn
   }
   return <form onSubmit={e => { e.preventDefault(); void save(); }}><fieldset disabled={status.busy || !usersReady} style={{ border: 0, padding: 0 }}>
     <div className="workflow-settings-nav"><Tabs id="workflow-settings" label="Workflow settings sections" value={section} onChange={setSection} items={[{value:'people',label:'People & ownership'},{value:'calendar',label:'Hours & holidays'},{value:'deadlines',label:'Deadlines & escalation'}]} /><span className="muted small">{dirty ? 'Unsaved changes' : 'Current settings'}</span></div>
+    {futureCalendar && <p className="small warning-text">The calendar starts on {form.calendarFrom}. Earlier targets are provisional. Check the start date and closures under Hours &amp; holidays.</p>}
     <section hidden={section !== 'people'} aria-label="People and escalation">
-      <p className="muted small">Servicing starts with the assigned salesperson. Finance and HR assignments remain flagged until named users are selected. The salesperson retains the handoff until another owner accepts it.</p>
+      <p className="muted small">Servicing starts with the assigned salesperson. The current owner remains responsible until another owner accepts.</p>
+      {usersReady && (missingOwners.length > 0 || !hasManager) && <p className="small warning-text">
+        {missingOwners.length > 0 && <>Choose a primary owner for {missingOwners.map(role => ownerLabels[role]).join(', ')}. </>}
+        {!hasManager && 'Add manager assignments for escalations. '}
+        Review existing open assignments under Policies.
+      </p>}
       <div className="workflow-owner-table"><div className="workflow-owner-head"><span>Responsibility</span><span>Primary owner</span><span>Backup coverage</span></div>{OWNER_ROLES.map(role => <div className="workflow-owner-row" key={role}><h3>{ownerLabels[role]}</h3>
         {selectUser('Primary owner', form.owners[role].primaryUserId, id => setF('owners', current => ({ ...current, [role]: { ...current[role], primaryUserId: id } })), role === 'servicing' ? 'Assigned salesperson' : 'Unassigned — needs attention')}
         <PeoplePicker label="Backup users" users={users} selected={form.owners[role].backupUserIds} onChange={ids => setF('owners', current => ({ ...current, [role]: { ...current[role], backupUserIds: ids } }))} />

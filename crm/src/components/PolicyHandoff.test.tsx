@@ -43,13 +43,74 @@ it('keeps a number correction pending until a configured reviewer approves it',a
  handoff.tasks[0].status='DONE';handoff.policyNumberChange={id:'change',previousNumber:'TEMP',proposedNumber:'FINAL',status:'PENDING',evidence:'Carrier PDF'};
  const prior=h.request.getMockImplementation()!;h.request.mockImplementation(async(op,input)=>op==='policyHandoffs'?{handoffs:[structuredClone(handoff)],actorId:'rep',canApprovePolicyNumber:true}:prior(op,input));
  h.review.mockImplementation(async()=>{handoff.policyNumberChange.status='APPLIED';return {version:2};});
- render(<PolicyHandoffs accountId="a" policyNumbers={{p:'TEMP'}}/>);
+ const refresh=vi.fn().mockResolvedValue(undefined);
+ render(<PolicyHandoffs accountId="a" policyNumbers={{p:'TEMP'}} onNumberApplied={refresh}/>);
  await userEvent.click(await screen.findByRole('button',{name:'Review policy number'}));
  expect(within(screen.getByText('Review policy and final number').closest('tr')!).getByRole('button',{name:'Update'})).toBeDisabled();
  await userEvent.type(screen.getByLabelText('Review evidence'),'Checked carrier-issued declarations');
  await userEvent.click(screen.getByRole('button',{name:'Approve & synchronize'}));
  expect(await screen.findByText('Policy number updated')).toBeVisible();
+ expect(refresh).toHaveBeenCalledTimes(1);
+ expect(screen.getByText('FINAL',{selector:'strong'})).toBeVisible();
  expect(h.review).toHaveBeenCalledWith(expect.objectContaining({policyId:'p',requestId:'change',version:1,decision:'APPROVE',evidence:'Checked carrier-issued declarations'}));
+});
+
+it('keeps the pending label out of the input and explains what is needed before completion',async()=>{
+  handoff.tasks[0].status='DONE';
+  render(<PolicyHandoffs accountId="a" policyNumbers={{p:'Policy number pending'}}/>);
+  const row=(await screen.findByText('Record the final policy number first')).closest('tr')!;
+  await userEvent.click(within(row).getByRole('button',{name:'Update'}));
+  expect(screen.getByRole('option',{name:'Complete'})).toBeDisabled();
+  expect(screen.getByRole('option',{name:'Waiting'})).toBeEnabled();
+  expect(screen.getByText(/Propose the final carrier number/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  await userEvent.click(screen.getByRole('button',{name:'Propose final policy number'}));
+  const field=screen.getByLabelText('Carrier policy number');
+  expect(field).toHaveValue('');
+  expect(field).toHaveAttribute('placeholder','Policy number pending');
+  fireEvent.change(screen.getByLabelText(/Issued policy or carrier/),{target:{value:'PDF 1'}});
+  for(const value of ['Policy number pending','bound-key','p']){
+    fireEvent.change(field,{target:{value}});
+    expect(screen.getByRole('button',{name:'Submit for review'})).toBeDisabled();
+  }
+  fireEvent.change(field,{target:{value:'PL-27'}});
+  expect(screen.getByRole('button',{name:'Submit for review'})).toBeEnabled();
+});
+
+it('keeps evidence after a failed return and restores proposal entry after retry',async()=>{
+  handoff.policyNumberChange={id:'r',previousNumber:'',proposedNumber:'FINAL',status:'PENDING',evidence:'Page 1'};
+  const prior=h.request.getMockImplementation()!;
+  h.request.mockImplementation(async(op,input)=>op==='policyHandoffs'?{handoffs:[structuredClone(handoff)],actorId:'rep',canApprovePolicyNumber:true}:prior(op,input));
+  h.review.mockRejectedValueOnce(new Error('Review failed')).mockImplementationOnce(async()=>{
+    handoff.policyNumberChange.status='REJECTED';
+    return {version:2};
+  });
+  const refresh=vi.fn();
+  render(<PolicyHandoffs accountId="a" onNumberApplied={refresh}/>);
+  await userEvent.click(await screen.findByRole('button',{name:'Review policy number'}));
+  const button=screen.getByRole('button',{name:'Return for correction'});
+  expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Review evidence'),{target:{value:'Incorrect suffix'}});
+  await userEvent.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review failed');
+  expect(screen.getByLabelText('Review evidence')).toHaveValue('Incorrect suffix');
+  await userEvent.click(button);
+  expect(h.review).toHaveBeenLastCalledWith({accountId:'a',policyId:'p',requestId:'r',version:1,evidence:'Incorrect suffix',decision:'REJECT'});
+  expect(await screen.findByText('Policy number returned for correction')).toBeVisible();
+  expect(screen.getByRole('button',{name:'Propose final policy number'})).toBeEnabled();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('flags missing assignments and provisional targets before expanding a policy',async()=>{
+  handoff.tasks[0].ownerId='';
+  handoff.tasks[0].provisional=true;
+  const prior=h.request.getMockImplementation()!;
+  h.request.mockImplementation(async(op,input)=>op==='policyHandoffs'?{handoffs:[handoff,{...handoff,policyId:'p2'}],administrator:true}:prior(op,input));
+  render(<PolicyHandoffs accountId="a"/>);
+  expect(await screen.findByText('2 unassigned')).toBeVisible();
+  expect(screen.getByText('Provisional dates')).toBeVisible();
+  expect(screen.getByText(/Check the calendar period/)).toBeVisible();
+  expect(screen.getAllByText('1 unassigned')).toHaveLength(2);
 });
 
 
