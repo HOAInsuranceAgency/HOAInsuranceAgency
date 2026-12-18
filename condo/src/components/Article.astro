@@ -4,10 +4,9 @@ import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
 interface Props { title: string; description: string }
 const { title, description } = Astro.props;
 ---
-<Site title={title + " | ProtectMyCondo"} description={description} noindex>
+<Site heading={title} title={title + " | Condo Insurance Agency"} description={description} noindex>
   <article class="wrap">
-    <div class="kicker">{AGENCY.name}</div>
-    <h1>{title}</h1>
+    <div class="kicker" style="margin-bottom: 20px">{AGENCY.name}</div>
     <slot />
     <h2>Contact the agency</h2>
     <p>{AGENCY.name}<br/>{AGENCY.addressLine1}, {AGENCY_FMT.addressLine2}<br/>
@@ -16,7 +15,6 @@ const { title, description } = Astro.props;
 </Site>
 <style>
   article{max-width:740px;padding-block:clamp(44px,6vw,94px);overflow-wrap:anywhere}
-  h1{margin:20px 0 30px}
   article :global(h2){font-size:24px;margin:32px 0 10px}
   article :global(p){color:var(--slate);line-height:1.8;margin-bottom:12px}
   article :global(a){text-decoration:underline;text-underline-offset:4px;color:var(--navy)}

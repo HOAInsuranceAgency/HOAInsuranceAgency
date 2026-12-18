@@ -1,0 +1,289 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Hero from "../components/Hero.astro";
+import HeroLookup from "../components/HeroLookup.astro";
+import { ContactForm } from "../components/ContactForm";
+import CondoIndicationCta from "../components/CondoIndicationCta.astro";
+import { BRAND } from "../constants";
+import { CALIFORNIA_PAGE_LINE } from "../data/california";
+import { states } from "../data/states";
+import { STAGES } from "../data/process";
+import { MARKETS } from "../data/markets";
+import { COVERAGES } from "../data/coverages";
+import "./StatePage.css";
+
+export function getStaticPaths() {
+  return states.map((state) => ({ params: { state: state.slug }, props: { state } }));
+}
+
+const { state } = Astro.props;
+const canonicalPath = "/condo-insurance-" + state.slug + "/";
+const associationCoverages = COVERAGES.filter((coverage) => coverage.icon !== "home");
+const questions = [
+  {
+    title: "Which parts of a unit does the association insure?",
+    answer: "Compare the declaration’s definition of a unit with the master policy’s description of covered property. Check windows, original fixtures and upgrades separately. Ask the agent to identify any gaps the owner should discuss with their own insurer.",
+  },
+  {
+    title: "How much would the board have to pay after one loss?",
+    answer: "Ask for an example in dollars for each deductible. A single event can affect several buildings or units. Check how each policy counts a loss, then review the association’s authority to allocate costs with its counsel.",
+  },
+  {
+    title: "Does the valuation reflect the building as it stands today?",
+    answer: "Compare the schedule of buildings and limits with the latest replacement cost estimate. Flag additions, detached garages and shared equipment. Ask how the estimate accounts for debris removal and work needed to meet current codes.",
+  },
+  {
+    title: "What should the board send to owners?",
+    answer: "Ask for a summary of the master policy’s boundaries, deductibles and any changes at renewal. Owners can bring that summary and the governing documents to their HO-6 agent to discuss interior finishes, personal property and loss assessment limits.",
+  },
+];
+const audiences = [
+  { icon: "board", title: "Boards & trustees", cta: "Request a board review", href: "/master-policy-review/" },
+  { icon: "manager", title: "Property managers", cta: "Review your portfolio", href: "/property-managers/" },
+  { icon: "owner", title: "Unit owners", cta: "Call about an HO-6 policy", href: "/unit-owners/" },
+];
+---
+
+<Layout
+  title={state.title}
+  description={state.description}
+  canonicalPath={canonicalPath}
+  noindex={!state.reviewed}
+>
+  <Hero
+    eyebrow={BRAND}
+    title={state.heroTitle}
+    subtitle="Compare master policy limits, deductibles and coverage for the board. Give owners a clear starting point for their own HO-6 review."
+    backgroundImage="/images/hero-people.jpg"
+    backgroundVideo="/images/hero-video.mp4"
+    short
+  >
+    <HeroLookup
+      slot="action"
+      placeholder="Condo association address"
+      buttonText="Get my premium indication"
+      microcopy="Non-binding indication, subject to underwriting. Any broker fee is disclosed before purchase."
+    />
+  </Hero>
+
+  <section class="section" aria-labelledby="intro-h">
+    <div class="container">
+      <div class="st-split">
+        <div class="st-split__lead">
+          <p class="eyebrow">The master policy</p>
+          <h2 class="section-title" id="intro-h">A question for boards in {state.location}</h2>
+          <p class="st-lead">{state.example}</p>
+          <p class="st-closer">
+            Try this example with your current policy and renewal proposal side by side.
+            Ask where each answer appears in the policy, its endorsements and your governing documents.
+          </p>
+          {state.abbr === "CA" && <p class="st-closer">{CALIFORNIA_PAGE_LINE}</p>}
+          <div class="st-cta">
+            <a href="/master-policy-review/" class="btn btn-primary">Request a policy review</a>
+            <span class="st-cta__note">Bring your current policy, declarations and renewal date.</span>
+          </div>
+        </div>
+        <div class="st-split__media">
+          <img
+            src="/images/master-policy-community.jpg"
+            alt="Residents walking past condominium buildings and shared grounds"
+            width="1200"
+            height="900"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--alt" aria-labelledby="cov-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Coverage</p>
+        <h2 class="section-title" id="cov-h">Six coverages to compare at renewal</h2>
+        <p class="section-subtitle">
+          Review the buildings, shared spaces, board decisions and association funds together.
+        </p>
+      </div>
+      <div class="st-cov-grid">
+        {associationCoverages.map((c) => (
+          <article class="st-cov-card">
+            <span class="st-cov-card__mark" aria-hidden="true">
+              {c.icon === "building" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/><path d="M10 21v-3h4v3"/></svg>}
+              {c.icon === "shield" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 9.5-8 10-4.5-.5-8-5-8-10V6l8-4z"/></svg>}
+              {c.icon === "umbrella" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="M2 12a10 10 0 0120 0H2z"/><path d="M12 12v7a3 3 0 01-6 0"/></svg>}
+              {c.icon === "briefcase" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2"/><path d="M3 13h18"/></svg>}
+              {c.icon === "lock" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>}
+              {c.icon === "scale" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2 6a4 4 0 008 0L9 7"/><path d="M17 7l-2 6a4 4 0 008 0l-2-6"/></svg>}
+            </span>
+            <div class="st-cov-card__body">
+              <h3>{c.title}</h3>
+              <p>{c.desc}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+      <p class="st-cov-note">
+        Availability varies by jurisdiction, association and insurer. The issued policy and endorsements govern coverage.
+      </p>
+      <div class="st-cta st-cta--center">
+        <a href="/condo-insurance/" class="btn btn-primary">Explore condo coverage</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--navy" aria-labelledby="reg-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow eyebrow--gold">The board meeting</p>
+        <h2 class="section-title st-invert" id="reg-h">Questions to ask before voting</h2>
+        <p class="section-subtitle st-invert-sub">
+          Work through a sample loss and ask for the answers in writing.
+        </p>
+      </div>
+      <div class="st-acc">
+        {questions.map((question, i) => (
+          <details class="st-acc__item">
+            <summary>
+              <span class="st-acc__num">{String(i + 1).padStart(2, "0")}</span>
+              <span class="st-acc__title">{question.title}</span>
+              <span class="st-acc__chev" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+            </summary>
+            <p>{question.answer}</p>
+          </details>
+        ))}
+      </div>
+      <div class="st-acc-foot">
+        <p class="st-acc-foot__text">For a coverage question about your building, send us the details.</p>
+        <a href="/contact/" class="btn btn-gold st-acc-foot__cta">Contact the agency</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="stages-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">The process</p>
+        <h2 class="section-title" id="stages-h">Review. Compare. Place. Record.</h2>
+        <p class="section-subtitle">
+          From the policy you have today to a written record of the board’s decision.
+        </p>
+      </div>
+      <ol class="stage-grid">
+        {STAGES.map((s) => (
+          <li class="stage-card reveal">
+            <span class="stage-num">{s.num}</span>
+            <h3>{s.title}</h3>
+            <p>{s.desc}</p>
+          </li>
+        ))}
+      </ol>
+      <div class="section-cta-wrap">
+        <a href="/master-policy-review/" class="btn btn-primary">Start your review</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--alt" aria-labelledby="markets-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Our markets</p>
+        <h2 class="section-title" id="markets-h">Where we compare options</h2>
+        <p class="section-subtitle">
+          We approach the markets that consider your building and coverage needs.
+        </p>
+      </div>
+
+      <div class="carrier-marquee">
+        <ul class="carrier-track">
+          {MARKETS.map((m) => (
+            <li class="carrier">
+              <img class="carrier__logo" src={`/images/carriers/${m.slug}.png`} alt={m.name} width="240" height="120" loading="lazy" decoding="async" />
+            </li>
+          ))}
+          {MARKETS.map((m) => (
+            <li class="carrier" aria-hidden="true">
+              <img class="carrier__logo" src={`/images/carriers/${m.slug}.png`} alt="" width="240" height="120" loading="lazy" decoding="async" />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p class="carrier-note">
+        Availability depends on the location, building and underwriting review. The markets shown may differ from those that quote your property.
+      </p>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="docs-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Before your review</p>
+        <h2 class="section-title" id="docs-h">What to bring to the table</h2>
+      </div>
+      <ul class="st-types">
+        <li class="st-type">Current policies, declarations and endorsements</li>
+        <li class="st-type">Condo declaration, bylaws and amendments</li>
+        <li class="st-type">Building schedule and replacement cost estimates</li>
+        <li class="st-type">Recent loss runs and a list of completed repairs</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section section--alt" aria-labelledby="resources-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Local resources</p>
+        <h2 class="section-title" id="resources-h">Insurance resources for {state.location}</h2>
+        <p class="section-subtitle">For licensing and consumer questions, start with the insurance regulator for your jurisdiction.</p>
+      </div>
+      <div class="st-cities">
+        <a href={state.regulator} class="st-city">{state.name} insurance regulator ↗</a>
+        <a href="/blog/" class="st-city">Board guides</a>
+        <a href="/#calculator" class="st-city">Coverage checklist</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="aud-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Who we serve</p>
+        <h2 class="section-title" id="aud-h">Who we work with</h2>
+        <p class="section-subtitle">
+          Choose the right starting point for your role.
+        </p>
+      </div>
+      <div class="aud-grid">
+        {audiences.map((a) => (
+          <div class="aud-card">
+            <span class="aud-card__mark" aria-hidden="true">
+              {a.icon === "board" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 19v-1.4a3.4 3.4 0 00-3.4-3.4H7.4A3.4 3.4 0 004 17.6V19"/><circle cx="9.75" cy="7.6" r="3.4"/><path d="M16.6 11.1a3.2 3.2 0 000-6.3"/><path d="M20 19v-1.4a3.3 3.3 0 00-2.3-3.1"/></svg>}
+              {a.icon === "manager" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/><path d="M10 21v-3h4v3"/></svg>}
+              {a.icon === "owner" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.6L12 3l9 7.6"/><path d="M5.4 9.6V20h13.2V9.6"/><path d="M10 20v-5.2h4V20"/></svg>}
+            </span>
+            <h3>{a.title}</h3>
+            <a href={a.href} class="text-link aud-card__cta">{a.cta} &gt;</a>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--navy st-closing" aria-labelledby="close-h">
+    <div class="container">
+      <h2 class="section-title st-invert" id="close-h">Ready to review your condo master policy?</h2>
+      <p class="section-subtitle st-invert-sub">
+        Request a review for your board or start with a non-binding premium indication.
+      </p>
+      <a href="/master-policy-review/" class="btn btn-gold">Request a board review</a>
+      <div class="st-close-condo">
+        <CondoIndicationCta tone="dark" />
+      </div>
+    </div>
+  </section>
+
+  <ContactForm showClaims client:visible />
+</Layout>

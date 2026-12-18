@@ -1,0 +1,85 @@
+---
+import Site from "../layouts/Site.astro";
+import BoardBrief from "../components/BoardBrief.astro";
+import Checklist from "../components/Checklist.astro";
+import Icon from "../components/Icon.astro";
+import "../styles/home.css";
+import "../styles/checklist.css";
+import "../styles/print.css";
+---
+<Site title="Board resources and checklists | Condo Insurance Agency" heading="Condo board resources" eyebrow="For boards and trustees" description="Explore sample master policy decisions, print a renewal checklist and prepare for your board meeting." image="board-record-desk">
+  <BoardBrief />
+
+  <section id="questions" class="questions" aria-labelledby="questions-title">
+    <div class="wrap split">
+      <div>
+        <div class="kicker">Before the review</div>
+        <h2 id="questions-title">Board questions, answered.</h2>
+        <p class="lead">Choose your priorities and get a short checklist for your association.</p>
+        <button class="btn" type="button" data-checklist="board" aria-haspopup="dialog" hidden>
+          Build my checklist <Icon name="arrow" />
+        </button>
+        <noscript><a class="btn" href="/master-policy-review/">Start a policy review</a></noscript>
+      </div>
+      <div>
+        <details open>
+          <summary>Which documents should we gather?</summary>
+          <p>
+            Start with your current master policy, including endorsements, and the association’s
+            declaration and bylaws. If renewal is near, include any renewal proposal, building
+            valuation and recent loss history you have.
+          </p>
+        </details>
+        <details>
+          <summary>How do we know where the master policy stops?</summary>
+          <p>
+            Take one item, such as a kitchen cabinet. Check who is responsible for insuring it
+            under the declaration and applicable law. Then compare that responsibility with
+            the policy’s definition of covered building property, exclusions and endorsements.
+            Ask about original finishes and later upgrades separately.
+          </p>
+        </details>
+        <details>
+          <summary>Can our property manager start the review?</summary>
+          <p>
+            Yes. A <a href="/property-managers/">property manager</a> can identify the renewal
+            date and board priorities, collect the documents and flag items that need a trustee’s
+            input. Keep each association’s policies and review notes separate.
+          </p>
+        </details>
+        <details>
+          <summary>Does the brief give us a binding quote?</summary>
+          <p>
+            The brief summarizes the documents and flags open questions for the board.
+            Any insurance proposal and decision to bind coverage would be separate.
+            You can <a href="/master-policy-review/">request a review</a> before you decide how to proceed.
+          </p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section id="owners" class="owner" aria-labelledby="owner-title">
+    <div class="wrap split">
+      <figure class="photo">
+        <img src="/images/ho6-unit-owner.jpg" width="1200" height="960" loading="lazy" alt="A unit owner reviews her HO-6 paperwork at home." />
+      </figure>
+      <div class="copy">
+        <div class="kicker">For unit owners · HO-6</div>
+        <h2 id="owner-title">Insuring your own condo?</h2>
+        <p class="lead">
+          Start with your association’s master policy. We’ll help you compare it with your individual
+          condo insurance, called HO-6, and identify questions about interior finishes, belongings
+          and loss assessments.
+        </p>
+        <div class="actions">
+          <a class="btn" href="/unit-owners/">Start my HO-6 review <Icon name="arrow" /></a>
+          <button class="textlink" type="button" data-checklist="owner" aria-haspopup="dialog" hidden>
+            <Icon name="page" /><span>Build my HO-6 checklist</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <Checklist />
+</Site>

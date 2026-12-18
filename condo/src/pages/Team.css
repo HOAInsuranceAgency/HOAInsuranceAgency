@@ -1,0 +1,132 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   /team — intro with the founder, how the team works; the standards band
+   brings its own styles (components/AgencyStandards.css).
+   Type follows the site-wide scale.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── 02 · How we work ── */
+.tm-functions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-gray-200);
+}
+
+.tm-function {
+  padding: 24px 28px 4px 0;
+}
+
+.tm-function + .tm-function {
+  padding-left: 28px;
+  border-left: 1px solid var(--color-gray-200);
+}
+
+.tm-function__num {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--color-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-function h3 {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--color-navy);
+  margin-bottom: 6px;
+}
+
+.tm-function p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-gray-600);
+}
+
+/* ── 02 · Intro ── */
+.tm-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 56px;
+  align-items: center;
+}
+
+.tm-intro__lead {
+  margin-top: 14px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--color-gray-600);
+}
+
+.tm-intro__founder {
+  font-weight: 600;
+  color: var(--color-navy);
+  text-decoration: underline;
+  text-decoration-color: var(--color-gold);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.tm-intro__sign {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 24px;
+  padding-left: 14px;
+  border-left: 3px solid var(--color-gold);
+}
+
+.tm-intro__sign strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-navy);
+}
+
+.tm-intro__sign span {
+  font-size: 13.5px;
+  color: var(--color-gray-500);
+}
+
+.tm-intro__media {
+  margin: 0;
+}
+
+.tm-intro__media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 24px 48px -28px rgba(15, 23, 42, 0.5);
+}
+
+/* ── Responsive ── */
+@media (max-width: 1023px) {
+  .tm-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+
+@media (max-width: 760px) {
+  .tm-functions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tm-function,
+  .tm-function + .tm-function {
+    padding: 20px 0 4px;
+    border-left: 0;
+  }
+
+  .tm-function + .tm-function {
+    border-top: 1px solid var(--color-gray-200);
+  }
+
+}

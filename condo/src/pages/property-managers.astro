@@ -9,12 +9,12 @@ const tasks = [
   [0, "Confirm the renewal", "Check the effective dates and evidence of insurance. Share approved changes with owners and file the board’s decision."],
 ] as const;
 ---
-<Site title="Condo association renewal calendar for property managers | ProtectMyCondo"
+<Site heading="Association renewal calendar" eyebrow="For property managers" image="modern-building" title="Condo association renewal calendar for property managers | ProtectMyCondo"
   description="Build a printable 120-day condo insurance renewal calendar for each association you manage. Plan document collection, proposal review and the board vote.">
   <section class="wrap calendar">
     <div>
       <div class="kicker">For property managers</div>
-      <h1>Plan the next board vote.</h1>
+      <h2 class="calendar-heading">Plan the next board vote.</h2>
       <p class="lead">Enter one association’s renewal date to build its 120-day calendar. Print a copy for the trustees, then start the next building’s plan.</p>
       <div class="tools">
         <label for="renewal">Master policy renewal date</label>
@@ -53,7 +53,7 @@ const tasks = [
 </script>
 <style>
   .calendar{display:grid;grid-template-columns:.85fr 1.15fr;gap:clamp(46px,7vw,120px);padding-block:clamp(48px,6vw,92px)}
-  h1{margin:22px 0}
+  .calendar-heading{margin:22px 0}
   h2{font-size:clamp(23px,2vw,29px);margin:8px 0}
   .tools{margin-top:30px;border-top:1px solid var(--line);padding-top:24px}
   label{display:block;font-size:15px;font-weight:600}
@@ -67,9 +67,9 @@ const tasks = [
   time{color:var(--navy)}
   @media(max-width:840px){.calendar{grid-template-columns:1fr}}
   @media print {
-    :global(header),:global(footer),:global(.pmc-utility),.tools,.btn,.lead{display:none}
+    :global(.navbar),:global(footer),:global(.hero),.tools,.btn,.lead{display:none}
     .calendar{display:block;width:100%;padding:0}
-    h1{font-size:30px;margin:10px 0}
+    .calendar-heading{font-size:30px;margin:10px 0}
     h2{font-size:17px}
     .note,p{font-size:12px;max-width:none}
     li{padding:10px 0}

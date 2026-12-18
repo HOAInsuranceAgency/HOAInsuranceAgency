@@ -1,0 +1,284 @@
+.hero {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  overflow: hidden;
+  text-align: center;
+}
+
+.hero--compact {
+  min-height: 50vh;
+}
+
+/* Hero carrying an action form (homepage). Fixed px rather than a viewport
+   unit so the form lands in the same place on every screen height. */
+.hero--action {
+  min-height: 560px;
+}
+
+/* The navbar is position:fixed at var(--nav-height), so the hero must pad past
+   it or the eyebrow sits under the logo row. */
+.hero--action .hero-content {
+  padding: calc(var(--nav-height) + 48px) 24px 64px;
+}
+
+/* One line on desktop. The base hero caps at 60px, which pushes this 36-char
+   headline onto a second line inside the 1200px container — 52px is the
+   largest size that still holds it on one line. Wraps naturally on narrow
+   screens, where one line is not possible. */
+.hero--action .hero-title {
+  font-size: clamp(29px, 4.6vw, 52px);
+  max-width: 1120px;
+  margin-bottom: 20px;
+  text-wrap: balance;
+}
+
+/* The form supplies its own leading gap, so the subtitle gives back the
+   36px it reserves for a plain CTA link. */
+.hero--action .hero-subtitle {
+  margin-bottom: 0;
+  max-width: 620px;
+}
+
+.hero-poster,
+.hero-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  /* Decorative media must not intercept hero links or the video toggle. */
+  pointer-events: none;
+}
+
+.hero-video {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hero-video.is-playing {
+  opacity: 1;
+}
+
+.hero-motion-toggle {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 6px;
+  background: rgba(19, 42, 74, 0.8);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hero-motion-toggle:focus-visible {
+  outline: 3px solid var(--color-gold-light);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce), (max-width: 768px) {
+  .hero-video,
+  .hero-motion-toggle {
+    display: none;
+  }
+}
+
+.hero-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(26, 54, 93, 0.75) 0%,
+    rgba(19, 42, 74, 0.88) 100%
+  );
+}
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  padding: 100px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 20px;
+  margin-bottom: 22px;
+  border: 1px solid rgba(229, 193, 106, 0.5);
+  border-radius: 999px;
+  background: rgba(229, 193, 106, 0.14);
+  color: var(--color-gold-light);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.hero-title {
+  font-size: clamp(36px, 6vw, 60px);
+  font-weight: 800;
+  color: var(--color-white);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  max-width: 800px;
+  margin-bottom: 24px;
+}
+
+.hero--compact .hero-title {
+  font-size: clamp(32px, 5vw, 48px);
+}
+
+/* Optional one-liner between the H1 and the subtitle. Gold so it reads as a
+   claim rather than more body copy, but no pill: the eyebrow above already owns
+   that shape and two of them would fight. */
+.hero-note {
+  font-size: clamp(15px, 2vw, 17px);
+  font-weight: 700;
+  color: var(--color-gold-light);
+  line-height: 1.5;
+  max-width: 600px;
+  margin: -8px 0 18px;
+}
+
+.hero-subtitle {
+  font-size: clamp(16px, 2.2vw, 19px);
+  color: rgba(255, 255, 255, 0.8);
+  line-height: 1.65;
+  max-width: 600px;
+  margin-bottom: 36px;
+}
+
+.hero-cta {
+  font-size: 16px;
+  padding: 16px 36px;
+}
+
+@media (max-width: 768px) {
+  .hero {
+    min-height: 85vh;
+  }
+
+  .hero--compact {
+    min-height: 40vh;
+  }
+
+  .hero-content {
+    padding: 80px 20px;
+  }
+
+  .hero--action {
+    min-height: 520px;
+  }
+
+  .hero--action .hero-content {
+    padding: calc(var(--nav-height) + 32px) 20px 48px;
+  }
+}
+
+/* Short hero (homepage, why-choose-us). Height follows the content rather than
+   a fixed minimum, so it stays well under half the screen on desktop and never
+   grows past its content on phones. `.hero.hero--short` outranks the
+   component-scoped HeroLookup rules ([data-astro-cid] adds one attribute). */
+.hero.hero--short {
+  min-height: 0;
+}
+
+.hero--short.hero--action .hero-content {
+  padding: calc(var(--nav-height) + 28px) 24px 40px;
+}
+
+/* Heroes without the address form (about, city, legal, blog). */
+.hero--short:not(.hero--action) .hero-content {
+  padding: calc(var(--nav-height) + 40px) 24px 48px;
+}
+
+.hero--short .hero-eyebrow {
+  margin-bottom: 14px;
+  padding: 6px 18px;
+  font-size: 12px;
+}
+
+.hero.hero--short .hero-title {
+  font-size: clamp(24px, 2.7vw, 34px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-bottom: 12px;
+}
+
+.hero--short .hero-subtitle {
+  font-size: clamp(15px, 1.6vw, 17px);
+  line-height: 1.55;
+}
+
+.hero.hero--short .hero-lookup {
+  margin-top: 22px;
+}
+
+.hero.hero--short .hero-lookup__input,
+.hero.hero--short .hero-lookup__btn {
+  padding-top: 15px;
+  padding-bottom: 15px;
+}
+
+.hero.hero--short .hero-lookup__note {
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  .hero.hero--short {
+    min-height: 0;
+  }
+
+  .hero--short.hero--action .hero-content {
+    padding: calc(var(--nav-height) + 24px) 20px 32px;
+  }
+}
+
+@media (max-width: 520px) {
+  .hero--short.hero--action .hero-content {
+    padding: calc(var(--nav-height) + 16px) 16px 24px;
+  }
+
+  .hero--short .hero-eyebrow {
+    margin-bottom: 12px;
+  }
+
+  .hero.hero--short .hero-title {
+    font-size: 22px;
+    margin-bottom: 10px;
+  }
+
+  .hero--short .hero-subtitle {
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .hero.hero--short .hero-lookup {
+    margin-top: 18px;
+  }
+
+  .hero.hero--short .hero-lookup__note {
+    margin-top: 10px;
+  }
+
+  .hero.hero--short .hero-lookup__input,
+  .hero.hero--short .hero-lookup__btn {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+}

@@ -1,0 +1,531 @@
+/* Brand light theme: white ground, near-black type, gold borders. Gold is an
+   edge and focus color only — it cannot carry white text at an accessible
+   contrast, so navy takes the buttons and the progress fill. */
+:root[data-theme="light"] {
+  --qf-bg: #ffffff;
+  --qf-bg-grad-from: #ffffff;
+  --qf-bg-grad-to: #fffdf7;
+  --qf-text: #0b0d10;
+  --qf-text-strong: #000000;
+  --qf-text-muted: #5c6470;
+  --qf-text-faint: #98a0ab;
+  --qf-border: #e8d5a8;
+  --qf-border-strong: #d4a940;
+  --qf-track: rgba(11, 13, 16, 0.08);
+  --qf-accent: #1a365d;
+  --qf-accent-2: #2b6cb0;
+  --qf-accent-glow: rgba(26, 54, 93, 0.35);
+  --qf-back-hover: rgba(229, 193, 106, 0.2);
+  --qf-error: #c0392b;
+  --qf-bar-bg: rgba(255, 255, 255, 0.93);
+  --qf-field-bg: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#quote-root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  width: 100%;
+}
+
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: radial-gradient(ellipse at top, var(--qf-bg-grad-from) 0%, var(--qf-bg-grad-to) 70%);
+  color: var(--qf-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background 0.6s ease, color 0.6s ease;
+}
+
+button {
+  font-family: inherit;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ── Root layout ── */
+/* Top padding clears the fixed bar (~58px) plus the step indicator beneath it,
+   and the bottom clears the support chip. */
+.qf-root {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: clamp(112px, 15vh, 176px) 20px 80px;
+  position: relative;
+}
+
+.qf-stage {
+  width: 100%;
+  max-width: 560px;
+}
+
+/* ── Progress bar ── */
+.qf-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--qf-track);
+  z-index: 100;
+}
+
+.qf-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--qf-accent), var(--qf-accent-2));
+  box-shadow: 0 0 12px var(--qf-accent-glow);
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.3, 1);
+  border-radius: 0 4px 4px 0;
+}
+
+/* ── Fixed top bar: back · wordmark · controls ──
+   Back and the controls used to be independently position:fixed. They now live
+   in this bar so they cannot drift apart or overlap the stage on short screens. */
+.qf-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 101;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  background: var(--qf-bar-bg, rgba(255, 255, 255, 0.92));
+  border-bottom: 1px solid var(--qf-track);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.qf-bar-left { justify-self: start; }
+.qf-bar-left .qf-back-link {
+  padding-inline: 0;
+  white-space: nowrap;
+}
+
+.qf-bar-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Holds the column open so the wordmark stays centered when back is absent. */
+.qf-bar-spacer {
+  display: block;
+  width: 36px;
+  height: 36px;
+}
+
+/* ── Wordmark ── */
+.qf-brand {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  transition: opacity 0.2s ease;
+}
+
+.qf-brand:hover { opacity: 0.75; }
+
+.qf-brand img {
+  display: block;
+  height: 30px;
+  width: auto;
+}
+
+.qf-brand--small img {
+  /* Leave room for the back control on both sides of the centered logo. */
+  width: clamp(180px, 100vw - 140px, 204px);
+  height: auto;
+}
+
+/* ── Segmented step indicator ── */
+.qf-steps {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.qf-steps-track {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.qf-step-seg {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 999px;
+  transition: background 0.35s ease, opacity 0.35s ease, transform 0.35s ease;
+}
+
+/* The current segment is scaled up so the eye lands on where you are, not only
+   on how much is filled. */
+.qf-step-seg--active {
+  transform: scaleY(1.6);
+}
+
+.qf-steps-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Support line, bottom corner ── */
+.qf-support {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 101;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px -8px rgba(11, 13, 16, 0.28);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.qf-support:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px -10px rgba(11, 13, 16, 0.35);
+}
+
+.qf-support-label {
+  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  opacity: 0.6;
+}
+
+.qf-support-num { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 560px) {
+  .qf-support { padding: 8px 12px; font-size: 12px; }
+  .qf-support-label { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qf-step-seg,
+  .qf-support,
+  .qf-brand {
+    transition: none;
+  }
+  .qf-support:hover { transform: none; }
+}
+.qf-question {
+  font-size: clamp(24px, 5vw, 32px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  margin: 0 0 8px;
+  color: var(--qf-text-strong);
+}
+
+.qf-sub-small {
+  font-size: 14px;
+  color: var(--qf-text-muted);
+  margin: 0 0 24px;
+}
+
+/* ── Group step: several related fields on one screen ── */
+.qf-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.qf-group-field {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/* Two half fields share a row; the gap is subtracted so they never overflow. */
+.qf-group-field--half {
+  flex: 1 1 calc(50% - 9px);
+}
+
+.qf-label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--qf-text-muted, #8a93a5);
+}
+
+/* Grouped inputs keep all related fields visible on compact screens. */
+.qf-group .qf-input {
+  padding: 13px 15px;
+  font-size: 16px;
+  font-weight: 500;
+  background: var(--qf-field-bg);
+  border: 1.5px solid var(--qf-border);
+  border-bottom: 1.5px solid var(--qf-border);
+  border-radius: 10px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.qf-group .qf-input:hover {
+  border-color: var(--qf-border-strong);
+}
+
+.qf-group .qf-input:focus {
+  border-color: var(--qf-border-strong);
+  border-bottom-color: var(--qf-border-strong);
+  box-shadow: 0 0 0 3px var(--qf-back-hover);
+}
+
+.qf-optional {
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+/* Native picker: reset the platform chrome, then draw our own caret. */
+.qf-group .qf-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a93a5' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  padding-right: 42px;
+  cursor: pointer;
+}
+
+@media (max-width: 520px) {
+  .qf-group-field--half {
+    flex: 1 1 100%;
+  }
+}
+
+.qf-input {
+  width: 100%;
+  padding: 16px 0;
+  font-size: clamp(20px, 4.6vw, 24px);
+  font-family: inherit;
+  font-weight: 500;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid var(--qf-border);
+  color: var(--qf-text);
+  outline: none;
+  transition: border-color 0.25s ease;
+}
+
+.qf-input::placeholder {
+  color: var(--qf-text-faint);
+  font-weight: 400;
+}
+
+.qf-input:focus {
+  border-bottom-color: var(--qf-accent);
+}
+
+.qf-error {
+  color: var(--qf-error);
+  font-size: 14px;
+  margin: 12px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Primary button ── */
+.qf-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+  padding: 16px 32px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  transition: all 0.25s cubic-bezier(0.2, 0.7, 0.3, 1);
+  font-family: inherit;
+}
+
+.qf-primary-btn:active {
+  transform: scale(0.97) !important;
+}
+
+/* ── Submitted CTAs ── */
+.qf-phone-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 24px;
+  border-radius: 12px;
+  background: var(--qf-track);
+  border: 1.5px solid var(--qf-border);
+  color: var(--qf-text);
+  font-size: 15px;
+  font-weight: 600;
+  margin-top: 8px;
+  margin-bottom: 24px;
+  transition: all 0.2s ease;
+}
+
+.qf-phone-cta:hover {
+  border-color: var(--qf-accent);
+}
+
+.qf-back-link {
+  font-size: 14px;
+  color: var(--qf-text-muted);
+  transition: color 0.2s ease;
+}
+
+.qf-back-link:hover {
+  color: var(--qf-text-strong);
+}
+
+/* ── Footer ── */
+.qf-footer {
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: var(--qf-text-faint);
+  letter-spacing: 0.04em;
+  margin: 48px 0 0;
+  padding-top: 16px;
+  pointer-events: none;
+  /* Push to the bottom of .qf-root on tall viewports, but stay in flow
+     on short ones so it never overlaps the options. */
+  margin-top: auto;
+}
+
+/* ── Mobile tweaks ── */
+@media (max-width: 480px) {
+  .qf-root {
+    padding: 70px 16px 80px;
+    justify-content: flex-start;
+    padding-top: 90px;
+  }
+
+  .qf-primary-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 18px 24px;
+    font-size: 17px;
+  }
+
+  .qf-footer {
+    font-size: 11px;
+  }
+}
+
+/* Give questions more room without shrinking inputs or their touch targets. */
+.qf-root--question { padding-top: 110px; }
+.qf-root--question .qf-primary-btn { margin-top: 8px; }
+.qf-input { scroll-margin-top: 115px; }
+.qf-steps { top: 72px; }
+
+/* Saved request and optional premium indication. */
+.qf-root--submitted {
+  min-height: 0;
+  padding: 106px 24px 30px;
+}
+.qf-root--submitted .qf-stage { max-width: 620px; }
+.qf-root--submitted .qf-footer { margin-top: 24px; padding: 0; }
+.qf-confirmation-heading { display: flex; align-items: center; gap: 12px; }
+.qf-confirmation-heading h2 { margin: 0; font-size: clamp(24px, 3vw, 30px); line-height: 1.2; letter-spacing: -0.025em; }
+.qf-confirmation-check { flex-shrink: 0; color: var(--qf-accent); }
+.qf-confirmation-intro { margin: 12px 0 20px; color: var(--qf-text-muted); line-height: 1.55; font-size: 16px; }
+.qf-confirmation-disclaimer { margin: 24px 0 12px; font-size: 12px; line-height: 1.6; color: var(--qf-text-muted); }
+.qf-confirmation-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
+.qf-confirmation-links .qf-phone-cta { margin: 0; padding: 12px 16px; }
+.qf-confirmation-links .qf-back-link { display: inline-flex; align-items: center; min-height: 44px; }
+.qf-price-indication { border: 1px solid var(--qf-border); border-radius: 14px; padding: 20px; background: var(--qf-field-bg); }
+.qf-price-indication h3 { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+.qf-price-indication p { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: var(--qf-text-muted); }
+.qf-price-indication .qf-estimate-price { margin: 8px 0; font-size: clamp(28px, 5vw, 36px); font-weight: 700; color: var(--qf-text-strong); line-height: 1.2; overflow-wrap: anywhere; }
+.qf-price-indication .qf-estimate-disclaimer { font-size: 14px; line-height: 1.6; }
+.qf-estimate-badge { display: inline-block; margin-bottom: 10px; padding: 4px 8px; border-radius: 6px; background: var(--qf-track); font-size: 11px; font-weight: 600; color: var(--qf-text-muted); }
+.qf-price-indication--pending { display: flex; align-items: flex-start; gap: 12px; }
+.qf-estimate-spinner { flex-shrink: 0; width: 20px; height: 20px; margin-top: 1px; border: 2px solid var(--qf-border); border-top-color: var(--qf-accent); border-radius: 50%; animation: qf-estimate-spin 1s linear infinite; }
+@keyframes qf-estimate-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 740px) {
+  .qf-root--submitted { padding: 92px 16px 24px; }
+  .qf-confirmation-heading { gap: 10px; }
+  .qf-confirmation-check { width: 30px; height: 30px; }
+  .qf-confirmation-intro { margin-bottom: 16px; }
+  .qf-price-indication { padding: 16px; }
+  .qf-confirmation-links { justify-content: center; }
+  .qf-confirmation-links .qf-phone-cta { justify-content: center; width: 100%; }
+  .qf-confirmation-disclaimer { margin-top: 20px; }
+}
+
+@media (max-width: 480px) {
+  .qf-root--question { padding-top: 110px; padding-bottom: 24px; }
+  /* Keep support in the page flow so it cannot cover fields above the keyboard. */
+  .qf-root--question .qf-support { position: static; order: 2; margin: 24px auto 0; min-height: 44px; }
+  .qf-root--question .qf-footer { order: 3; margin-top: 16px; }
+  .qf-bar { gap: 4px; padding-inline: 12px; }
+  .qf-bar-left { min-width: 0; }
+  .qf-to-site { display: none; }
+  .qf-back-link { font-size: 13px; }
+  .qf-root--question .qf-sub-small { line-height: 1.45; margin-bottom: 18px; }
+}
+
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Introduction and contact consent. */
+.qf-condo-kicker {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.qf-condo-consent {
+  margin: 18px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.qf-stage [tabindex="-1"]:focus:not(:focus-visible) { outline: none; }

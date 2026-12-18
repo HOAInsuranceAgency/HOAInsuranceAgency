@@ -1,0 +1,631 @@
+---
+/**
+ * Contact page.
+ *
+ * Order matches the homepage's rhythm so the two read as one site:
+ *   hero → contact form (with claims block) → coverage map (gold) → footer
+ *
+ * The section furniture (.eyebrow, .sec-head, .section-cta-wrap) comes from
+ * global.css via Layout, not from Home.css — Home.css is only bundled onto the
+ * homepage, so anything relying on it here would render unstyled.
+ */
+import Layout from "../layouts/Layout.astro";
+import Hero from "../components/Hero.astro";
+import CoverageMap from "../components/CoverageMap.astro";
+import { ContactForm } from "../components/ContactForm";
+import { PHONE } from "../constants";
+import { AGENCY } from "../../../shared/agency";
+import { MARKETS } from "../data/markets";
+
+const META_DESCRIPTION =
+  "Contact Condo Insurance Agency about your condominium master policy. Call " +
+  PHONE +
+  ", report a claim, or send your association's details for a free review. Fees disclosed before purchase.";
+
+/** Product links use authored SVG only; no user input reaches set:html. */
+const COVER_TYPES = [
+  {
+    title: "Condominium associations & trusts",
+    href: "/condo-insurance/",
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/><path d="M10 21v-3h4v3"/></svg>',
+  },
+  {
+    title: "Unit owners · HO-6 by phone",
+    href: "/unit-owners/",
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.6L12 3l9 7.6"/><path d="M5.4 9.6V20h13.2V9.6"/><path d="M10 20v-5.2h4V20"/></svg>',
+  },
+];
+---
+
+<Layout
+  title="Contact Condo Insurance Agency — ProtectMyCondo.com"
+  description={META_DESCRIPTION}
+  canonicalPath="/contact/"
+>
+  {/* ═══ 01 · Hero — same treatment as the homepage ══════════════════ */}
+  <Hero
+    eyebrow="Contact"
+    title="Talk to a condo insurance specialist"
+    subtitle="Choose how you’d like to start. A licensed agent replies within one business day."
+    backgroundImage="/images/hero-people.jpg"
+    backgroundVideo="/images/hero-video.mp4"
+    short
+  />
+
+  {/* ═══ Two ways to start ═════════════════════════════════════════ */}
+  {/* The indication and full master policy review have separate intake forms. */}
+  <section class="start-paths" aria-labelledby="paths-h">
+    <div class="container">
+      <h2 class="start-paths__title" id="paths-h">How would you like to start?</h2>
+      <div class="start-paths__grid">
+        <div class="start-path start-path--primary">
+          <span class="start-path__tag">Condominium associations</span>
+          <span class="start-path__name">Premium indication</span>
+          <span class="start-path__desc">See an estimate in about a minute.</span>
+          <a class="btn btn-gold start-path__btn" href="/quote/condo/">Get my indication</a>
+        </div>
+        <div class="start-path">
+          <span class="start-path__tag">Condo boards and managers</span>
+          <span class="start-path__name">Master policy review</span>
+          <span class="start-path__desc">Every coverage, with a written recommendation.</span>
+          <a class="btn btn-primary start-path__btn" href="/master-policy-review/">Request my review</a>
+        </div>
+      </div>
+      <p class="start-paths__note">Fees disclosed before purchase. Indications are non-binding and subject to underwriting.</p>
+    </div>
+  </section>
+
+  {/* ═══ 02 · Contact + who we cover ════════════════════════════════ */}
+  <section class="section contact-cover" id="review" aria-labelledby="contact-h">
+    <div class="container">
+
+      <div class="contact-cover__panel">
+          {/* Heading lives INSIDE the panel. Outside it the heading sat at the
+               container edge while the form sat 44px in behind the panel padding,
+               so the two never shared a left axis. In here both inherit the same
+               padding and line up. */}
+        <div class="sec-head contact-cover__head">
+          <p class="eyebrow">Get in touch</p>
+          <h2 class="section-title" id="contact-h">Request a condo insurance review</h2>
+        </div>
+
+        <div class="contact-cover__grid">
+          {/* LEFT — the form. Nothing above it but the fieldset, so the first
+               thing in the panel is the thing we want done. */}
+          <div class="contact-cover__form">
+            <ContactForm part="form" client:visible />
+            {/* Fills what used to be dead space under Submit, and answers the
+                 three questions a board asks before typing: how long, what does
+                 it cost, am I committing to anything. All three are claims the
+                 site already makes elsewhere. */}
+            <ul class="form-assurance">
+              <li>A reply within one business day</li>
+              <li>Any broker fee disclosed before purchase</li>
+              <li>No obligation to purchase</li>
+            </ul>
+          </div>
+
+          {/* RIGHT — compact sidebar. Small labels, not headings. */}
+          <div class="contact-cover__types">
+            <p class="side-label">Talk to us</p>
+            <ContactForm part="info" showClaims />
+
+          </div>
+        </div>
+
+        <div class="cover-foot">
+          <p class="side-label cover-foot__label">What we cover</p>
+          <ul class="cover-blocks">
+            {COVER_TYPES.map((t) => (
+              <li>
+                <a class="cover-block" href={t.href}>
+                  <span class="cover-block__mark" aria-hidden="true" set:html={t.icon} />
+                  <span class="cover-block__title">{t.title}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 03 · Our markets ═══════════════════════════════════════════ */}
+  {/* Same wall as the homepage, /why-choose-us and every state page — it reads
+       data/markets.ts, so a carrier added or retired there changes all of them at
+       once. Follows the enquiry form so visitors can see our available markets.
+
+       The .carrier-* classes live in global.css, not Home.css, which is why this
+       needs no CSS of its own here. */}
+  <section class="section section--alt" id="markets" aria-labelledby="markets-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Our markets</p>
+        <h2 class="section-title" id="markets-h">Markets a board will recognize</h2>
+        <p class="section-subtitle">National insurers alongside the specialists.</p>
+      </div>
+
+      {/* The set renders TWICE and the track animates to -50%, so the second copy
+           lands exactly where the first began when the loop resets — that is what
+           makes it seamless rather than snapping. The duplicate is aria-hidden so
+           assistive tech reads twelve carriers, not twenty-four. Pauses on hover
+           and focus-within, and collapses to a static wrapped grid under
+           prefers-reduced-motion. */}
+      <div class="carrier-marquee">
+        <ul class="carrier-track">
+          {MARKETS.map((m) => (
+            <li class="carrier">
+              <img
+                class="carrier__logo"
+                src={`/images/carriers/${m.slug}.png`}
+                alt={m.name}
+                width="240"
+                height="120"
+                loading="lazy"
+                decoding="async"
+              />
+            </li>
+          ))}
+          {MARKETS.map((m) => (
+            <li class="carrier" aria-hidden="true">
+              <img
+                class="carrier__logo"
+                src={`/images/carriers/${m.slug}.png`}
+                alt=""
+                width="240"
+                height="120"
+                loading="lazy"
+                decoding="async"
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <p class="carrier-note">
+        Carrier availability varies by state, association type and risk profile. Not every
+        market is approached on every placement.
+      </p>
+
+      <div class="section-cta-wrap">
+        <a href="/master-policy-review/" class="btn btn-primary">Request your market comparison</a>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 04 · Where we cover ════════════════════════════════════════ */}
+  <section class="section section--alt" id="states" aria-labelledby="states-h">
+    <div class="container" style="text-align: center">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Coverage area</p>
+        <h2 class="section-title" id="states-h">The states we serve</h2>
+        {/* The footprint is interpolated, never typed. It was a literal here,
+             which is exactly how the obsolete six-state list survived on other
+             pages long after the licences were in place: a fact spelled out by
+             hand has to be found by hand to be corrected. One edit to
+             shared/agency.ts now moves this line with it. */}
+        <p class="section-subtitle">
+          Licensed in {AGENCY.areaServed}. Select a state for its condo board guide.
+        </p>
+      </div>
+
+      <CoverageMap ctaHref="/master-policy-review/" ctaLabel="Request a review in your state" />
+    </div>
+  </section>
+</Layout>
+
+<style>
+
+
+  /* Clears the fixed navbar so a deep link (e.g. /contact#states) lands with the
+     heading visible rather than tucked under it. */
+  /* ── Two ways to start ──
+     Two side-by-side choices under the hero. The indication card leads in gold;
+     the full review is the quieter alternative. */
+  .start-paths {
+    padding: 44px 0 12px;
+    background: var(--color-white);
+  }
+
+  .start-paths__title {
+    margin-bottom: 18px;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: clamp(21px, 2vw, 25px);
+    font-weight: 600;
+    color: var(--color-navy);
+  }
+
+  .start-paths__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    max-width: 920px;
+    margin: 0 auto;
+  }
+
+  .start-path {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 26px 26px 24px;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 16px;
+    background: var(--color-white);
+    color: var(--color-gray-900);
+    text-decoration: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  }
+
+  .start-path:hover {
+    box-shadow: 0 16px 36px -18px rgba(15, 23, 42, 0.3);
+  }
+
+  .start-path--primary {
+    border-color: transparent;
+    background: var(--brand-blend);
+    color: var(--color-white);
+  }
+
+  .start-path__tag {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--color-gray-500);
+  }
+
+  .start-path--primary .start-path__tag {
+    color: var(--color-gold-light);
+  }
+
+  .start-path__name {
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 600;
+    color: var(--color-navy);
+  }
+
+  .start-path--primary .start-path__name {
+    color: var(--color-white);
+  }
+
+  .start-path__desc {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-gray-600);
+  }
+
+  .start-path--primary .start-path__desc {
+    color: rgba(255, 255, 255, 0.75);
+  }
+
+  .start-path__btn {
+    margin-top: 12px;
+  }
+
+  .start-paths__note {
+    margin-top: 12px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--color-gray-500);
+  }
+
+  @media (max-width: 700px) {
+    .start-paths__grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .start-path {
+      transition: none;
+    }
+
+  }
+
+  #review,
+  #markets,
+  #states {
+    scroll-margin-top: calc(var(--nav-height) + 20px);
+  }
+
+  /* ── 02 · Contact + who we cover ──
+     Tinted band so the panel lifts off the ground. Two gradient layers, no image:
+     a vertical wash into --color-sky (already the buttons' hover colour, so it is
+     existing brand palette) plus a faint gold radial warming the top right. */
+  .contact-cover {
+    background:
+      radial-gradient(1100px 460px at 88% 6%, rgba(229, 193, 106, 0.08), transparent 62%),
+      linear-gradient(180deg, var(--color-white) 0%, var(--color-sky) 100%);
+  }
+
+  /* Inside the panel now, so it shares the panel padding and sits on the same
+     left axis as the form. Hairline below it separates heading from content. */
+  .contact-cover__head {
+    margin-bottom: 30px;
+    padding-bottom: 26px;
+    border-bottom: 1px solid var(--color-gray-200);
+    max-width: 660px;
+  }
+
+  .contact-cover__panel {
+    background: var(--color-white);
+    border: 1px solid var(--color-gray-200);
+    border-radius: 20px;
+    box-shadow: 0 24px 60px -30px rgba(15, 23, 42, 0.2);
+    padding: 40px 44px 44px;
+  }
+
+  /* Form gets the wider column — it is the only thing here anyone has to do. */
+  .contact-cover__grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 44px;
+    align-items: start;
+  }
+
+  .contact-cover__types {
+    border-left: 1px solid var(--color-gray-200);
+    padding-left: 44px;
+  }
+
+  /* ── Sidebar labels ──
+     Small caps, gray, letterspaced. Deliberately NOT headings: three headings of
+     similar weight in one panel is what made this look generated. These sit under
+     the form in the visual hierarchy, which is where they belong. */
+  .side-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-gray-500);
+    margin: 0 0 16px;
+  }
+
+  .side-label--spaced {
+    margin-top: 30px;
+    padding-top: 26px;
+    border-top: 1px solid var(--color-gray-200);
+  }
+
+  /* Match the contact panel sidebar labels. */
+  .contact-cover__types :global(.contact-heading) {
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-gray-500);
+    margin: 0 0 14px;
+  }
+
+  .contact-cover__types :global(.contact-details) {
+    gap: 12px;
+  }
+
+  /* Claims: compact and quiet. It is a route for existing insureds, not a CTA
+     competing with Submit, so the gold button is scaled down here. */
+  .contact-cover__types :global(.contact-claims) {
+    margin-top: 24px;
+    padding-top: 22px;
+  }
+
+  .contact-cover__types :global(.contact-claims__btn) {
+    padding: 10px 16px;
+    font-size: 13.5px;
+  }
+
+  /* ── Assurance list under Submit ──
+     Ticked, small, factual. Fills the space the form used to leave empty. */
+  .form-assurance {
+    list-style: none;
+    padding: 0;
+    margin: 22px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .form-assurance li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-gray-600);
+  }
+
+  .form-assurance li::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    margin-top: 1px;
+    border-radius: 50%;
+    background: var(--color-gold-dim) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23e5c16a' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-11'/%3E%3C/svg%3E") no-repeat center;
+  }
+
+
+  /* ── What we cover ──
+     Full width across the foot of the panel, above the grid's hairline so it
+     reads as the panel's closing statement rather than a fourth column. */
+  .cover-foot {
+    margin-top: 36px;
+    padding-top: 30px;
+    border-top: 1px solid var(--color-gray-200);
+  }
+
+  .cover-foot__label {
+    text-align: center;
+    margin-bottom: 18px;
+  }
+
+  .cover-blocks {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+  }
+
+  .cover-block {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 100%;
+    padding: 22px 16px 20px;
+    border-radius: 14px;
+    background: linear-gradient(
+      135deg,
+      rgba(43, 108, 176, 0.09) 0%,
+      rgba(229, 193, 106, 0.20) 100%
+    );
+    border: 1px solid rgba(229, 193, 106, 0.45);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    text-align: center;
+    text-decoration: none;
+    overflow: hidden;
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease,
+      background 0.25s ease;
+  }
+
+  .cover-block:hover,
+  .cover-block:focus-visible {
+    transform: translateY(-3px);
+    border-color: var(--color-gold);
+    box-shadow: 0 14px 34px -14px rgba(15, 23, 42, 0.2);
+  }
+
+  /* The richer blend, faded in on hover. Gradients are not animatable, so this
+     is an overlay whose OPACITY transitions rather than a background swap, which
+     would jump. Sits at z-index 0 with the content lifted above it. */
+  .cover-block::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      135deg,
+      rgba(43, 108, 176, 0.16) 0%,
+      rgba(229, 193, 106, 0.34) 100%
+    );
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    z-index: 0;
+  }
+
+  .cover-block:hover::after,
+  .cover-block:focus-visible::after {
+    opacity: 1;
+  }
+
+  /* Positioned children paint above a positioned pseudo-element only when they
+     are positioned themselves. Without this the overlay would cover the icon and
+     the label. */
+  .cover-block__mark,
+  .cover-block__title {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Gold edge across the top on hover. Horizontal here rather than down the left,
+     since the tile is centred and a left edge would look off-axis. */
+  .cover-block::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--color-gold);
+    transform: scaleX(0);
+    transition: transform 0.25s ease;
+    z-index: 2;
+  }
+
+  .cover-block:hover::before,
+  .cover-block:focus-visible::before {
+    transform: scaleX(1);
+  }
+
+  /* Gold mark in a soft chip, sized up now that it leads the tile. */
+  .cover-block__mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--color-white);
+    color: var(--color-gold);
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+
+  .cover-block:hover .cover-block__mark {
+    background: var(--color-gold);
+    color: var(--color-navy-dark);
+  }
+
+  /* Link blue rather than body navy, and the tile sits on a blue ground: between
+     them nobody has to hover to work out these are clickable. */
+  .cover-block__title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--color-navy);
+    line-height: 1.35;
+    text-wrap: balance;
+    transition: color 0.25s ease;
+  }
+
+  .cover-block:hover .cover-block__title {
+    color: var(--color-navy-dark);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+
+  @media (max-width: 900px) {
+    .contact-cover__grid {
+      grid-template-columns: 1fr;
+      gap: 36px;
+    }
+
+    .contact-cover__types {
+      border-left: 0;
+      border-top: 1px solid var(--color-gray-200);
+      padding-left: 0;
+      padding-top: 32px;
+    }
+
+    .contact-cover__panel {
+      padding: 28px 22px 32px;
+      border-radius: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cover-block,
+    .cover-block__mark,
+    .cover-block__title,
+    .cover-block::before,
+    .cover-block::after {
+      transition: none;
+    }
+
+    /* No lift, but the gold top edge stays visible — the hover affordance
+       survives without any motion. */
+    .cover-block:hover {
+      transform: none;
+    }
+
+    .cover-block:hover::before {
+      transform: scaleX(1);
+    }
+  }
+
+</style>

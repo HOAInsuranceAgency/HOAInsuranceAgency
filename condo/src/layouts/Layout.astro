@@ -1,0 +1,104 @@
+---
+import Navbar from "../components/Navbar.astro";
+import Footer from "../components/Footer.astro";
+import "../styles/global.css";
+import { BRAND } from "../constants";
+import { canonicalUrl, absoluteUrl, siteGraph } from "../lib/seo";
+
+interface Props {
+  title: string;
+  description: string;
+  ogImage?: string;
+  ogImageAlt?: string;
+  ogImageWidth?: number;
+  ogImageHeight?: number;
+  ogType?: "website" | "article";
+  publishedAt?: string;
+  modifiedAt?: string;
+  canonicalPath?: string;
+  jsonLd?: Record<string, unknown>[];
+  noindex?: boolean;
+  solidNav?: boolean;
+}
+
+const {
+  title, description, ogImage = "/images/master-policy-community.jpg",
+  ogImageAlt, ogImageWidth, ogImageHeight, ogType = "website", publishedAt, modifiedAt,
+  canonicalPath = Astro.url.pathname, jsonLd = [], noindex = false, solidNav = false,
+} = Astro.props;
+const preventIndexing = noindex || import.meta.env.PUBLIC_ALLOW_INDEXING !== "true";
+const canonical = canonicalUrl(canonicalPath);
+const ogImageUrl = absoluteUrl(ogImage);
+const graph = siteGraph({canonical, title, description, extra: jsonLd});
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <meta name="theme-color" content="#1a365d" />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {preventIndexing && <meta name="robots" content="noindex, nofollow" />}
+    <meta property="og:type" content={ogType} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImageUrl} />
+    {ogImageAlt && <meta property="og:image:alt" content={ogImageAlt} />}
+    {ogImageWidth && <meta property="og:image:width" content={String(ogImageWidth)} />}
+    {ogImageHeight && <meta property="og:image:height" content={String(ogImageHeight)} />}
+    {publishedAt && <meta property="article:published_time" content={publishedAt} />}
+    {modifiedAt && <meta property="article:modified_time" content={modifiedAt} />}
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content={BRAND} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImageUrl} />
+    {ogImageAlt && <meta name="twitter:image:alt" content={ogImageAlt} />}
+
+    <script is:inline type="application/ld+json" set:html={JSON.stringify(graph).replace(/</g, "\\u003c")} />
+
+  </head>
+  <body>
+    <Navbar currentPath={Astro.url.pathname} solid={solidNav} />
+    <main>
+      <slot />
+    </main>
+    <Footer />
+
+    <script>
+      import { captureLeadAttribution } from "../lib/webLead";
+      captureLeadAttribution(window);
+      /*
+       * Reveal-on-scroll.
+       *
+       * The margin below the viewport is POSITIVE and the threshold is 0, so an
+       * element starts revealing while it is still under the fold. That matters:
+       * with the previous `-40px` bottom margin and a 0.12 threshold, a section
+       * had to be 12% inside a viewport shrunk by 40px before it animated, so
+       * the top of the next section scrolled into view still at opacity 0 and
+       * read as an empty band. Revealing early means whatever is peeking above
+       * the fold is already painted.
+       */
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("revealed");
+              observer.unobserve(entry.target);
+            }
+          }
+        },
+        { threshold: 0, rootMargin: "0px 0px 25% 0px" }
+      );
+      document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+    </script>
+  </body>
+</html>

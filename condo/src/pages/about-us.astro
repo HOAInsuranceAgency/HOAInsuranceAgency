@@ -1,0 +1,126 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Hero from "../components/Hero.astro";
+import { ContactForm } from "../components/ContactForm";
+import { AGENCY, AGENCY_FMT, FOUNDER_PROFILES } from "../../../shared/agency";
+import "./AboutUs.css";
+
+const BELIEFS = [
+  "Condo boards deserve clear answers about their insurance",
+  "Coverage should align with the governing documents (all-in vs. bare walls)",
+  "Deductibles and limits matter as much as price. We look closely at per-unit deductibles, water losses and potential assessments",
+  "HO-6 coordination is part of doing the job right. When unit owners understand master policy gaps, it reduces claims conflicts",
+];
+
+const APPROACH = [
+  "Structured renewal timeline",
+  "Clean submission data preparation",
+  "Clear coverage summaries for board review",
+  "Claims-informed guidance",
+  "Long-term risk approach",
+];
+---
+
+<Layout
+  title="About Condo Insurance Agency — ProtectMyCondo.com"
+  description="Meet HOA Insurance Agency LLC, the independent agency behind ProtectMyCondo.com. We help condo boards and managers review master policies and coordinate HO-6 coverage."
+  canonicalPath="/about-us/"
+>
+  <Hero
+    title="About Condo Insurance Agency"
+    subtitle="Independent insurance advice for condo boards, trustees and property managers, from the building’s master policy to owners’ HO-6 coverage."
+    backgroundImage="/images/board-meeting.jpg"
+    backgroundVideo="/images/hero-video.mp4"
+    compact short />
+
+  <section class="section">
+    <div class="container about-intro-grid reveal">
+      <div class="about-intro-content">
+        <p class="about-brandline"><strong>Condo Insurance Agency is the brand you see on ProtectMyCondo.com.</strong> {AGENCY.name} is the licensed agency that reviews your coverage, provides quotes and services your policy.</p>
+        <p>Condo boards oversee shared buildings, manage liability and plan for long-term maintenance. We build <a href="/what-we-do/">insurance programs for condominium associations</a> around those responsibilities and explain them in plain English.</p>
+        <p>We specialize in association coverage. We help underwriters understand the property and give boards a written comparison they can use at their next meeting.</p>
+      </div>
+      <div class="about-intro-image">
+        <img src="/images/about-hero.jpg" alt="Insurance agency team meeting to review condominium association coverage" loading="lazy" width="800" height="600" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--alt">
+    <div class="container">
+      <h2 class="section-title">What We Believe About Condo Insurance</h2>
+      <ul class="beliefs-list">
+        {BELIEFS.map((b) => <li class="belief-item">{b}</li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section-title">Independent Market Access</h2>
+      <p style="font-size: 16px; color: var(--color-gray-600); line-height: 1.7; max-width: 720px">
+        We're not tied to a single insurer. We can access multiple carriers and specialty markets to find the right fit for your association. Coverage is subject to underwriting, policy terms, and eligibility. We advise the association and place the coverage your board selects.
+      </p>
+    </div>
+  </section>
+
+  <section class="section section--alt">
+    <div class="container">
+      <h2 class="section-title">How We Work With Condo Boards &amp; Managers</h2>
+      <ul class="approach-list">
+        {APPROACH.map((a) => <li class="approach-item">{a}</li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2 class="section-title">Compliance &amp; Professional Standards</h2>
+      <p style="font-size: 16px; color: var(--color-gray-600); line-height: 1.7; max-width: 720px">
+        {AGENCY.name} is licensed in {AGENCY.areaServed} and writes coverage from {AGENCY.addressLine1}, {AGENCY_FMT.addressLine2}. Available carriers, programs and coverage forms vary by jurisdiction, association type and risk.
+      </p>
+      <p style="font-size: 16px; color: var(--color-gray-600); line-height: 1.7; max-width: 720px; margin-top: 16px">
+        We provide insurance guidance and placement. Consult an attorney for legal advice. A quote is not a binder and submitting a form does not bind coverage. Final coverage depends on actual policy language and endorsements issued by the insurer.
+      </p>
+      <div style="margin-top: 32px">
+        <a href="/why-choose-us/" class="btn btn-primary">Why Choose Condo Insurance Agency</a>
+      </div>
+    </div>
+  </section>
+
+
+  {/* The anchor is the founder Person's current stable @id. */}
+  <section class="section" id="jake-greasley">
+    <div class="container">
+      <h2 class="section-title">Founder and President</h2>
+      <p style="font-size: 16px; color: var(--color-gray-600); line-height: 1.7; max-width: 720px">
+        {AGENCY.name} was founded by {AGENCY.founderDisplayName}, legally
+        {" "}{AGENCY.founderLegalName}, who serves as its {AGENCY.founderJobTitle}.
+      </p>
+      <p style="font-size: 16px; color: var(--color-gray-600); line-height: 1.7; max-width: 720px; margin-top: 16px">
+        {AGENCY.name} focuses on condominium and homeowner associations,
+        including association master policies and related unit-owner HO-6 coverage. Both the
+        agency and Jake individually are licensed and writing in {AGENCY.areaServed}.
+      </p>
+      <nav class="founder-profiles" aria-label={`${AGENCY.founderDisplayName} profiles`}>
+        <span class="founder-profiles__label">Public profiles</span>
+        <ul>
+          <li>
+            <a href="https://jakegreasley.com/" target="_blank" rel="me noopener noreferrer">
+              Jake Greasley’s personal website<span aria-hidden="true"> ↗</span>
+            </a>
+          </li>
+          {FOUNDER_PROFILES.map((profile) => (
+            <li>
+              <a href={profile.url} target="_blank" rel="me noopener noreferrer">
+                {profile.label}<span aria-hidden="true"> ↗</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  </section>
+
+  <ContactForm client:visible />
+</Layout>

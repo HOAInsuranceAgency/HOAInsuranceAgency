@@ -9,7 +9,7 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
   <div class="wrap columns">
     <div class="intro">
       <div class="kicker">Condo association</div>
-      <h1>Request a master policy review.</h1>
+      <h2 class="review-heading">Request a master policy review.</h2>
       <p class="lead">Tell us about your building and upcoming renewal. We’ll help your board compare the master policy with the association’s responsibilities.</p>
       <a class="textlink" href="/unit-owners/">
         <span>Insuring an individual unit?</span><Icon name="arrow" />
@@ -64,7 +64,7 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
         <h2>Thank you for reaching out.</h2>
         <p>Our team at {AGENCY.name} has your request. Look for a follow-up from the agency. Please wait for a secure link before sharing documents.</p>
         <p>Gather your master policy, declaration, bylaws and any renewal proposal you have.</p>
-        <a class="btn" href="/#brief">See a sample brief <Icon name="arrow"/></a>
+        <a class="btn" href="/board-resources/#brief">See a sample brief <Icon name="arrow"/></a>
       </div>
     </div>
   </div>
@@ -74,7 +74,7 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
   .review{background:var(--light);padding:clamp(38px,5vw,78px) 0 clamp(56px,7vw,102px)}
   .columns{display:grid;grid-template-columns: .87fr 1.13fr;align-items:start;gap:clamp(38px,6vw,110px)}
   .intro{padding:30px 0 0}
-  .intro h1{font-size:clamp(41px,4vw,63px);margin:22px 0}
+  .intro .review-heading{font-size:clamp(41px,4vw,63px);margin:22px 0}
   .textlink{margin-top:15px}
   .extra{margin-top:34px;border-top:1px solid #c3d1df;padding-top:29px}
   .extra h2{font-size:21px;letter-spacing:-.02em}
@@ -101,6 +101,6 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
   form p{font-size:13px;color:var(--slate);margin-top:20px}
   #error{color:#a51f28;font-size:15px}
   #receipt .kicker{margin-bottom:20px}
-  @media(max-width:900px){.columns{grid-template-columns:1fr;max-width:650px;gap:18px}.intro{padding:0}.extra{display:none}.intro h1{margin:14px 0}.intro .lead{font-size:16px}}
-  @media(max-width:530px){.fields{grid-template-columns:minmax(0,1fr)}.sheet{padding:22px 18px}.progress{font-size:11px}.actions .btn{padding-inline:14px}.intro h1{font-size:37px}.columns{width:calc(100% - 32px)}}
+  @media(max-width:900px){.columns{grid-template-columns:1fr;max-width:650px;gap:18px}.intro{padding:0}.extra{display:none}.intro .review-heading{margin:14px 0}.intro .lead{font-size:16px}}
+  @media(max-width:530px){.fields{grid-template-columns:minmax(0,1fr)}.sheet{padding:22px 18px}.progress{font-size:11px}.actions .btn{padding-inline:14px}.intro .review-heading{font-size:37px}.columns{width:calc(100% - 32px)}}
 </style>

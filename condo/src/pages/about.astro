@@ -1,39 +1,8 @@
 ---
-import Site from "../layouts/Site.astro";
-import Icon from "../components/Icon.astro";
-import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
+import Layout from "../layouts/Layout.astro";
+import Hero from "../components/Hero.astro";
 ---
-<Site title="About our condominium insurance team | ProtectMyCondo" description="Meet the independent agency behind ProtectMyCondo. Contact HOA Insurance Agency LLC in Marlborough for help reviewing a condominium master policy or an HO-6 policy.">
-  <section class="wrap about">
-    <div>
-      <div class="kicker">Our agency</div>
-      <h1>A team for the whole building.</h1>
-      <p class="lead">ProtectMyCondo is the condo insurance website of {AGENCY.name}, the independent agency behind <a href={AGENCY.site}>ProtectMyHOA</a>.</p>
-      <p>We help trustees and managers understand the master policy, prepare for a renewal and explain the decision to owners. We also work with individual owners who want to review their own HO-6 policy.</p>
-      <p>Both websites reach the same agency and service team. If you already have a review underway, call us to pick up where you left off.</p>
-      <a class="btn" href="/master-policy-review/">Request a review <Icon name="arrow" /></a>
-    </div>
-    <aside>
-      <img src="/images/board-meeting.jpg" width="1200" height="800" alt="A condominium board discussing a proposal at a meeting."/>
-      <div>
-        <h2>{AGENCY.name}</h2>
-        <address>{AGENCY.addressLine1}<br/>{AGENCY_FMT.addressLine2}</address>
-        <a href={AGENCY_FMT.phoneHref}>{AGENCY.phone}</a><br/>
-        <a href={AGENCY_FMT.emailHref}>{AGENCY.email}</a>
-      </div>
-    </aside>
-  </section>
-</Site>
-<style>
-  .about{padding-block:clamp(46px,6vw,96px);display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(34px,7vw,108px)}
-  h1{margin-block:24px}
-  p{margin:0 0 19px;color:var(--slate)}
-  aside{background:var(--light);align-self:start;overflow-wrap:anywhere}
-  img{height:clamp(200px,23vw,340px)}
-  aside div{padding:clamp(24px,3vw,40px)}
-  h2{font-size:26px;margin-bottom:12px}
-  a:not(.btn){text-decoration:underline;text-underline-offset:4px;font-weight:600;color:var(--navy)}
-  address{font-style:normal;color:var(--slate);margin-bottom:12px}
-  .btn{margin-top:14px}
-  @media(max-width:800px){.about{grid-template-columns:1fr}}
-</style>
+<Layout title="About our agency | ProtectMyCondo" description="Meet Condo Insurance Agency and the team behind ProtectMyCondo." noindex canonicalPath="/about-us/">
+  <Hero title="About Condo Insurance Agency" backgroundImage="/images/about-hero.jpg" ctaText="Meet the agency" ctaHref="/about-us/" />
+  <script>location.replace("/about-us/" + location.search + location.hash);</script>
+</Layout>

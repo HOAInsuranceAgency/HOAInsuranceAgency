@@ -1,6 +1,12 @@
-# ProtectMyCondo
+# Condo Insurance Agency · ProtectMyCondo.com
 
 [ProtectMyCondo.com](https://www.protectmycondo.com/) is the condo association insurance site operated by HOA Insurance Agency LLC. The Astro app has its own build, dependency lockfile, intake client and Amplify hosting app. It reads existing agency facts, state codes and helpers from `shared/`. It builds independently of the HOA website and CRM.
+
+## Brand and routes
+
+The site follows the ProtectMyHOA marketing layout with local assets, Inter and Source Serif 4. Use the [navy logo](public/logo.svg) on light surfaces and the [reverse logo](public/logo-on-dark.svg) over the hero and footer. Keep the gold sun and the tagline intact. The aerial hero and agency photography come from the existing site. The shorter agency video has a Condo Insurance Agency closing frame. The site does not load HOA advertising, session recording or address lookup scripts.
+
+The home address field passes the street through session storage once, keeping it out of URLs. The three-step condo form is available at `/quote/` and `/quote/condo/`. A preliminary price appears only when the existing service returns one. The two-step board review stays at `/master-policy-review/`. Printable tools are on `/board-resources/` and `/property-managers/`. The journal links to published articles on the agency site. State guide indexing is controlled by the reviewed set in [states.ts](src/data/states.ts).
 
 ## Development
 
@@ -16,12 +22,12 @@ The default local build disallows indexing and has no configured CRM endpoint. T
 
 ## Finding condo leads
 
-The [review form](src/components/Review.astro) serves condo boards, trustees and property managers. The [intake client](src/lib/webLead.ts) uses the existing `submitWebLead` mutation. Two existing fields identify the site.
+The [review form](src/components/Review.astro), [premium indication](src/components/CondoEstimate.tsx), [contact form](src/components/ContactForm.tsx) and optional [calculator follow-up](src/components/CoverageCalculator.tsx) serve condo boards, trustees and property managers. The [intake client](src/lib/webLead.ts) uses the existing `submitWebLead` mutation. Two existing fields identify the site.
 
 | CRM field | Value |
 | --- | --- |
 | `source` | `website-condo-review` |
-| `notes` | First line is `Website: ProtectMyCondo.com`. The remaining lines record the requester's role and review priority. |
+| `notes` | First line is `Website: ProtectMyCondo.com`. Further lines contain the request details for each form. |
 
 In the CRM, open **Leads → All leads → Filters** and choose **Notes → contains → ProtectMyCondo.com**. Staff can edit notes, so use the original `source` for an exact match in data exports that include it. The absence of a condo note alone does not identify a ProtectMyHOA lead.
 
@@ -42,7 +48,7 @@ AWS_PROFILE=hoa-crm npm --prefix condo run deploy -- main
 | staging | codex-hoa-staging-migration | [Password-protected staging](https://staging.d9i6o97ntq8gx.amplifyapp.com/) with indexing disabled |
 | main | main | [Production](https://www.protectmycondo.com/) |
 
-The [release script](scripts/deploy.mjs) checks the AWS account, branch, access settings and expected API URL. It reads the existing public settings without modifying either application. The [readiness check](scripts/check-intake.mjs) verifies the schema with the submission resolver skipped. Only the condo hosting app receives a deployment.
+The [release script](scripts/deploy.mjs) checks the AWS account, branch, access settings and expected API URL. It reads the existing public settings without modifying either application. The [readiness check](scripts/check-intake.mjs) verifies the schema with the submission and estimate resolvers skipped. Only the condo hosting app receives a deployment.
 
 The script builds in an isolated temporary directory, checks links, metadata and the selected endpoint, then uploads a zip and waits for Amplify. Keep [customHttp.yml](customHttp.yml) in sync with the hosting app. Rerun the release after any public key rotation.
 

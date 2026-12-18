@@ -1,147 +1,19 @@
 ---
-import "@fontsource/inter/latin-400.css";
-import "@fontsource/inter/latin-500.css";
-import "@fontsource/inter/latin-600.css";
-import "@fontsource/inter/latin-700.css";
+import Layout from "./Layout.astro";
+import Hero from "../components/Hero.astro";
 import "../styles/site.css";
-import Icon from "../components/Icon.astro";
-import Wordmark from "../components/Wordmark.astro";
-import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
-
 
 interface Props {
   title: string;
   description: string;
+  heading: string;
+  eyebrow?: string;
+  image?: string;
   noindex?: boolean;
 }
-
-const { title, description, noindex = false } = Astro.props;
-const preventIndexing = noindex || import.meta.env.PUBLIC_ALLOW_INDEXING !== "true";
-const canonical = new URL(Astro.url.pathname, Astro.site ?? Astro.url);
-const image = new URL("/images/master-policy-community.jpg", canonical);
-// The two sites share a single licensed agency identity.
-const agencyId = `${AGENCY.site}/#organization`;
-const websiteId = `${canonical.origin}/#website`;
-const graph = {
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "InsuranceAgency",
-      "@id": agencyId,
-      name: AGENCY_FMT.displayName,
-      legalName: AGENCY.name,
-      url: AGENCY_FMT.siteHref,
-      telephone: AGENCY_FMT.phoneIntl,
-      address: {
-        "@type": "PostalAddress",
-        streetAddress: AGENCY.addressLine1,
-        addressLocality: AGENCY.city,
-        addressRegion: AGENCY.state,
-        postalCode: AGENCY.zip,
-        addressCountry: "US",
-      },
-    },
-    {
-      "@type": "WebSite",
-      "@id": websiteId,
-      name: "ProtectMyCondo",
-      url: `${canonical.origin}/`,
-      publisher: { "@id": agencyId },
-    },
-    {
-      "@type": "WebPage",
-      "@id": `${canonical.href}#webpage`,
-      name: title,
-      description,
-      url: canonical.href,
-      isPartOf: { "@id": websiteId },
-    },
-  ],
-};
-const links = [
-  { label: "Sample brief", href: "/#brief" },
-  { label: "Property managers", href: "/property-managers/" },
-  { label: "Unit owners", href: "/unit-owners/" },
-  { label: "FAQs", href: "/#questions" },
-  { label: "About", href: "/about/" },
-];
+const { heading, eyebrow = "Condo Insurance Agency", image = "board-meeting", ...meta } = Astro.props;
 ---
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#1A365D" />
-    <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    {preventIndexing && <meta name="robots" content="noindex, nofollow" />}
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    {Astro.url.pathname !== "/404/" && <link rel="canonical" href={canonical} />}
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="ProtectMyCondo" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={image} />
-    <meta property="og:image:alt" content="A tree-lined path through a condominium community." />
-    <meta name="twitter:card" content="summary_large_image" />
-    <script is:inline type="application/ld+json" set:html={JSON.stringify(graph).replace(/</g, "\\u003c")} />
-    <slot name="head" />
-  </head>
-  <body id="top">
-    <a class="skip" href="#main">Skip to content</a>
-    <div class="pmc-utility dark">
-      <div class="wrap row">
-        <a href="/about/"><span class="operator">Licensed insurance agency · </span>{AGENCY.name}</a>
-        <a class="phone" href={AGENCY_FMT.phoneHref}><Icon name="phone" /> {AGENCY.phone}</a>
-      </div>
-    </div>
-    <header class="pmc-header">
-      <div class="wrap row">
-        <Wordmark />
-        <button class="pmc-menu icon-btn" type="button" aria-controls="primary-nav" aria-expanded="false" aria-label="Open navigation">
-          <Icon name="menu" /><Icon name="close" />
-        </button>
-        <nav aria-label="Main" id="primary-nav">
-          {links.map(({ label, href }) => (
-            <a href={href} aria-current={Astro.url.pathname === href ? "page" : undefined}>{label}</a>
-          ))}
-          <a class="btn mobile-action" href="/master-policy-review/">Start a review <Icon name="arrow" /></a>
-        </nav>
-        <a class="btn" href="/master-policy-review/">Start a review <Icon name="arrow" /></a>
-      </div>
-    </header>
-    <main id="main">
-      <slot />
-    </main>
-    <footer class="pmc-footer dark">
-      <div class="wrap">
-        <div class="row top">
-          <Wordmark />
-          <a href="#top" class="textlink">Back to top <Icon name="up" /></a>
-        </div>
-        <nav aria-label="Footer">
-          <a href="/master-policy-review/">Master policy review</a>
-          <a href="/property-managers/">Property managers</a>
-          <a href="/unit-owners/">Unit owners</a>
-          <a href="/about/">About the agency</a>
-          <a href="/privacy/">Privacy</a>
-          <a href="/terms/">Terms</a>
-        </nav>
-        <div class="legal">
-          <p><strong>{AGENCY.name}</strong> · {AGENCY.addressLine1}, {AGENCY_FMT.addressLine2} · <a href={AGENCY_FMT.phoneHref}>{AGENCY.phone}</a></p>
-          <p>ProtectMyCondo is a website operated by {AGENCY.name}. All insurance is placed by that licensed agency.
-            Requesting a review does not bind or change coverage. Coverage is subject to underwriting,
-            carrier eligibility and the terms of the policy issued.</p>
-          <p>In California, {AGENCY.name} does business as Condo Insurance Agency.</p>
-        </div>
-      </div>
-    </footer>
-    <script>
-      import "../scripts/site";
-      import { captureLeadAttribution } from "../lib/webLead";
-      captureLeadAttribution(window);
-    </script>
-  </body>
-</html>
+<Layout {...meta}>
+  <Hero title={heading} eyebrow={eyebrow} backgroundImage={`/images/${image}.jpg`} compact short />
+  <slot />
+</Layout>

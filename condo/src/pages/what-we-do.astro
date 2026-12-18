@@ -1,0 +1,360 @@
+---
+/** Condo association services page. FAQ copy also feeds the FAQPage node. */
+import Layout from "../layouts/Layout.astro";
+import Hero from "../components/Hero.astro";
+import HeroLookup from "../components/HeroLookup.astro";
+import { ContactForm } from "../components/ContactForm";
+import AgencyStandards from "../components/AgencyStandards.astro";
+import { canonicalUrl, faqPageSchema } from "../lib/seo";
+import { AGENCY } from "../../../shared/agency";
+import "./WhatWeDo.css";
+
+/** Canonical shared by the page and its FAQ node. */
+const PAGE_URL = canonicalUrl("/what-we-do/");
+
+/* 01 — What the master policy responds to. Definition first, four objects. */
+const RESPONDS_TO = [
+  { title: "Common areas and amenities", desc: "The condominium building, common hallways, roofs, pools and any other structures the association must insure under its governing documents." },
+  { title: "Association liability", desc: "Injury and property damage claims arising from common areas, community events and the association’s day-to-day operations." },
+  { title: "Association funds", desc: "Reserves and operating accounts, through crime and fidelity coverage against theft or fraud by anyone who handles the money." },
+  { title: "Board decisions", desc: "Directors and officers (D&O) coverage for allegations over governance, rule enforcement, architectural approvals and other board decisions." },
+];
+
+/** Coverage summaries; issued terms, exclusions and endorsements control. */
+const MASTER_COVERAGES = [
+  { title: "Commercial Property", icon: "building", desc: "Rebuilds the shared buildings and common elements after a covered loss, typically at replacement cost rather than depreciated value. Equipment breakdown for shared boilers, elevators and HVAC can be written alongside it." },
+  { title: "General Liability", icon: "shield", desc: "Responds when someone is hurt on common property, and under a standard form the carrier defends the association as well." },
+  { title: "Umbrella / Excess Liability", icon: "umbrella", desc: "Sits above the primary liability limits, for the claim that exceeds them. An umbrella generally follows the underlying forms, so what the primary excludes it usually excludes too." },
+  { title: "Directors & Officers Liability", icon: "briefcase", desc: "Responds when a board member is personally named over a governance decision. Defense costs are usually the largest part of it." },
+  { title: "Crime and Fidelity", icon: "lock", desc: "Covers theft of association funds by an employee or volunteer, and, where the form is extended for it, by a third party. Lender guidelines commonly set a minimum limit against the funds you hold." },
+  { title: "Ordinance or Law", icon: "scale", desc: "Meets the extra cost of rebuilding to today's code after a covered loss, when the original construction no longer complies. It is bought in parts, each with its own limit, and matters most in older buildings." },
+];
+
+/* 03 — The agitate step. Stated plainly, no alarm: each line is a condition a
+   board can check, not a warning. */
+const COMMON_ISSUES = [
+  { title: "Underinsured buildings and common areas", desc: "A limit set years ago may no longer cover the cost of rebuilding the condominium and its shared facilities after a total loss." },
+  { title: "Outdated replacement-cost valuations", desc: "Construction costs or building improvements may have changed since the last appraisal. We compare the valuation on file with current rebuilding estimates." },
+  { title: "Liability limits that haven’t kept pace", desc: "General liability and umbrella limits were set when the community was smaller or had fewer amenities, and no longer reflect the association’s exposure." },
+  { title: "Crime coverage that misses the manager", desc: "The crime or fidelity coverage protects board members and employees, but not the management company that handles the association’s money." },
+  { title: "D&O gaps when changing carriers", desc: "A new D&O policy without matching prior-acts or retroactive-date terms can leave earlier board decisions uncovered." },
+  { title: "Deductibles your reserves can’t absorb", desc: "The master policy deductible, or a percentage deductible for wind or hail, is larger than the reserves the association could draw on after a loss." },
+];
+
+/* Common master-policy structures; the issued policy and documents control. */
+const POLICY_TYPES = [
+  { name: "Bare walls", covers: "Structure and common elements", stops: "Interior walls, fixtures, cabinets, flooring, improvements and belongings", owner: "Most" },
+  { name: "Single entity", covers: "Structure, common elements, and original fixtures and finishes", stops: "Owner upgrades and improvements, belongings and personal liability", owner: "Some" },
+  { name: "All-in (walls-in)", covers: "Structure, common elements, original finishes and usually owner improvements", stops: "Belongings and personal liability", owner: "Least" },
+];
+
+const AUDIENCES = [
+  { icon: "board",     title: "Boards & trustees",     cta: "Request a board review",       href: "/master-policy-review/" },
+  { icon: "manager",   title: "Property managers",     cta: "Talk to us about a portfolio", href: "/property-managers/" },
+  { icon: "developer", title: "Developers & sponsors", cta: "Discuss a new project",        href: "/contact/" },
+  { icon: "owner",     title: "Unit owners",           cta: "Call about HO-6 coverage",      href: "/unit-owners/" },
+];
+
+/** Shared by the visible FAQ and structured data. */
+const FAQS = [
+  { q: "What is the difference between a condo master policy and an HO-6?", a: "The master policy is the association's insurance and generally addresses shared buildings, common elements, association liability and other association exposures. An HO-6 can cover belongings, personal liability, loss assessment and portions of a unit outside the master policy. The boundary depends on the master-policy form, governing documents, applicable law and endorsements." },
+  { q: "Who pays for the condo master policy?", a: "The association purchases the master policy and generally funds its premium through member assessments. The association is the named insured. Claim procedures depend on the policy and the loss. An owner's HO-6 is a separate policy paid for by that owner." },
+  { q: "What should a board review at renewal?", a: "Building valuation and limit adequacy, the deductible structure including any per-unit deductible, ordinance or law limits, general liability, umbrella, D&O, and the fidelity bond limit against the funds held. We review each of these and set out the findings in writing." },
+];
+
+const faqJsonLd = faqPageSchema(PAGE_URL, FAQS);
+---
+
+<Layout
+  title="Master Policy Reviews for Condo Boards — Condo Insurance Agency"
+  description="See how we help condo boards and property managers review building limits, deductibles, liability and the boundary between master policies and HO-6 coverage."
+  canonicalPath="/what-we-do/"
+  jsonLd={[faqJsonLd]}
+>
+  {/* ═══ Hero — same treatment as the homepage ══════════════════════ */}
+  <Hero
+    eyebrow="Condo Association Insurance · Licensed Nationwide"
+    title="Condo Insurance, From the Building to the Boardroom."
+    subtitle="We help condo boards and property managers coordinate insurance for shared buildings, general liability, directors and officers, and association funds."
+    backgroundImage="/images/modern-building.jpg"
+    short
+  >
+    <HeroLookup
+      slot="action"
+      placeholder="Condominium address"
+      buttonText="Estimate my condo premium"
+      microcopy="Fees disclosed before purchase · Non-binding indication, subject to underwriting"
+    />
+  </Hero>
+
+  <div class="wwd">
+  {/* ═══ 01 · What is a condo master policy ═════════════════════════ */}
+  <section class="section" aria-labelledby="define-h">
+    <div class="container">
+      <div class="wwd-split">
+        <div class="wwd-split__lead">
+          <p class="eyebrow">The master policy</p>
+          <h2 class="section-title" id="define-h">What is a condo master policy?</h2>
+          <p class="wwd-lead">
+            Your association buys a master policy with funds from owners’ dues and assessments.
+            We review how the association’s insurance program addresses four responsibilities
+            your board oversees.
+          </p>
+          {/* The four objects it responds to, folded in here rather than given
+               their own section: they are part of the definition, and a separate
+               band added a full screen of scrolling to say so. */}
+          <ol class="responds-inline">
+            {RESPONDS_TO.map((r) => (
+              <li>
+                <h3>{r.title}</h3>
+                <p>{r.desc}</p>
+              </li>
+            ))}
+          </ol>
+          <p class="wwd-closer">
+            Owners typically insure their belongings and personal liability under an HO-6 policy.
+            Which interior finishes the association insures depends on the declaration, applicable
+            law and the <a href="/condo-insurance/">master policy terms</a>.
+          </p>
+          <div class="wwd-cta">
+            <a href="/master-policy-review/" class="btn btn-primary">Check my condo master policy</a>
+            <span class="wwd-cta__note">Free coverage review. Any broker fee disclosed before purchase.</span>
+          </div>
+        </div>
+        <div class="wwd-split__media">
+          <img
+            src="/images/master-policy-community.jpg"
+            alt="Residents walking through a managed condominium community past shared buildings, landscaped common areas and a gazebo"
+            width="1200"
+            height="900"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 02 · Our standards ═══════════════════════════════════════ */}
+  <AgencyStandards />
+
+  {/* ═══ 02 · Key master policy coverages ══════════════════════════ */}
+  <section class="section" aria-labelledby="cov-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Coverage</p>
+        <h2 class="section-title" id="cov-h">Key master policy coverages</h2>
+        <p class="section-subtitle">
+          Six coverages placed as one program, so the limits and deductibles agree with each
+          other rather than being bought in isolation.
+        </p>
+      </div>
+      {/* One hairline panel, three across. The icon sits inline with the policy
+           name rather than stacked above it, which removes roughly 64px per cell
+           — six stacked cards ran to about twice this height. */}
+      <div class="cov-grid">
+        {MASTER_COVERAGES.map((c) => (
+          <article class="cov-card">
+            <span class="cov-card__mark" aria-hidden="true">
+              {c.icon === "building" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/><path d="M10 21v-3h4v3"/></svg>}
+              {c.icon === "shield" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 9.5-8 10-4.5-.5-8-5-8-10V6l8-4z"/></svg>}
+              {c.icon === "umbrella" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="M2 12a10 10 0 0120 0H2z"/><path d="M12 12v7a3 3 0 01-6 0"/></svg>}
+              {c.icon === "briefcase" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2"/><path d="M3 13h18"/></svg>}
+              {c.icon === "lock" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>}
+              {c.icon === "scale" && <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2 6a4 4 0 008 0L9 7"/><path d="M19 7l-2 6a4 4 0 008 0l-2-6"/></svg>}
+            </span>
+            <div class="cov-card__body">
+              <h3>{c.title}</h3>
+              <p>{c.desc}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+      {/* One qualifier for the whole grid rather than a hedge bolted onto each of
+          the six descriptions. The cards say what these coverages are FOR; this
+          line says that what any given association can actually buy depends on
+          the market and the risk. */}
+      <p class="cov-note">
+        Workers compensation and earthquake are available separately, and are quoted alongside
+        the program where an association needs them. Carrier availability varies by state,
+        association type and risk profile, and coverage is subject to underwriting, policy
+        terms, and eligibility.
+      </p>
+      {/* Section-specific label rather than the page's generic primary: this
+           section is about the six coverages, so the button names that job. */}
+      <div class="wwd-cta wwd-cta--center">
+        <a href="/master-policy-review/" class="btn btn-primary">Review My Six Coverages</a>
+        <span class="wwd-cta__note">See which of the six your association is missing.</span>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 03 · Common condo insurance issues ══════════════════════════ */}
+  <section class="section section--navy" aria-labelledby="issues-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow eyebrow--gold">What we find</p>
+        <h2 class="section-title wwd-invert" id="issues-h">Common condo insurance gaps we find on review</h2>
+        <p class="section-subtitle wwd-invert-sub">
+          Six issues we see most often when we first review a condominium association’s
+          insurance. We flag them for your board while there’s still time to address them at renewal.
+        </p>
+      </div>
+      {/* Accordion rather than six open rows. The titles alone carry the agitate
+           step — "underinsured buildings" needs no explanation to land — and
+           collapsing the detail halves the height of the section. Native
+           <details>, so it works with no JavaScript. */}
+      <div class="issues-acc">
+        {COMMON_ISSUES.map((iss, i) => (
+          <details class="issue-acc">
+            <summary>
+              <span class="issue-acc__num">{String(i + 1).padStart(2, "0")}</span>
+              <span class="issue-acc__title">{iss.title}</span>
+              <span class="issue-acc__chev" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+            </summary>
+            <p>{iss.desc}</p>
+          </details>
+        ))}
+      </div>
+      <div class="issues-foot">
+        <p class="issues-foot__text">
+          We’ll show you which of these apply to your association and put every finding in
+          writing before your renewal.
+        </p>
+        <a href="/master-policy-review/" class="btn btn-gold issues-foot__cta">Find my association’s coverage gaps</a>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 04 · Where the master policy and HO-6 meet ════════════════ */}
+  <section class="section" aria-labelledby="stops-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Who pays</p>
+        <h2 class="section-title" id="stops-h">What the association insures and what unit owners insure</h2>
+        <p class="section-subtitle">
+          These three master policy forms illustrate how responsibility can vary. For your building,
+          we compare the declaration and applicable law with the policy and its endorsements.
+        </p>
+      </div>
+
+      <div class="types-table-wrap">
+        <table class="types-table">
+          <thead>
+            <tr>
+              <th scope="col">Master policy form</th>
+              <th scope="col">The association typically insures</th>
+              <th scope="col">Typically left to the owner</th>
+              <th scope="col" class="types-table__owner-col">Owner carries</th>
+            </tr>
+          </thead>
+          <tbody>
+            {POLICY_TYPES.map((t) => (
+              <tr>
+                <th scope="row">{t.name}</th>
+                <td>{t.covers}</td>
+                <td>{t.stops}</td>
+                <td class="types-table__owner-col"><span class="owner-pill">{t.owner}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="stops-pair">
+        <div class="stops-item">
+          <h3>The deductible</h3>
+          <p>
+            For a covered loss, the association may pay a deductible from its operating budget
+            or reserves. Whether it can pass any part of that amount to owners depends on the
+            governing documents, applicable law, the policy and the facts of the loss.
+          </p>
+        </div>
+        <div class="stops-item">
+          <h3>Special assessments</h3>
+          <p>
+            If a loss exceeds the association’s coverage or reserves, the board may levy a
+            special assessment on owners. Many HO-6 policies include limited loss
+            assessment coverage that may respond, subject to its own terms and limit.
+          </p>
+        </div>
+      </div>
+
+      <div class="stops-foot">
+        <p class="stops-foot__text">
+          Many boards aren’t sure exactly where their association’s responsibility ends. Your
+          governing documents and the issued master policy are part of every review.
+        </p>
+        <a href="/master-policy-review/" class="btn btn-primary stops-foot__cta">Map my association’s coverage</a>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 06 · Who we work with ══════════════════════════════════════ */}
+  <section class="section" aria-labelledby="types-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Who we serve</p>
+        <h2 class="section-title" id="types-h">Who we work with</h2>
+        {/* The footprint is read from shared/agency.ts rather than typed here.
+            It was correct as hand-written text, but this page was the last one
+            still asserting it in prose: every other surface — the footer, the
+            coverage map, /contact, the get-started template — interpolates
+            AGENCY.areaServed, which is how the obsolete six-state list survived
+            in so many places for so long. One source, no drift. */}
+        <p class="section-subtitle">
+          Four groups, each needing something different from the same placement. Licensed in
+          {" "}{AGENCY.areaServed}.
+        </p>
+      </div>
+      <div class="aud-grid">
+        {AUDIENCES.map((a) => (
+          <div class="aud-card">
+            <span class="aud-card__mark" aria-hidden="true">
+              {a.icon === "board" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 19v-1.4a3.4 3.4 0 00-3.4-3.4H7.4A3.4 3.4 0 004 17.6V19"/><circle cx="9.75" cy="7.6" r="3.4"/><path d="M16.6 11.1a3.2 3.2 0 000-6.3"/><path d="M20 19v-1.4a3.3 3.3 0 00-2.3-3.1"/></svg>}
+              {a.icon === "manager" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/><path d="M10 21v-3h4v3"/></svg>}
+              {a.icon === "developer" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 10h6M15 9h6M15 14h6"/></svg>}
+              {a.icon === "owner" && <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.6L12 3l9 7.6"/><path d="M5.4 9.6V20h13.2V9.6"/><path d="M10 20v-5.2h4V20"/></svg>}
+            </span>
+            <h3>{a.title}</h3>
+            <a href={a.href} class="text-link aud-card__cta">{a.cta} &gt;</a>
+          </div>
+        ))}
+      </div>
+      <div class="wwd-cta wwd-cta--center">
+        <a href="/master-policy-review/" class="btn btn-primary">Request a master policy review</a>
+        <span class="wwd-cta__note">Free review, no obligation. Any broker fee disclosed before purchase.</span>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══ 07 · FAQ ══════════════════════════════════════════════════ */}
+  {/* FAQS supplies both the visible accordion and the FAQPage node. */}
+  <section class="section section--alt" id="faq" aria-labelledby="faq-h">
+    <div class="container">
+      <div class="sec-head sec-head--center">
+        <p class="eyebrow">Questions</p>
+        <h2 class="section-title" id="faq-h">Frequently Asked Questions</h2>
+      </div>
+      <div class="faq-list">
+        {FAQS.map((f) => (
+          <details class="faq-item">
+            <summary>{f.q}</summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </div>
+      <div class="wwd-cta wwd-cta--center">
+        <a href="/master-policy-review/" class="btn btn-primary">Request a master policy review</a>
+        <a href="/contact/" class="text-link">Or ask us a question &gt;</a>
+      </div>
+    </div>
+  </section>
+
+  {/* Same treatment as /contact section 02: showClaims adds the claims and urgent
+      block beneath the address, so the contact block is identical on both pages. */}
+  <ContactForm showClaims client:visible />
+  </div>
+</Layout>
