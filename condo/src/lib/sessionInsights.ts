@@ -25,10 +25,10 @@ export function safeVisit(page: string, href: string, referrer: string) {
 }
 
 type Choice = "allow" | "decline";
-export function readChoice(value: string | null, now = Date.now()): Choice | null {
+export function readChoice(value: string | null, now = Date.now()) {
   const match = /^(allow|decline):(\d+)$/.exec(value ?? "");
   if (!match || +match[2] <= now || +match[2] > now + lifetime) return null;
-  return match[1] as Choice;
+  return { choice: match[1] as Choice, expiresAt: Number(match[2]) };
 }
 
 type Tag = ((...args: unknown[]) => void) & { q?: (IArguments | ["stop"])[] };
@@ -57,10 +57,11 @@ export function setupInsights() {
     catch { return null; }
   };
   let started = false;
+  let expiryTimer: number | undefined;
   // A slow bootstrap can enqueue its own start after the visitor has already
   // withdrawn or entered a form. In that case never forward the start command.
   const stub: Tag = function () {
-    if (started) (stub.q ??= []).push(arguments);
+    if (started && !blocked() && saved()?.choice === "allow") (stub.q ??= []).push(arguments);
     else stub.q = [["stop"]];
   };
   let privateInteraction = false;
@@ -77,16 +78,23 @@ export function setupInsights() {
   }
 
   function stop() {
+    window.clearTimeout(expiryTimer);
     if (!started) return;
     started = false;
     client.clarity?.("stop");
+  }
+
+  function recording() {
+    // A suspended tab can wake up with an overdue timer or storage event.
+    if (started && (blocked() || saved()?.choice !== "allow")) sync();
+    return started;
   }
 
   function rememberPrivateInteraction(event: Event) {
     if (!(event.target instanceof Element) || !event.target.matches(fields)) return;
     privateInteraction = true;
     if (!openedFromFooter) panel!.hidden = true;
-    if (started) {
+    if (recording()) {
       const area = event.target.closest(".hero-lookup") ? "quote_start" :
         event.target.closest("#calculator") ? "calculator_start" : "contact_start";
       client.clarity?.("event", area);
@@ -95,7 +103,7 @@ export function setupInsights() {
   }
 
   function start() {
-    if (started || privateInteraction || client.clarity || !eligible() || blocked() || saved() !== "allow") return;
+    if (started || privateInteraction || client.clarity || !eligible() || blocked() || saved()?.choice !== "allow") return;
     // Skip autofill, form restoration and typing before a late consent choice.
     if (document.activeElement?.matches(fields) || Array.from(document.querySelectorAll<HTMLInputElement>(
       "input, textarea, select"
@@ -124,7 +132,7 @@ export function setupInsights() {
     catch {
       try { localStorage.removeItem(choiceKey); } catch { /* Storage unavailable. */ }
     }
-    if (value === "allow" && saved() === "allow") start();
+    if (value === "allow") sync();
     else {
       stop();
       forgetCookies();
@@ -132,16 +140,24 @@ export function setupInsights() {
   }
 
   function sync() {
-    const choice = saved();
-    if (blocked() || choice) dismissed = true;
+    window.clearTimeout(expiryTimer);
+    const permission = saved();
+    if (blocked() || permission) dismissed = true;
     preferences!.hidden = blocked();
-    if (blocked() || choice !== "allow") {
+    if (!blocked() && permission?.choice === "allow") {
+      start();
+      if (started) {
+        // Browsers limit each timeout to a signed 32-bit delay. Re-read the
+        // original deadline on each wakeup without extending the consent.
+        const remaining = Math.max(0, permission.expiresAt - Date.now());
+        expiryTimer = window.setTimeout(sync, Math.min(remaining, 2_147_483_647));
+      }
+    } else {
       stop();
       forgetCookies();
     }
-    panel!.hidden = true;
-    if (choice === "allow") start();
-    else if (!choice && !blocked() && eligible()) positionPrompt();
+    if (!openedFromFooter || blocked()) panel!.hidden = true;
+    if (!permission && !blocked() && eligible()) positionPrompt();
   }
 
   preferences.addEventListener("click", () => {
@@ -163,6 +179,9 @@ export function setupInsights() {
     if (e.key === choiceKey || e.key === null) sync();
   });
   window.addEventListener("pageshow", event => { if (event.persisted) sync(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) sync();
+  });
 
   // End recording before a visitor can type into an embedded form. Never
   // inspect field contents for events or resume recording later in this page.
@@ -170,7 +189,7 @@ export function setupInsights() {
     document.addEventListener(type, rememberPrivateInteraction, true);
   }
   document.addEventListener("click", e => {
-    if (!started || !(e.target instanceof Element)) return;
+    if (!recording() || !(e.target instanceof Element)) return;
     const href = e.target.closest("a")?.getAttribute("href");
     if (href === "/quote/" || href === "/quote/condo/") client.clarity?.("event", "quote_start");
     else if (href === "/master-policy-review/") client.clarity?.("event", "review_click");

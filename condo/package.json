@@ -11,6 +11,7 @@
     "preview": "astro preview",
     "typecheck": "astro check && tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:insights": "node --test tests/sessionInsights.browser.mjs",
     "verify": "npm test && npm run typecheck && npm run build && npm run check:dist",
     "deploy": "node --import tsx scripts/deploy.mjs",
     "check:dist": "node scripts/check-dist.mjs"
@@ -32,6 +33,7 @@
     "@types/react": "~18.3.27",
     "@types/react-dom": "~18.3.7",
     "@types/topojson-client": "^3.1.5",
+    "playwright": "1.66.1",
     "tsx": "^4.19.2",
     "typescript": "~5.9.3"
   },

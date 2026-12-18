@@ -30,10 +30,21 @@ test("quotes, review requests, tools, contact, redirects and unknown pages never
 
 test("session replay requires a valid, unexpired local choice", () => {
   const now = 123456789;
-  assert.equal(readChoice("allow:" + (now + 1), now), "allow");
-  assert.equal(readChoice("decline:" + (now + 1), now), "decline");
+  assert.deepEqual(readChoice("allow:" + (now + 1), now), { choice: "allow", expiresAt: now + 1 });
+  assert.deepEqual(readChoice("decline:" + (now + 1), now), { choice: "decline", expiresAt: now + 1 });
   for (const v of [null, "", "yes", "allow", "allow:NaN", "allow:" + now,
     "allow:" + (now - 1), "allow:999999999999999", "allow:0:bad"]) {
     assert.equal(readChoice(v, now), null);
   }
+});
+
+test("rechecking a long-lived permission preserves its original expiry", () => {
+  const now = 1_800_000_000_000;
+  const expiresAt = now + 180 * 24 * 60 * 60 * 1000;
+  const value = "allow:" + expiresAt;
+  for (const at of [now, now + 2_147_483_647, expiresAt - 1]) {
+    assert.deepEqual(readChoice(value, at), { choice: "allow", expiresAt });
+  }
+  assert.equal(readChoice(value, expiresAt), null);
+  assert.equal(readChoice("allow:" + (expiresAt + 1), now), null);
 });
