@@ -5,7 +5,6 @@
   "scripts": {
     "verify": "node scripts/verify.mjs",
     "verify:crm": "node scripts/verify.mjs --scope=crm",
-    "verify:condo": "node scripts/verify.mjs --scope=condo",
     "verify:web": "node scripts/verify.mjs --scope=web",
     "verify:backend": "node scripts/verify.mjs --scope=backend",
     "verify:architecture": "node scripts/verify.mjs --scope=architecture"

@@ -36,7 +36,7 @@ import { ReportDownload } from "../components/ReportDownload";
 import { LeadSnoozeControl } from "../components/LeadSnoozeControl";
 import { leadSnoozeStatus } from "../../../shared/leadSnooze";
 import { useAgencyDay } from "../lib/useAgencyDay";
-import { acquisitionLabel, websiteBrand, websiteFormLabel } from "../../../shared/leadSource";
+import { acquisitionLabel, websiteFormLabel } from "../../../shared/leadSource";
 import {
   formatCommission,
   pendingCommission,
@@ -183,7 +183,6 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
     state: (a) => a.state,
     salesperson: (a) => assignee(a, "salespersonId"),
     source: (a) => acquisitionLabel(a.leadSource, a.source),
-    brand: (a) => websiteBrand(a.source),
     form: (a) => websiteFormLabel(a.source),
     estimate: (a) => commercial.data.entries[a.id]?.plan.estimatedCents,
     pending: (a) => forecastOf(a)?.cents,
@@ -240,7 +239,6 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
           a.city,
           a.state,
           a.zip,
-          stage === "LEAD" ? websiteBrand(a.source) : null,
           contactOf(a)?.name,
           contactOf(a)?.email,
           contactOf(a)?.phone,

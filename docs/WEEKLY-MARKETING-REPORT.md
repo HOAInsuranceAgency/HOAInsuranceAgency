@@ -2,7 +2,7 @@
 
 Settings → Marketing reports lets an administrator choose the recipient, enable Friday delivery, and send a current report manually. The schedule is Friday at 8:00 a.m. in `America/New_York`, including daylight saving changes. Pausing weekly delivery does not prevent an intentional manual send.
 
-The attachment is an Excel workbook on `PMH Leads - Final`, based on `HOA_LEAD_UPDATE.xlsx`. The layout has 54 columns. Column BB holds Website Brand, derived from the original web form independently of campaign source and property type. Unrecognized and manual sources remain unclassified. In the first 53 columns, `Prospect Type` is now `Property Type`, with `Property Units` immediately after it; the remaining columns retain their relative order. `Report notes` records the snapshot time and interpretation rules. No customer records from the supplied example are committed to the application.
+The attachment is an Excel workbook on `PMH Leads - Final`, based on `HOA_LEAD_UPDATE.xlsx`. The updated layout has 53 columns: `Prospect Type` is now `Property Type`, with `Property Units` immediately after it; the remaining columns retain their relative order. `Report notes` records the snapshot time and interpretation rules. No customer records from the supplied example are committed to the application.
 
 ## What the report contains
 

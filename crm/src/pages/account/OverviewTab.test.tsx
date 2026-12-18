@@ -52,20 +52,6 @@ describe("lead overview identity", () => {
   });
 
   it.each([
-    ["website-condo-owner", "ProtectMyCondo"],
-    ["website-ho6:elm-condominium", "ProtectMyHOA"],
-    ["website", null],
-    [null, null],
-  ])("shows the recorded website brand separately from the channel for %s", (source, expected) => {
-    render(<OverviewTab account={{ ...account, source, type: "PERSONAL" }} onChange={vi.fn()} />);
-    if (expected) {
-      expect(screen.getByText("Website brand").nextElementSibling).toHaveTextContent(expected);
-    } else {
-      expect(screen.queryByText("Website brand")).not.toBeInTheDocument();
-    }
-  });
-
-  it.each([
     ["GOOGLE_AD_WEBSITE", "website-quote", "Google Ad Website · Quote form"],
     ["ORGANIC_WEBSITE", "website-contact", "Organic Website · Contact form"],
     ["PHONE", null, "Phone"],

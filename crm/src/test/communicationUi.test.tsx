@@ -49,7 +49,6 @@ describe("communication UI boundaries", () => {
   it("shows readable lead details and requires an explicit team edit that can be cancelled", async () => {
     linkedLead(); renderAdminSidebar(); act(() => h.listener?.({ conversation: { id: "cnv_a" } }));
     await screen.findByRole("heading", { name: "Willow HOA" });
-    expect(screen.getByText("ProtectMyHOA")).toBeInTheDocument();
     expect(screen.getByText("HO-6 association form")).toBeTruthy(); expect(screen.getByText("(617) 895-9530")).toBeTruthy();
     expect(screen.queryByText(/website-ho6:/)).toBeNull(); expect(screen.queryByText(/Documents \(0\+/)).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Salesperson" })).toBeNull();

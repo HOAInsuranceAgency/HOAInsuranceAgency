@@ -32,7 +32,6 @@ export const ACCOUNT_LIST_FIELDS: Record<string, AccountListField> = {
   followUp: { ...field("Follow-up", "date", "Workflow"), leadOnly: true },
   followUpNote: { ...field("Follow-up note", "text", "Workflow"), leadOnly: true },
   source: { ...field("Lead source", "text", "Workflow"), leadOnly: true },
-  brand: { ...field("Website brand", "text", "Workflow"), leadOnly: true },
   form: { ...field("Website form", "text", "Workflow"), leadOnly: true },
   estimate: {
     ...field("Estimated opportunity", "money", "Financial"),
@@ -153,7 +152,7 @@ export const defaultAccountColumns = (
   admin: boolean,
 ) => [
   "name",
-  ...(stage === "LEAD" ? ["brand", "status"] : []),
+  ...(stage === "LEAD" ? ["status"] : []),
   "renewal",
   ...(stage === "LEAD" ? ["followUp"] : []),
   "city",

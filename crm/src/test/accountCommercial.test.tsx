@@ -1,4 +1,4 @@
-import { commercialFixtures, resetCommercialFixtures } from './fixtures/commercialClient';
+import { resetCommercialFixtures } from './fixtures/commercialClient';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -26,25 +26,6 @@ beforeEach(() => {
   vi.setSystemTime('2026-09-14T13:00:00Z');
 });
 afterEach(() => vi.useRealTimers());
-
-it('offers the two website brands as exact lead filters and keeps the selected rows in the download', async () => {
-  commercialFixtures.accounts[0].source = 'website-condo-review';
-  render(<AdminContext.Provider value={false}><MemoryRouter><AccountsList stage="LEAD" /></MemoryRouter></AdminContext.Provider>);
-  await screen.findByText('Willow Court Condominium');
-  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-  fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-  fireEvent.change(screen.getByLabelText('Filter 1 field'), { target: { value: 'brand' } });
-  expect(screen.getByLabelText('Filter 1 condition')).toHaveValue('eq');
-  expect(screen.getByRole('option', { name: 'ProtectMyHOA' })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Filter 1 value'), { target: { value: 'ProtectMyCondo' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
-  expect(screen.getByText('Willow Court Condominium')).toBeInTheDocument();
-  expect(screen.queryByText('Pine Grove Association')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByRole('combobox', { name: 'Download Leads' }), { target: { value: 'csv' } });
-  const section = saveReport.mock.calls[0][0].sections[0];
-  expect(section.rows).toHaveLength(1);
-  expect(section.rows[0][section.columns.indexOf('Website brand')]).toBe('ProtectMyCondo');
-});
 
 it('keeps unfinished packages in Leads and shows the same visible salesperson filter on Clients', async () => {
   const page = render(

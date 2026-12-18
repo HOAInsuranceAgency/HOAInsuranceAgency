@@ -15,35 +15,19 @@ function comm(id: string, direction: string, at: string, overrides: ReportRecord
 const date = (day: string) => new Date(`${day}T00:00:00Z`);
 
 describe("weekly marketing report truth and template contract", () => {
-  it("appends brand after the original 53 columns and keeps stable IDs and bound clients", () => {
+  it("preserves the updated 53-column layout, stable IDs and bound clients without importing historical template rows", () => {
     const result = buildMarketingLeadReport(snapshot({ accounts: [
       { id: "client", name: "Converted", stage: "CLIENT" }, { id: "lead", name: "Open", stage: "LEAD" },
       { id: "future", name: "Future", stage: "LEAD", createdAt: "2026-10-01T12:00:00Z" },
     ] }), now);
-    expect(result.headers).toHaveLength(54);
+    expect(result.headers).toHaveLength(53);
     expect(result.headers.slice(0, 6)).toEqual(["Lead ID", "Lead Name", "State", "Property Type", "Property Units", "Status"]);
     expect(result.headers.slice(18, 28)).toEqual(["Inquiry Date", "First Agency Contact Date", "First Client Reply Date", "Docs First Received Date", "Quote Issued Date", "Bound Date", "Lost Date", "Last Client Response Date", "Last Client Response Note", "Last Agency Outbound Date"]);
-    expect(result.headers.slice(47)).toEqual(["Lead Age (Days)", "Days to Last Client Response", "Days Since Last Client Response", "Days Since Last Agency Outbound", "Stalled", "Notes", "Website Brand"]);
+    expect(result.headers.slice(47)).toEqual(["Lead Age (Days)", "Days to Last Client Response", "Days Since Last Client Response", "Days Since Last Agency Outbound", "Stalled", "Notes"]);
     expect(result.rows).toHaveLength(2);
-    expect(result.rows.every(r => r.length === 54)).toBe(true);
+    expect(result.rows.every(r => r.length === 53)).toBe(true);
     expect(result.rows[0][0]).toBe("client");
     expect(result.rows[0][5]).toBe("BOUND");
-  });
-
-  it.each([
-    ["website-condo-review", "ProtectMyCondo"],
-    ["website-condo-owner", "ProtectMyCondo"],
-    ["website-quote", "ProtectMyHOA"],
-    ["website-ho6:elm", "ProtectMyHOA"],
-    ["website", "Not recorded"],
-    [null, "Not recorded"],
-  ])("uses the original form %s for brand independently of property, campaign and later submissions", (source, brand) => {
-    const row = values({
-      accounts: [{ id: "a", source, stage: "CLIENT", type: "ASSOCIATION", propertyType: "CONDO",
-        leadSource: "GOOGLE_AD_WEBSITE", leadAttribution: { gclid: "click", utm_campaign: "ProtectMyCondo" } }],
-      submissions: [{ accountId: "a", source: "website-condo-review", createdAt: "2026-09-01" }],
-    });
-    expect(row).toMatchObject({ "Website Brand": brand, "Property Type": "CONDO", Source: "Google Ad Website", Channel: "Paid Search", "Attribution Confidence": "High" });
   });
 
   it("reports recorded property categories and unit counts for leads and converted clients", () => {
@@ -259,7 +243,7 @@ describe("weekly marketing report truth and template contract", () => {
     expect(row["Lead Age (Days)"]).toBe(1);
     expect(() => buildMarketingLeadReport(snapshot(), "invalid")).toThrow("timestamp");
     expect(() => buildMarketingLeadReport(snapshot(), "2026-02-30T12:00:00Z")).toThrow("timestamp");
-    expect(MARKETING_REPORT_HEADERS.at(-1)).toBe("Website Brand");
+    expect(MARKETING_REPORT_HEADERS.at(-1)).toBe("Notes");
   });
 
   it("labels long CRM notes as excerpts and keeps the report readable", () => {

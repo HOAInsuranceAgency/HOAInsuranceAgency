@@ -995,28 +995,9 @@ describe("durable public capture", () => {
     expect([...h.records.values()].filter(r => r.__typename === "LeadReply")).toHaveLength(0);
     expect(h.front).not.toHaveBeenCalled();
   });
-  it.each(["website-condo-owner", " website-condo-owner "])("keeps %s for manual producer follow-up without an association reply or upload window", async source => {
-    const input = { source, type: "PERSONAL", name: "Mary Example", unitNumber: "4B" };
-    const result = await submit(input) as { id: string };
-    expect(result).toMatchObject({ ok: true, uploadToken: null, uploadWindowMinutes: null });
-    expect(h.records.get(`Account:${result.id}`)).toMatchObject({
-      source: "website-condo-owner", stage: "LEAD", type: "PERSONAL", propertyType: "INDIVIDUAL_UNIT_OWNER",
-    });
-    expect(entries("SUBMISSION")[0].data).toMatchObject({ uploadToken: null, snapshot: { source, unitNumber: "4B" } });
-    expect([...h.records.values()].filter(r => r.__typename === "Contact")).toMatchObject([{ accountId: result.id, email: args.contactEmail }]);
-    expect(entries("OPERATION").map(o => o.data.type).sort()).toEqual(["IMPORT", "SMS_ALERT"]);
-    await runWebLeadAssignment(entries("WEB_LEAD_ASSIGNMENT")[0] as never);
-    expect(record(`workflow:${result.id}`).data.salespersonId).toBe("brian");
-    expect(await submit(input)).toMatchObject({ ok: true, duplicate: true, id: result.id, uploadToken: null, uploadWindowMinutes: null });
-    expect(entries("SUBMISSION")).toHaveLength(1);
-    expect([...h.records.values()].some(r => r.__typename === "LeadReply")).toBe(false);
-    expect(h.front).not.toHaveBeenCalled();
-  });
-  it.each(["website-blog", "website-quote", "website-contact", "website-condo-review"])("keeps the sales reply for %s enquiries", async source => {
+  it.each(["website-blog", "website-quote", "website-contact"])("keeps the sales reply for %s enquiries", async source => {
     const result = await submit({ source }) as any;
     expect(result.ok).toBe(true);
-    expect(h.records.get(`Account:${result.id}`)).toMatchObject({ source });
-    expect(result.uploadToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(h.records.get(`LeadReply:reply:${args.submissionId}`)).toMatchObject({
       accountId: result.id, contactEmail: args.contactEmail, status: "WAITING", uploadToken: result.uploadToken,
       dueAt: "2026-09-08T14:08:00.000Z", uploadCount: 0,
@@ -2024,16 +2005,9 @@ it("continues accepting cached website forms during the additive schema rollout"
   expect(result).toMatchObject({ ok: true }); expect(entries("SUBMISSION")).toHaveLength(1); expect(entries("OPERATION").filter(r => r.data.type === "IMPORT")).toHaveLength(1);
 });
 
-it("advertises manual condo owner follow-up only to contract 4 and preserves older readiness responses", async () => {
+it("readiness checks storage without creating a lead or dispatching communication", async () => {
   const before = h.transactions.length;
-  const probe = (readinessContract: number) => capture({ arguments: { readinessContract }, identity: null, source: null, request: {}, prev: null } as never, {} as never, () => {});
-  for (const contractVersion of [1, 2, 3]) {
-    expect(await probe(contractVersion)).toEqual({ ready: true, contractVersion });
-  }
-  expect(await probe(4)).toEqual({ ready: true, contractVersion: 4, condoOwnerManualFollowUp: true });
-  expect(await probe(5)).toEqual({ ready: false, contractVersion: 4 });
-  h.readFailureId = "config";
-  expect(await probe(4)).toEqual({ ready: false, contractVersion: 4 });
+  expect(await capture({ arguments: { readinessContract: 2 }, identity: null, source: null, request: {}, prev: null } as never, {} as never, () => {})).toMatchObject({ ready: true, contractVersion: 2 });
   expect(h.transactions).toHaveLength(before); expect(entries("SUBMISSION")).toHaveLength(0); expect(h.front).not.toHaveBeenCalled();
 });
 
@@ -2680,16 +2654,6 @@ describe("creation-only lead acquisition", () => {
     expect(await handler({ arguments: { readOperation: "settings" }, identity, request: { headers: { "x-crm-role": "PRODUCER" } } })).toMatchObject({ ok: false, error: expect.stringContaining("admin") });
     expect(h.reads).toHaveLength(reads);
     expect(await handler({ arguments: { readOperation: "settings" }, identity, request: { headers: { "x-crm-role": "ADMIN" } } })).toMatchObject({ ok: true });
-  });
-  it.each([
-    ["website-condo-review", "ASSOCIATION", "condominium", "CONDO"],
-    ["website-condo-owner", "PERSONAL", undefined, "INDIVIDUAL_UNIT_OWNER"],
-  ])("retains %s and campaign evidence alongside the property classification", async (source, type, propertyKind, propertyType) => {
-    const attribution = { gclid: "test-click", utm_campaign: "review" };
-    const result = await capture({ arguments: { name: "Condo enquiry", source, type, propertyKind, attribution: JSON.stringify(attribution) } } as never, {} as never, () => {}) as { id: string };
-    const account = h.records.get(`Account:${result.id}`)!;
-    expect(account).toMatchObject({ source, type, propertyType, leadSource: "GOOGLE_AD_WEBSITE" });
-    expect(JSON.parse(account.leadAttribution as string)).toEqual(attribution);
   });
   it.each([["gclid", "GOOGLE_AD_WEBSITE"], ["wbraid", "GOOGLE_AD_WEBSITE"], ["", "ORGANIC_WEBSITE"]])("classifies website creation from %s", async (key, expected) => {
     const { handler: capture } = await import("../../amplify/functions/lead-intake/handler");

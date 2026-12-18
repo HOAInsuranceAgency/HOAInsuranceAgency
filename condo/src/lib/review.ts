@@ -1,5 +1,5 @@
-import { createWebLeadSubmission } from "../../../shared/webLead";
-import { buildLead, roles, sources, validPhone } from "./intake";
+import { createWebLeadSubmission } from "./webLead";
+import { buildLead, roles, validPhone } from "./intake";
 
 const form = document.querySelector<HTMLFormElement>("#review-form")!;
 const property = form.querySelector<HTMLFieldSetElement>("#property")!;
@@ -8,13 +8,10 @@ const error = form.querySelector<HTMLElement>("#error")!;
 const next = form.querySelector<HTMLButtonElement>("#continue")!;
 const back = form.querySelector<HTMLButtonElement>("#back")!;
 const send = form.querySelector<HTMLButtonElement>("#send")!;
-const audience = form.dataset.audience;
-if (audience !== "board" && audience !== "owner") throw new Error("Unexpected review form.");
-if (audience === "board" && new URLSearchParams(location.search).get("role") === "manager") {
+if (new URLSearchParams(location.search).get("role") === "manager") {
   form.querySelector<HTMLSelectElement>('[name="role"]')!.value = roles[1];
 }
 const submission = createWebLeadSubmission({
-  source: sources[audience],
   url: import.meta.env.PUBLIC_CRM_API_URL,
   key: import.meta.env.PUBLIC_CRM_API_KEY,
 }, window);
@@ -58,7 +55,7 @@ form.addEventListener("submit", async event => {
   send.disabled = true;
   send.textContent = "Sending…";
   try {
-    await submission.submit(buildLead(audience, data));
+    await submission.submit(buildLead(data));
     form.reset();
     form.hidden = true;
     const receipt = document.querySelector<HTMLElement>("#receipt")!;

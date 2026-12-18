@@ -34,13 +34,10 @@ export const handler: Schema["submitWebLead"]["functionHandler"] = async event =
   // Amplify's generated resolver supplies arguments, but no event.info.
   if ("readinessContract" in event.arguments) {
     const contractVersion = Number(event.arguments.readinessContract);
-    if (![1, 2, 3, 4].includes(contractVersion)) return { ready: false, contractVersion: 4 };
+    if (![1, 2, 3].includes(contractVersion)) return { ready: false, contractVersion: 3 };
     if (!["COMMUNICATION_TABLE", "ACCOUNT_TABLE", "CONTACT_TABLE", "PRIOR_CARRIER_TABLE", "LEAD_REPLY_TABLE", "USER_POOL_ID"].every(key => process.env[key])) return { ready: false, contractVersion };
-    try { await get("config"); }
+    try { await get("config"); return { ready: true, contractVersion }; }
     catch { return { ready: false, contractVersion }; }
-    return contractVersion === 4
-      ? { ready: true, contractVersion, condoOwnerManualFollowUp: true }
-      : { ready: true, contractVersion };
   }
   const args = event.arguments;
   const legacy = args.submissionId == null && args.retryProof == null;
@@ -68,10 +65,7 @@ export const handler: Schema["submitWebLead"]["functionHandler"] = async event =
   const account = { leadSource: websiteLeadSource(attribution), leadAttribution: JSON.stringify(attribution), stage: "LEAD", type: accountType, propertyType: webLeadPropertyType({ type: accountType, propertyKind: args.propertyKind }) ?? undefined, name,
     address: clean(args.address, 500), city: clean(args.city, 100), state: clean(args.state, 2)?.toUpperCase(), zip: clean(args.zip, 10),
     unitCount: unitCount ?? undefined, currentPolicyExpiration: expiration ?? undefined, buildiumId: clean(args.buildiumId, 50), source: clean(args.source, 100) ?? "website", notes, lastWriteBy: "lead-intake" };
-  // The association reply and its upload window ask for board documents.
-  // Route ProtectMyCondo unit owners to their assigned producer for a personal response.
-  const manualOwnerFollowUp = account.source === "website-condo-owner";
-  const token = validEmail && !manualOwnerFollowUp ? randomBytes(32).toString("base64url") : null;
+  const token = validEmail ? randomBytes(32).toString("base64url") : null;
   snapshot.leadSource = account.leadSource;
   const estimationEnabled = process.env.HONEYCOMB_ENABLED === "true" && !!process.env.HONEYCOMB_ESTIMATE_TABLE && account.type === "ASSOCIATION";
   const carrierInput = estimateInput({ ...args, type: account.type, address: account.address, city: account.city, state: account.state });

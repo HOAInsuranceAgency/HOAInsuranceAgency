@@ -3,7 +3,7 @@ import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { Button } from "../../components/ui/Button";
 import { useId } from "react";
-import { acquisitionLabel, websiteBrand, websiteFormLabel } from "../../../../shared/leadSource";
+import { acquisitionLabel, websiteFormLabel } from "../../../../shared/leadSource";
 import {
   client,
   unwrap,
@@ -86,7 +86,6 @@ export function OverviewTab({
     );
   }
 
-  const brand = websiteBrand(account.source);
   const websiteForm = websiteFormLabel(account.source);
   const leadSource = [acquisitionLabel(account.leadSource, account.source),
     ...(websiteForm === "Not recorded" ? [] : [websiteForm])].join(" · ");
@@ -96,7 +95,6 @@ export function OverviewTab({
       <div className="overview-details-heading">
         <h2>Account details</h2>
         <dl className="overview-source">
-          {brand && <><dt>Website brand</dt><dd>{brand}</dd></>}
           <dt>Lead source</dt>
           <dd>{leadSource}</dd>
         </dl>

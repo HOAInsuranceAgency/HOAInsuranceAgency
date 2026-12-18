@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildLead, boardNeeds, ownerNeeds, roles, sources } from "../src/lib/intake";
-import { websiteBrand, websiteLeadSource } from "../../shared/leadSource";
-import { createWebLeadSubmission } from "../../shared/webLead";
+import { buildLead, boardNeeds, roles } from "../src/lib/intake";
+import { websiteLeadSource } from "../../shared/leadSource";
+import { createWebLeadSubmission } from "../src/lib/webLead";
 
 function answers(changes: Record<string,string> = {}) {
   const data = new FormData();
@@ -19,7 +19,7 @@ function answers(changes: Record<string,string> = {}) {
 
 test("board and management inquiries preserve renewal, role and the building as the account", () => {
   for (const role of roles) {
-    const lead = buildLead("board", answers({role}));
+    const lead = buildLead(answers({role}));
     assert.equal(lead.name, "Example Condo Trust");
     assert.equal(lead.type, "ASSOCIATION");
     assert.equal(lead.propertyKind, "condominium");
@@ -32,23 +32,12 @@ test("board and management inquiries preserve renewal, role and the building as 
   }
 });
 
-test("HO-6 requests create personal accounts without board details", () => {
-  const lead = buildLead("owner", answers({need:ownerNeeds[0], unit:"4B", phone:"", expiration:""}));
-  assert.equal(lead.type, "PERSONAL");
-  assert.equal(lead.name, "Alex Smith");
-  assert.equal(lead.unitNumber, "4B");
-  assert.ok(!("unitCount" in lead || "propertyKind" in lead));
-  assert.equal(lead.currentPolicyExpiration, undefined);
-  assert.equal(lead.contactPhone, undefined);
-  assert.equal(websiteBrand(sources.owner), "ProtectMyCondo");
-});
-
 test("invalid or mixed-audience details are rejected", () => {
   for (const [field, bad] of Object.entries({
     units: ["0","-1","2.5","100001"], role: ["owner"], association: ["  "], state: ["ZZ"],
     phone: ["55555","xyz1112223333"], email:["a@b@c.org","a@b"], zip:["1111"],
-    expiration: ["2026-02-29","1999-12-31","2101-01-01"], need:[ownerNeeds[0]],
-  })) for (const value of bad) assert.throws(() => buildLead("board", answers({[field]:value})), /Check/);
+    expiration: ["2026-02-29","1999-12-31","2101-01-01"], need:["Review my HO-6 policy"],
+  })) for (const value of bad) assert.throws(() => buildLead(answers({[field]:value})), /Check/);
 });
 
 test("CRM wire payload keeps a fixed brand and a separate ad channel across a retry", async () => {
@@ -64,14 +53,16 @@ test("CRM wire payload keeps a fixed brand and a separate ad channel across a re
       return Response.json({data:{submitWebLead:{ok:true,id:"test-account"}}});
     },
   } as unknown as Window;
-  const client = createWebLeadSubmission({source:sources.board,url:"https://example.org/graphql",key:"test"}, browser);
-  const payload = {...buildLead("board",answers()),source:"website-quote"};
+  const client = createWebLeadSubmission({url:"https://example.org/graphql",key:"test"}, browser);
+  const payload = {...buildLead(answers()),source:"website-quote"};
   await assert.rejects(client.submit(payload));
   assert.doesNotMatch(JSON.stringify([...store.values()]), /alex@example|Example Condo/);
   assert.equal((await client.submit(payload)).accountId, "test-account");
   assert.deepEqual(requests[0],requests[1]);
   assert.equal(requests[0].source,"website-condo-review");
-  assert.equal(websiteBrand(requests[0].source),"ProtectMyCondo");
+  assert.equal(requests[0].notes.split("\n")[0], "Website: ProtectMyCondo.com");
+  assert.ok(!("brand" in requests[0] || "websiteBrand" in requests[0] || "leadSource" in requests[0]));
+  assert.equal(JSON.parse(requests[0].attribution).landingPath, "/");
   assert.equal(websiteLeadSource(requests[0].attribution),"GOOGLE_AD_WEBSITE");
   assert.doesNotMatch(requests[0].attribution,/discard|quote/);
 });

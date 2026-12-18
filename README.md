@@ -1,34 +1,27 @@
 # HOA Insurance Agency
 
-HOA Insurance Agency operates [ProtectMyHOA](https://www.protectmyhoa.com/) and [ProtectMyCondo](https://www.protectmycondo.com/) with one CRM.
+Monorepo for HOA Insurance Agency ([protectmyhoa.com](https://www.protectmyhoa.com)).
 
 | App | Path | Stack | Amplify app |
 | --- | --- | --- | --- |
-| ProtectMyHOA | [`web/`](web) | Astro (static) + React islands | Web (no backend) |
-| ProtectMyCondo | [`condo/`](condo) | Astro (static) | ProtectMyCondo (static hosting) |
+| Marketing site | [`web/`](web) | Astro (static) + React islands | Web (no backend) |
 | CRM | [`crm/`](crm) | Vite + React SPA, Amplify Gen 2 (Cognito, AppSync/DynamoDB, S3, Lambda/Textract) | CRM (full-stack) |
 
-The original website and CRM deploy as separate AWS Amplify apps using the
-monorepo build spec in [`amplify.yml`](amplify.yml). Each of those two apps sets
-`AMPLIFY_MONOREPO_APP_ROOT` to `web` or `crm`. ProtectMyCondo has its own
-[staging and production release command](condo/README.md). A push to GitHub
-does not publish this third app. Both websites use [shared CRM intake and
-website brand tracking](docs/LEAD-SOURCES-AND-REPORTS.md).
+Both apps deploy from this repo as separate AWS Amplify apps using the
+monorepo build spec in [`amplify.yml`](amplify.yml). Each Amplify app sets
+`AMPLIFY_MONOREPO_APP_ROOT` to `web` or `crm`.
 
 ## Branches
 
 - `main` — production
-- `staging` — pre-production. Verify changes in staging before production.
-  See the deployment contracts for the retained CRM and website branch names.
+- `staging` — pre-production; both Amplify apps build this branch. Land work
+  here first, verify on the staging URLs, then merge to `main`.
 
 ## Development
 
 ```sh
 # Marketing site
-npm ci --prefix web && npm --prefix web run dev
-
-# Condo site
-npm ci --prefix condo && npm --prefix condo run dev
+cd web && npm install && npm run dev
 
 # CRM (frontend + a personal cloud sandbox backend)
 cd crm && npm install
@@ -40,14 +33,14 @@ See [`crm/README.md`](crm/README.md) for CRM architecture and data model notes.
 
 ## Repository verification
 
-Use Node 22.12 or later in the Node 22 series. Install each app's locked dependencies
-with `npm ci --prefix crm`, `npm ci --prefix web` and `npm ci --prefix condo`. Run `npm run verify` from the repository root before
+Use Node 22 and install each app's locked dependencies with `npm ci --prefix crm`
+and `npm ci --prefix web`. Run `npm run verify` from the repository root before
 opening a PR. The same command runs on every PR to `main` or `staging` and on
 pushes to those branches, with read-only repository permissions and no secrets.
 
 Verification includes CRM tests and production build, backend typechecking and
-offline synthesis for the retained main and staging contracts, tests and builds
-for both sites, SEO and internal link checks, and architecture checks. It stops
+offline synthesis for the retained main and staging contracts, website tests,
+typechecking, production build, SEO comparison, and architecture checks. It stops
 at the first failure. It never deploys, signs in, sends mail, or calls payment APIs;
 build monitoring uploads and ambient deployment credentials are removed from its
 child-process environment.
@@ -58,8 +51,8 @@ and build output, removes only its own temporary fixture/bundle, and stops its
 owned descendant process group before restoring files. The CRM `verify:offline`
 alias delegates to this same root plan. Never deploy its temporary build output.
 
-Scoped commands are `verify:crm`, `verify:web`, `verify:condo`,
-`verify:backend` and `verify:architecture`. Install all three apps for shared tooling.
+Scoped commands are `verify:crm`, `verify:web`, `verify:backend`, and
+`verify:architecture`. Both apps' dependencies are needed for the shared tooling.
 See [maintained code boundaries](docs/CODE-BOUNDARIES.md).
 
 Sentry monitors browser and backend errors through a separate HOA organization.

@@ -1,23 +1,18 @@
 ---
 import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
 import { US_STATE_CATALOG } from "../../../shared/usStates";
-import { boardNeeds, ownerNeeds, roles, type Audience } from "../lib/intake";
+import { boardNeeds, roles } from "../lib/intake";
 import Icon from "./Icon.astro";
-interface Props { audience: Audience }
-const { audience } = Astro.props;
-const board = audience === "board";
 const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name));
 ---
 <section class="review">
   <div class="wrap columns">
     <div class="intro">
-      <div class="kicker">{board ? "Condo association" : "Individual unit insurance"}</div>
-      <h1>{board ? "Request a master policy review." : "Review your condo unit coverage."}</h1>
-      <p class="lead">{board
-        ? "Tell us about your building and upcoming renewal. We’ll help your board compare the master policy with the association’s responsibilities."
-        : "An HO-6 policy can help protect your belongings and the parts of your unit you’re responsible for. We’ll review how it fits with your building’s master policy."}</p>
-      <a class="textlink" href={board ? "/unit-owners/" : "/master-policy-review/"}>
-        <span>{board ? "Insuring an individual unit?" : "Looking for your building’s policy?"}</span><Icon name="arrow" />
+      <div class="kicker">Condo association</div>
+      <h1>Request a master policy review.</h1>
+      <p class="lead">Tell us about your building and upcoming renewal. We’ll help your board compare the master policy with the association’s responsibilities.</p>
+      <a class="textlink" href="/unit-owners/">
+        <span>Insuring an individual unit?</span><Icon name="arrow" />
       </a>
       <div class="extra">
         <h2>What happens next</h2>
@@ -26,20 +21,18 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
       </div>
     </div>
     <div class="sheet">
-      <form id="review-form" method="post" data-audience={audience} novalidate>
+      <form id="review-form" method="post" data-audience="board" novalidate>
         <div class="progress"><span id="step-label">Step 1 of 2</span><span>Required unless marked optional</span></div>
         <div class="rail" aria-hidden="true"></div>
         <fieldset id="property">
-          <legend tabindex="-1">{board ? "About the association" : "About your unit"}</legend>
+          <legend tabindex="-1">About the association</legend>
           <div class="fields">
-            {board && <>
-              <label class="all">Your role
-                <select required name="role"><option value="">Choose your role</option>{roles.map(role => <option>{role}</option>)}</select>
-              </label>
-              <label class="all">Association or trust name<input name="association" autocomplete="organization" required maxlength="200" /></label>
-            </>}
+            <label class="all">Your role
+              <select required name="role"><option value="">Choose your role</option>{roles.map(role => <option>{role}</option>)}</select>
+            </label>
+            <label class="all">Association or trust name<input name="association" autocomplete="organization" required maxlength="200" /></label>
             <label class="all">What can we help with?
-              <select required name="need"><option value="">Select your priority</option>{(board ? boardNeeds : ownerNeeds).map(need => <option>{need}</option>)}</select>
+              <select required name="need"><option value="">Select your priority</option>{boardNeeds.map(need => <option>{need}</option>)}</select>
             </label>
             <label class="all">Building street address<input name="address" autocomplete="address-line1" required maxlength="200"/></label>
             <label>City or town<input name="city" autocomplete="address-level2" required maxlength="100"/></label>
@@ -47,8 +40,7 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
               <option value="">Select state</option>{states.map(s => <option value={s.code}>{s.name}</option>)}
             </select></label>
             <label>ZIP code <em>(optional)</em><input name="zip" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}(-[0-9]{4})?" title="Use a five-digit ZIP or ZIP+4" maxlength="10"/></label>
-            {board ? <label>Number of units<input name="units" required inputmode="numeric" maxlength="6" pattern="[1-9][0-9]{0,4}|100000" title="Enter a number from 1 to 100,000" /></label>
-              : <label>Unit <em>(optional)</em><input name="unit" autocomplete="address-line2" maxlength="30"/></label>}
+            <label>Number of units<input name="units" required inputmode="numeric" maxlength="6" pattern="[1-9][0-9]{0,4}|100000" title="Enter a number from 1 to 100,000" /></label>
           </div>
           <button type="submit" id="continue" class="btn" disabled>Continue <Icon name="arrow"/></button>
         </fieldset>
@@ -71,8 +63,8 @@ const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name))
         <div class="kicker">Request received</div>
         <h2>Thank you for reaching out.</h2>
         <p>Our team at {AGENCY.name} has your request. Look for a follow-up from the agency. Please wait for a secure link before sharing documents.</p>
-        <p>{board ? "Gather your master policy, declaration, bylaws and any renewal proposal you have." : "Have your current HO-6 policy and the association’s master insurance certificate handy."}</p>
-        <a class="btn" href={board ? "/#brief" : "/"}>{board ? "See a sample brief" : "Return home"} <Icon name="arrow"/></a>
+        <p>Gather your master policy, declaration, bylaws and any renewal proposal you have.</p>
+        <a class="btn" href="/#brief">See a sample brief <Icon name="arrow"/></a>
       </div>
     </div>
   </div>

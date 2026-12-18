@@ -53,7 +53,6 @@ describe("dashboard report controls", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Salesperson" }), { target: { value: "sales" } });
     expect(screen.getByRole("columnheader", { name: /Last contact/ })).toBeTruthy();
     expect(screen.getByText("Google Ad Website")).toBeTruthy();
-    expect(screen.getByText("ProtectMyHOA")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Download Lead work list" }), { target: { value: "csv" } });
     const report = h.save.mock.calls[0][0];
     const section = report.sections[0];
@@ -65,7 +64,6 @@ describe("dashboard report controls", () => {
     expect(value("City")).toBe("Worcester");
     expect(value("State")).toBe("MA");
     expect(value("Website form")).toBe("Quote form");
-    expect(value("Website brand")).toBe("ProtectMyHOA");
     expect(value("Estimated opportunity (USD)")).toBe(1234.56);
     expect(value("Pending commission (USD)")).toBe(null);
     expect(JSON.stringify(report)).not.toContain("website-quote");

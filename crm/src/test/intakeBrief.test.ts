@@ -6,26 +6,6 @@ const render = (snapshot: Record<string, unknown>, overrides: Partial<IntakeBrie
 const bodyText = (html: string) => { const doc = new DOMParser().parseFromString(html, "text/html"); return doc.body.textContent!; };
 
 describe("agent intake brief", () => {
-  it.each([
-    ["website-condo-review", "ProtectMyCondo · Condo association policy review", "Condo association review"],
-    ["website-condo-owner", "ProtectMyCondo · HO-6 policy review", "Condo unit owner form"],
-    ["website-quote", "ProtectMyHOA · Association quote request", "Quote form"],
-  ])("labels the site and preserves acquisition for %s in both versions", (source, request, form) => {
-    const { html, text } = render({
-      source, leadSource: "GOOGLE_AD_WEBSITE",
-      notes: source === "website-quote" ? "" : "Website: ProtectMyCondo.com\nPlease call after 2.",
-    });
-    for (const output of [bodyText(html), text]) {
-      expect(output).toContain(request);
-      expect(output).toContain(`Google Ad Website · ${form}`);
-      expect(output).not.toContain(source);
-      if (source !== "website-quote") {
-        expect(output).not.toContain("Website: ProtectMyCondo.com");
-        expect(output).toContain("Please call after 2.");
-      }
-    }
-  });
-
   it('keeps the HTTPS CRM prefix and submission correlation while encoding the account route', () => {
     const crmBaseUrl = 'https://crm.example.test/app/?ignored=base#ignored';
     const { html } = render({}, { accountId: 'account/?#', crmBaseUrl });

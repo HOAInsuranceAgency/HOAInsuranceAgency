@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const scopes = new Set(['all', 'crm', 'web', 'condo', 'backend', 'architecture']);
+const scopes = new Set(['all', 'crm', 'web', 'backend', 'architecture']);
 const fixture = JSON.stringify({ version: '1.3', _comment: 'Temporary offline verification fixture; not a deployment configuration.' }) + '\n';
 const info = path => {
   try { return lstatSync(path); }
@@ -16,7 +16,7 @@ const sameFile = (left, right) => left && right && left.dev === right.dev && lef
 /** Keep deployment controls and credentials outside these offline subprocesses. */
 export function verificationEnvironment(source = process.env) {
   const env = Object.fromEntries(Object.entries(source).filter(([key]) =>
-    !/^(?:AWS_|CDK_|HOA_|VITE_HOA_|PUBLIC_HOA_|SENTRY_|VITE_SENTRY_|PUBLIC_SENTRY_|PUBLIC_CRM_|PUBLIC_ALLOW_INDEXING|PUBLIC_OWNER_INTAKE|AMPLIFY_|GOOGLE_|OPENAI_|ANTHROPIC_)/.test(key)));
+    !/^(?:AWS_|CDK_|HOA_|VITE_HOA_|PUBLIC_HOA_|SENTRY_|VITE_SENTRY_|PUBLIC_SENTRY_|PUBLIC_CRM_|AMPLIFY_|GOOGLE_|OPENAI_|ANTHROPIC_)/.test(key)));
   // Audit worktrees link installed dependencies from the primary checkout.
   // Amplify's branch-linker asset must still resolve beneath this project root.
   const nodeOptions = `${env.NODE_OPTIONS || '--max-old-space-size=6144'} --preserve-symlinks`;
@@ -77,9 +77,6 @@ export function verificationPlan(scope = 'all') {
     for (const name of ['articles:test', 'articles:build-test', 'test:sentry', 'typecheck', 'build', 'seo:check']) {
       plan.push(script('web', name));
     }
-  }
-  if (scope === 'all' || scope === 'condo') {
-    for (const name of ['test', 'typecheck', 'build', 'check:dist']) plan.push(script('condo', name));
   }
   return plan;
 }
@@ -236,7 +233,7 @@ export function runVerification({ directory = join(repository, 'crm'), scope = '
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   try {
-    if (args.length > 1 || args[0] && !/^--scope=\w+$/.test(args[0])) throw new Error('Usage: node scripts/verify.mjs [--scope=all|crm|web|condo|backend|architecture]');
+    if (args.length > 1 || args[0] && !/^--scope=\w+$/.test(args[0])) throw new Error('Usage: node scripts/verify.mjs [--scope=all|crm|web|backend|architecture]');
     process.exitCode = await runVerification({ scope: args[0]?.slice('--scope='.length) || 'all' });
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

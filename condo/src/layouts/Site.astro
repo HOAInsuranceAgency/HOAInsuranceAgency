@@ -7,7 +7,7 @@ import "../styles/site.css";
 import Icon from "../components/Icon.astro";
 import Wordmark from "../components/Wordmark.astro";
 import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
-import { CALIFORNIA_DBA_LINE } from "../../../web/src/data/california";
+
 
 interface Props {
   title: string;
@@ -134,13 +134,13 @@ const links = [
           <p>ProtectMyCondo is a website operated by {AGENCY.name}. All insurance is placed by that licensed agency.
             Requesting a review does not bind or change coverage. Coverage is subject to underwriting,
             carrier eligibility and the terms of the policy issued.</p>
-          <p>{CALIFORNIA_DBA_LINE}</p>
+          <p>In California, {AGENCY.name} does business as Condo Insurance Agency.</p>
         </div>
       </div>
     </footer>
     <script>
       import "../scripts/site";
-      import { captureLeadAttribution } from "../../../shared/webLead";
+      import { captureLeadAttribution } from "../lib/webLead";
       captureLeadAttribution(window);
     </script>
   </body>

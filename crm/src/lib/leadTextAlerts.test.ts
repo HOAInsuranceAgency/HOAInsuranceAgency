@@ -118,17 +118,6 @@ describe("leadText", () => {
     );
   });
 
-  it.each(["website-condo-review", "website-condo-owner"])("budgets the ProtectMyCondo label for %s without cutting the account link", source => {
-    const msg = leadText({ ...lead, source, name: "A".repeat(300) }, "https://app.protectmyhoa.com");
-    expect(msg).toMatch(/^ProtectMyCondo lead: A+\.\.\./);
-    expect(msg).toHaveLength(SMS_SEGMENT);
-    expect(msg.endsWith("https://app.protectmyhoa.com/accounts/acct-1")).toBe(true);
-  });
-
-  it.each(["website-ho6:willow", "website-condo-other", "website-quote"])("retains the original alert for %s", source => {
-    expect(leadText({ ...lead, source }, "https://app.protectmyhoa.com")).toBe(leadText(lead, "https://app.protectmyhoa.com"));
-  });
-
   it("does not double the slash on a base URL that has one", () => {
     expect(leadText(lead, "https://app.protectmyhoa.com/")).toContain(
       "com/accounts/acct-1"

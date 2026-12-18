@@ -192,18 +192,6 @@ it('reset clears custom columns, rich filters, search and row density',()=>{
   expect(screen.getByLabelText('View URL').textContent).not.toMatch(/columns|filters|density|q=/);
 });
 
-it('filters and downloads the original website brand even when both properties are condos', () => {
-  Object.assign(h.resource.data.accounts[0], { source: 'website-condo-review', propertyType: 'CONDO' });
-  Object.assign(h.resource.data.accounts[1], { source: 'website-quote', propertyType: 'CONDO' });
-  const params = new URLSearchParams({ view: 'all', filters: JSON.stringify([{ field: 'brand', operator: 'eq', value: 'ProtectMyCondo' }]) });
-  render(page({ url: '/leads?' + params }));
-  expect(names()).toEqual(['Alpha Condominium']);
-  expect(screen.getByRole('columnheader', { name: 'Website brand' })).toBeInTheDocument();
-  expect(screen.getByRole('cell', { name: 'ProtectMyCondo' })).toBeInTheDocument();
-  const section = h.report.sections[0];
-  expect(section.rows.map((row: string[]) => row[section.columns.indexOf('Website brand')])).toEqual(['ProtectMyCondo']);
-});
-
 it('uses the same filtered rows and selected column order for the table and downloads',()=>{
   h.resource.data.accounts[0].unitCount=84;
   h.resource.data.accounts[1].unitCount=32;

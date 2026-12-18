@@ -7,7 +7,7 @@ const origin = "https://www.protectmycondo.com";
 const publicPaths = ["/", "/about/", "/master-policy-review/", "/property-managers/", "/unit-owners/"];
 const paths = [...publicPaths, "/privacy/", "/terms/", "/404.html"];
 
-export function checkDist(dir, { indexing, owner, api } = {}) {
+export function checkDist(dir, { indexing, api } = {}) {
   const read = path => readFileSync(join(dir, path), "utf8");
   const fileName = path => path.endsWith("/") ? path + "index.html" : path;
   const sitemap = read("sitemap-0.xml");
@@ -32,7 +32,8 @@ export function checkDist(dir, { indexing, owner, api } = {}) {
     }
   }
   assert.ok(read("master-policy-review/index.html").includes('data-audience="board"'));
-  assert.equal(read("unit-owners/index.html").includes('data-audience="owner"'), !!owner);
+  const owners = read("unit-owners/index.html");
+  assert.ok(owners.includes('href="tel:') && !owners.includes("<form"), "Owner reviews are by phone");
   if (api) {
     const bundle = readdirSync(dir, {recursive:true}).filter(file => /\.(?:js|html)$/.test(file)).map(read).join("\n");
     assert.ok(bundle.includes(api.url) && bundle.includes(api.key), "Missing selected CRM configuration");
@@ -42,5 +43,5 @@ export function checkDist(dir, { indexing, owner, api } = {}) {
   console.log("Verified links, forms, headings, indexing and site metadata on all eight pages.");
 }
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  checkDist("dist", { indexing: process.env.PUBLIC_ALLOW_INDEXING === "true", owner: process.env.PUBLIC_OWNER_INTAKE === "true" });
+  checkDist("dist", { indexing: process.env.PUBLIC_ALLOW_INDEXING === "true" });
 }
