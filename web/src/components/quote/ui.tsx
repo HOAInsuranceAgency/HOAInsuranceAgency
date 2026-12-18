@@ -383,6 +383,8 @@ export function SelectField({
   onChange,
   options,
   placeholder = "Select…",
+  required,
+  errorId,
   autoFocus = false,
 }: {
   /**
@@ -396,6 +398,8 @@ export function SelectField({
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
   placeholder?: string;
+  required?: boolean;
+  errorId?: string;
   autoFocus?: boolean;
 }) {
   const ref = useRef<HTMLSelectElement>(null);
@@ -410,6 +414,9 @@ export function SelectField({
       ref={ref}
       id={id}
       className="qf-input qf-select"
+      required={required}
+      aria-invalid={errorId ? true : undefined}
+      aria-describedby={errorId}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
