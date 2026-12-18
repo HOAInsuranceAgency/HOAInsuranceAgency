@@ -161,6 +161,10 @@ const activeIndex = NAV_LINKS.findIndex(
     display: block;
     height: 38px;
     width: auto;
+    /* Reserve the menu button and a gap on narrow phones. */
+    max-width: calc(100vw - 98px);
+    object-fit: contain;
+    object-position: left center;
     transition: opacity 0.3s ease;
   }
 
@@ -206,7 +210,7 @@ const activeIndex = NAV_LINKS.findIndex(
     font-weight: 500;
     color: rgba(255, 255, 255, 0.85);
     border-radius: 6px;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, background-color 0.2s ease;
   }
 
   .navbar-link:hover {
@@ -233,6 +237,7 @@ const activeIndex = NAV_LINKS.findIndex(
   }
 
   .navbar-cta {
+    transition-property: background-color, color, box-shadow, transform;
     margin-left: 8px;
     padding: 8px 18px;
     white-space: nowrap;
@@ -357,6 +362,11 @@ const activeIndex = NAV_LINKS.findIndex(
 
   .navbar--scrolled .navbar-group--active .navbar-group__toggle {
     color: var(--color-accent);
+  }
+
+  /* Keep the wide wordmark clear of Home just above the menu breakpoint. */
+  @media (min-width: 1024px) and (max-width: 1079px) {
+    .navbar-link { padding-inline: 10px; }
   }
 
   /* ── Mobile ── */

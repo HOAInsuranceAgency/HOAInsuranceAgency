@@ -117,6 +117,10 @@ a {
 }
 
 .qf-bar-left { justify-self: start; }
+.qf-bar-left .qf-back-link {
+  padding-inline: 0;
+  white-space: nowrap;
+}
 
 .qf-bar-right {
   justify-self: end;
@@ -148,7 +152,11 @@ a {
   width: auto;
 }
 
-.qf-brand--small img { height: 32px; }
+.qf-brand--small img {
+  /* Leave room for the back control on both sides of the centered logo. */
+  width: clamp(180px, 100vw - 140px, 204px);
+  height: auto;
+}
 
 /* ── Segmented step indicator ── */
 .qf-steps {

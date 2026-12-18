@@ -1,6 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="848" height="148" viewBox="0 0 848 148" fill="#243D6D" fill-rule="evenodd" role="img" aria-labelledby="title">
-  <title id="title">Condo Insurance Agency — Insurance Built for Associations</title>
-  <defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="149" viewBox="0 0 950 149" fill="#243D6D" fill-rule="evenodd" role="img" aria-labelledby="title"><title id="title">Condo Insurance Agency — Insurance Built for Associations</title><defs>
     <path id="I" d="M0 0H9V42H0Z"/>
     <path id="N" d="M0 0H8.6L30 26V0H39V42H31L9 15.5V42H0Z"/>
     <path id="S" d="M34 5L29.5 12Q24 7.6 16.8 7.6C9 7.6 7.1 13.8 15.5 15.6L23 17.4C32 19.5 36 23 36 29.5C36 38.6 27.4 42.7 18 42.7Q7 42.7 0 35.6L5.7 29.1Q12 34.8 19 34.8C27.7 34.8 29.2 28.3 21.5 26.5L13.4 24.6Q1.4 21.3 1.4 12.3C1.4 4.5 8.6 -0.7 17.8 -0.7Q27 -0.7 34 5Z"/>
@@ -17,16 +15,7 @@
     <path id="F" d="M0 0H33V8.1H9V18H30V26.1H9V42H0Z"/>
     <path id="O" d="M0 21C0 -8 46 -8 46 21C46 50 0 50 0 21ZM10 21C10 39 36 39 36 21C36 3 10 3 10 21Z"/>
   </defs>
-  <path d="M74 30 54 39C50 19 26 20 26 52S50 86 55 65L75 73C66 119 0 115 0 52S66 -15 74 30Z"/>
-  <g transform="translate(124 50) scale(.8 1)">
-    <path d="M-53 0H-21C-21 54 21 54 21 0H53C53 73 -53 73 -53 0Z"/>
-    <path fill="#D9AD57" d="M-52 -4L-49 -15L-19 -4ZM-47 -20L-41 -30L-17 -11ZM-37 -35L-29 -42L-12 -17ZM-23 -45L-13 -49L-7 -21ZM-6 -50H6L0 -21ZM13 -49L23 -45L7 -21ZM29 -42L37 -35L12 -17ZM41 -30L47 -20L17 -11ZM49 -15L52 -4H19Z"/>
-  </g>
-  <path d="M174 2H199L230 57V2H254V102H229L198 47V102H174Z"/>
-  <path d="M264 2H297C332 2 344 23 344 52S332 102 297 102H264ZM290 23V81H296C310 81 317 74 317 52S310 23 296 23Z"/>
-  <path d="M349 52C349 -17 434 -17 434 52C434 122 349 122 349 52ZM375 52C375 94 408 94 408 52C408 10 375 10 375 52Z"/>
-  <path d="M453 2H455V102H453Z"/>
-  <g transform="translate(477 1) scale(1.00270 0.97619)"><use href="#I" x="0"/><use href="#N" x="15"/><use href="#S" x="60"/><use href="#U" x="102"/><use href="#R" x="147"/><use href="#A" x="192"/><use href="#N" x="244"/><use href="#C" x="289"/><use href="#E" x="337"/></g>
+<path d="M96.099 24.444A52 52 0 1 0 96.099 79.556L76.987 66.719A29 29 0 1 1 76.987 37.281Z"/><path d="M207 52A52 52 0 0 1 103 52L126 52A29 29 0 0 0 184 52Z"/><path fill="#D9AD57" d="M103.239 47.016A52 52 0 0 1 106.084 34.357L131.584 46.737ZM107.808 30.161A52 52 0 0 1 114.684 19.158L134.647 39.282ZM117.7 15.769A52 52 0 0 1 127.83 7.663L140.005 33.261ZM131.798 5.463A52 52 0 0 1 144.041 1.168L147.054 29.353ZM148.513 0.406A52 52 0 0 1 161.487 0.406L155 28ZM165.959 1.168A52 52 0 0 1 178.202 5.463L162.946 29.353ZM182.17 7.663A52 52 0 0 1 192.3 15.769L169.995 33.261ZM195.316 19.158A52 52 0 0 1 202.192 30.161L175.353 39.282ZM203.916 34.357A52 52 0 0 1 206.761 47.016L178.416 46.737Z"/><path d="M219 102V2H240L288 61.08V2H310V102H289L241 42.92V102Z"/><path d="M323 2H365C397 2 418 22.5 418 52S397 102 365 102H323ZM346 23V81H364C384 81 395 68.5 395 52S384 23 364 23Z"/><path d="M479 0A52 52 0 0 1 479 104A52 52 0 0 1 479 0ZM479 23A29 29 0 0 1 479 81A29 29 0 0 1 479 23Z"/>
+<path d="M553 2h4v100h-4Z"/><g transform="translate(102 0)">  <g transform="translate(477 1) scale(1.00270 0.97619)"><use href="#I" x="0"/><use href="#N" x="15"/><use href="#S" x="60"/><use href="#U" x="102"/><use href="#R" x="147"/><use href="#A" x="192"/><use href="#N" x="244"/><use href="#C" x="289"/><use href="#E" x="337"/></g>
   <g transform="translate(475 61) scale(0.97834 0.97619)"><use href="#A" x="0"/><use href="#G" x="52"/><use href="#E" x="101"/><use href="#N" x="140"/><use href="#C" x="185"/><use href="#Y" x="233"/></g>
-  <g transform="translate(0 129) scale(0.45616 0.44048)"><use href="#I" x="0"/><use href="#N" x="33"/><use href="#S" x="96"/><use href="#U" x="156"/><use href="#R" x="219"/><use href="#A" x="282"/><use href="#N" x="352"/><use href="#C" x="415"/><use href="#E" x="481"/><use href="#B" x="592"/><use href="#U" x="654"/><use href="#I" x="717"/><use href="#L" x="750"/><use href="#T" x="806"/><use href="#F" x="922"/><use href="#O" x="979"/><use href="#R" x="1049"/><use href="#A" x="1166"/><use href="#S" x="1236"/><use href="#S" x="1296"/><use href="#O" x="1356"/><use href="#C" x="1426"/><use href="#I" x="1492"/><use href="#A" x="1525"/><use href="#T" x="1595"/><use href="#I" x="1657"/><use href="#O" x="1690"/><use href="#N" x="1760"/><use href="#S" x="1823"/></g>
-</svg>
+</g><g transform="translate(0 128.6) scale(.46 .45)"><use href="#I" x="0"/><use href="#N" x="38.934"/><use href="#S" x="107.869"/><use href="#U" x="173.803"/><use href="#R" x="242.737"/><use href="#A" x="311.672"/><use href="#N" x="387.606"/><use href="#C" x="456.54"/><use href="#E" x="528.475"/><use href="#B" x="658.761"/><use href="#U" x="726.695"/><use href="#I" x="795.63"/><use href="#L" x="834.564"/><use href="#T" x="896.498"/><use href="#F" x="1031.785"/><use href="#O" x="1094.719"/><use href="#R" x="1170.653"/><use href="#A" x="1306.94"/><use href="#S" x="1382.874"/><use href="#S" x="1448.809"/><use href="#O" x="1514.743"/><use href="#C" x="1590.677"/><use href="#I" x="1662.612"/><use href="#A" x="1701.546"/><use href="#T" x="1777.48"/><use href="#I" x="1845.414"/><use href="#O" x="1884.349"/><use href="#N" x="1960.283"/><use href="#S" x="2029.217"/></g></svg>

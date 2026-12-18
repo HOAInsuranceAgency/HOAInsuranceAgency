@@ -75,12 +75,15 @@ import { CALIFORNIA_DBA_LINE } from "../data/california";
     gap: 16px;
   }
 
+  .site-footer__logo-link { max-width: 100%; }
+
   /* No filter: the footer is always navy, so it uses the on-dark asset
      directly and keeps the gold sun that `brightness(0)` used to flatten. */
   .site-footer__logo {
     display: block;
     height: 44px;
     width: auto;
+    object-fit: contain;
     margin-bottom: 8px;
   }
 
