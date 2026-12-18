@@ -1,6 +1,6 @@
 import { client } from "./client";
-type FileInput = { path: string; options?: { contentType?: string; expiresIn?: number; validateObjectExistence?: boolean; contentDisposition?: { type: "attachment"; filename: string }; onProgress?: (progress: { transferredBytes: number; totalBytes: number }) => void } };
-type FileResult = { url: string; expiresAt: string; items?: { path: string; size?: number; lastModified?: string }[]; nextToken?: string };
+type FileInput = { path: string; options?: { cache?: RequestCache; contentType?: string; expiresIn?: number; validateObjectExistence?: boolean; contentDisposition?: { type: "attachment"; filename: string }; onProgress?: (progress: { transferredBytes: number; totalBytes: number }) => void } };
+type FileResult = { createOnly?: boolean; exists?: boolean; url: string; expiresAt: string; items?: { path: string; size?: number; lastModified?: string }[]; nextToken?: string };
 async function request(operation: string, path: string, extra: { contentType?: string; sizeBytes?: number; nextToken?: string; downloadAs?: string; validateObjectExistence?: boolean } = {}): Promise<FileResult> {
   const response = await client.mutations.crmFile({ operation, path, ...extra });
   if (response.errors?.length) throw new Error(response.errors[0].message);
@@ -21,7 +21,7 @@ export function uploadData(input: FileInput & { data: Blob | ArrayBuffer | Array
     const data = input.data instanceof Blob ? input.data : new Blob([input.data as BlobPart]);
     const contentType = input.options?.contentType || data.type || "application/octet-stream";
     const signed = await request("write", input.path, { contentType, sizeBytes: data.size });
-    const response = await fetch(signed.url, { method: "PUT", headers: { "Content-Type": contentType }, body: data });
+    const response = await fetch(signed.url, { method: "PUT", headers: { "Content-Type": contentType, ...(signed.createOnly ? { "If-None-Match": "*" } : {}) }, body: data });
     if (!response.ok) throw new Error("The file could not be uploaded. Please try again.");
     input.options?.onProgress?.({ transferredBytes: data.size, totalBytes: data.size });
     return { path: input.path };
@@ -31,7 +31,7 @@ export async function remove(input: FileInput) { await request("delete", input.p
 export function downloadData(input: FileInput) {
   return { result: (async () => {
     const { url } = await getUrl(input);
-    const response = await fetch(url);
+    const response = input.options?.cache ? await fetch(url, { cache: input.options.cache }) : await fetch(url);
     if (!response.ok) throw new Error("The file could not be downloaded. Please try again.");
     return { body: { arrayBuffer: () => response.arrayBuffer(), blob: () => response.blob(), text: () => response.text() } };
   })() };
@@ -45,4 +45,11 @@ export async function list(input: FileInput) {
     nextToken = result.nextToken;
   } while (nextToken);
   return { items };
+}
+
+/** An interrupted upload is distinct from an uploaded PDF awaiting attachment. */
+export async function certificateUploadExists(path: string) {
+  const result = await request("certificate-status", path);
+  if (typeof result.exists !== "boolean") throw new Error("Could not verify the uploaded certificate. Try again.");
+  return result.exists;
 }

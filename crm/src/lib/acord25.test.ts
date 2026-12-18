@@ -27,8 +27,17 @@ async function certificateValues(policies: Policy[], insurerRecords = carriers) 
 beforeEach(() => vi.mocked(fillTemplate).mockClear());
 
 describe("ACORD 25 coverage classification", () => {
+  it("marks the existing GL and umbrella checkboxes for the selected policy rows", async () => {
+    const umbrella = { ...eo, id: "umb", lines: ["Umbrella"], policyNumber: "UMB-202" } as Policy;
+    const values = await certificateValues([gl, umbrella]);
+    expect(values.glCoverage).toEqual({ candidates: ["GeneralLiability_CoverageIndicator_A"], value: "x" });
+    expect(values.umbCoverage).toEqual({ candidates: ["Policy_PolicyType_UmbrellaIndicator_A"], value: "x" });
+  });
+
   it("places standalone Professional Liability in OTHER without claiming General Liability", async () => {
     const values = await certificateValues([eo]);
+    expect(values).not.toHaveProperty("glCoverage");
+    expect(values).not.toHaveProperty("umbCoverage");
     expect(values).not.toHaveProperty("glPolicyNumber");
     expect(values).not.toHaveProperty("glInsurerLetter");
     expect(values).not.toHaveProperty("glClaimsMade");

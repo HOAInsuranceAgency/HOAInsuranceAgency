@@ -17,8 +17,8 @@ import {
   type SignatureInfo,
 } from "./acordPdf";
 
-/** Candidate names cover the ACORD 25 (2016/03) eForm and common older editions. */
-function buildAcord25Values(
+/** Candidate names cover the configured ACORD 25 (2025/12) eForm and earlier editions. */
+export function buildAcord25Values(
   account: Account,
   cert: Certificate,
   policies: Policy[],
@@ -177,6 +177,7 @@ function buildAcord25Values(
   // ── Coverage rows (policy number / effective / expiration) ──
   // Other liability coverages, including E&O, belong in the OTHER row.
   if (gl) {
+    values.glCoverage = { candidates: ["GeneralLiability_CoverageIndicator_A"], value: "x" };
     values.glInsurerLetter = {
       candidates: ["GeneralLiability_InsurerLetterCode_A"],
       value: letterFor(gl),
@@ -251,6 +252,7 @@ function buildAcord25Values(
   }
 
   if (umbrella) {
+    values.umbCoverage = { candidates: ["Policy_PolicyType_UmbrellaIndicator_A"], value: "x" };
     values.umbInsurerLetter = {
       candidates: ["ExcessUmbrella_InsurerLetterCode_A"],
       value: letterFor(umbrella),

@@ -3,6 +3,7 @@ import { uploadData, getUrl, remove } from "../lib/scopedStorage";
 import { client, friendlyError, type UserProfile } from "../lib/client";
 import { useMounted } from "../lib/useMounted";
 import FileButton from "./FileButton";
+import { signatureImage } from "../lib/signatureImage";
 import SignaturePad from "./SignaturePad";
 import { SaveStatus, useSaveStatus } from "./SaveStatus";
 
@@ -60,8 +61,10 @@ function SignatureEditor({
     setBusy(true);
     await saveStatus.run(
       async () => {
-        const path = `signatures/${profile.id}.${ext}`;
-        await uploadData({ path, data, options: { contentType } }).result;
+        const image = await signatureImage(data);
+        const converted = image !== data;
+        const path = `signatures/${profile.id}.${converted ? "png" : ext}`;
+        await uploadData({ path, data: image, options: { contentType: converted ? "image/png" : contentType } }).result;
         // `errors` used to be dropped: the upload landed in S3 but the
         // profile row didn't point at it, and the panel said nothing at all.
         const { data: updated, errors } = await client.models.UserProfile.update({

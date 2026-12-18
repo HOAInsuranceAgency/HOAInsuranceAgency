@@ -6,6 +6,7 @@ import { PDFDocument, PDFTextField, PDFCheckBox, PDFName, PDFBool } from "pdf-li
 import { downloadData } from "./scopedStorage";
 import { getUrl } from "./scopedStorage";
 import { client } from "./client";
+import { signatureImage } from "./signatureImage";
 
 export type FieldValues = Record<string, { candidates: string[]; value: string }>;
 
@@ -45,6 +46,7 @@ export function emptyTextFields(pdf: PDFDocument): EmptyField[] {
   const out: EmptyField[] = [];
   for (const field of pdf.getForm().getFields()) {
     if (!(field instanceof PDFTextField)) continue;
+    if (/signature|authorizedrepresentative.*fullname/i.test(field.getName())) continue;
     try {
       if (field.getText()) continue;
       const maxLength = field.getMaxLength();
@@ -67,7 +69,7 @@ export function emptyTextFields(pdf: PDFDocument): EmptyField[] {
  * rendering to the PDF viewer instead. Deliberately NOT flattened either way
  * — the PDF stays editable for manual touch-ups.
  */
-async function savePdf(pdf: PDFDocument): Promise<Uint8Array> {
+export async function savePdf(pdf: PDFDocument): Promise<Uint8Array> {
   try {
     return await pdf.save();
   } catch {
@@ -113,6 +115,10 @@ export async function applySuggestions(
   const rejected: Rejection[] = [];
 
   for (const { field: name, value } of values) {
+    if (/signature|authorizedrepresentative.*fullname/i.test(name)) {
+      rejected.push({ field: name, reason: "no-such-field" });
+      continue;
+    }
     try {
       const field = form.getField(name);
       if (!(field instanceof PDFTextField)) {
@@ -175,7 +181,10 @@ async function stampSignature(
   const page =
     pdf.getPages().find((p) => p.ref === pageRef) ?? pdf.getPages()[0];
 
-  const png = await pdf.embedPng(pngBytes);
+  if (rect.width <= 2 || rect.height <= 2) return false;
+  const png = pngBytes[0] === 0xff && pngBytes[1] === 0xd8
+    ? await pdf.embedJpg(pngBytes)
+    : await pdf.embedPng(pngBytes);
   const pad = 1;
   const maxW = rect.width - pad * 2;
   const maxH = rect.height - pad * 2;
@@ -194,7 +203,8 @@ async function stampSignature(
   try {
     form.removeField(field);
   } catch {
-    /* older pdf-lib: leaving the field is harmless */
+    // A surviving opaque widget could cover the mark even with valid ink.
+    return false;
   }
   return true;
 }
@@ -216,6 +226,9 @@ export interface SignatureInfo {
   key: string;
   /** Printed name that accompanies the mark. */
   name: string;
+  /** Exact image read for this review, including replacements at the same key. */
+  bytes?: Uint8Array;
+  fingerprint?: string;
   /**
    * Set when the lookup failed, as opposed to the signer simply having no
    * signature on file. The form still generates — unsigned — and this is
@@ -225,22 +238,34 @@ export interface SignatureInfo {
 }
 
 /**
- * Read the signer's current signature straight from the record.
+ * Read the signer's current profile and signature image for this generation.
  *
  * The app loads the user's profile once at sign-in, so a signature added
  * later in the same session isn't on that object — trusting the prop meant
- * generation silently stamped nothing. One read per generation is cheap and
- * can't go stale.
+ * generation silently stamped nothing. Retain the image bytes so the PDF
+ * matches this read even when an image is replaced at the same storage key.
  */
 export async function signatureFor(
   profileId: string
 ): Promise<SignatureInfo | null> {
   try {
-    const { data } = await client.models.UserProfile.get({ id: profileId });
-    if (!data?.signatureKey) return null;
+    const { data, errors } = await client.models.UserProfile.get({ id: profileId });
+    if (errors?.length) throw new Error(errors[0].message);
+    if (!data) throw new Error("The issuing user's profile could not be loaded. Try again.");
+    if (!data.signatureKey) return null;
+    if (data.signatureKey.replace(/\.[^./]+$/, "") !== `signatures/${profileId}`) {
+      throw new Error("This signature does not belong to the issuing profile. Save your own signature in Settings.");
+    }
+    const source = await loadSignature(data.signatureKey);
+    const digest = await crypto.subtle.digest("SHA-256", source as BufferSource);
+    const bytes = typeof createImageBitmap === "function"
+      ? new Uint8Array(await (await signatureImage(new Blob([source as BlobPart]))).arrayBuffer())
+      : source;
     return {
       key: data.signatureKey,
-      name: `${data.firstName} ${data.lastName}`.trim(),
+      name: [data.firstName, data.lastName].filter(Boolean).join(" ").trim(),
+      bytes,
+      fingerprint: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""),
     };
   } catch (err) {
     // Not the same as "no signature on file" — say so, or the form comes
@@ -255,7 +280,7 @@ export async function signatureFor(
 
 /** Fetch a stored signature PNG. Throws if the object can't be read. */
 async function loadSignature(key: string): Promise<Uint8Array> {
-  const { body } = await downloadData({ path: key }).result;
+  const { body } = await downloadData({ path: key, options: { cache: 'no-store' } }).result;
   const blob = await body.blob();
   return new Uint8Array(await blob.arrayBuffer());
 }
@@ -323,7 +348,9 @@ export async function fillTemplate(
   // Stamped after the text fields so the printed name is already in place.
   // An unsigned form is a document-integrity problem, so every way the mark
   // can go missing is reported back instead of swallowed.
-  let unsigned = signature?.error;
+  let unsigned = signature?.error || (!signature?.key
+    ? "No signature is configured. Add your signature in Settings → My signature, then generate the PDF again."
+    : undefined);
   if (signature?.key) {
     for (const nameField of SIGNATURE_NAME_FIELDS) {
       if (!fieldNames.has(nameField)) continue;
@@ -336,15 +363,15 @@ export async function fillTemplate(
       break;
     }
     try {
-      const png = await loadSignature(signature.key);
+      const png = signature.bytes ?? await loadSignature(signature.key);
       let stamped = false;
       for (const sigField of SIGNATURE_FIELDS) {
         if (!fieldNames.has(sigField)) continue;
         stamped = await stampSignature(pdf, sigField, png);
-        break;
+        if (stamped) break;
       }
       if (stamped) filled.push("signature");
-      else unsigned = "this template has no signature field the mapping knows";
+      else unsigned = "No usable authorized representative field was found. Check the template in Settings.";
     } catch (err) {
       unsigned =
         err instanceof Error ? err.message : "the signature image wouldn't load";
