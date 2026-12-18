@@ -42,10 +42,12 @@ console.log("Existing intake ready for " + branch + ".");
 const tmp = mkdtempSync(join(tmpdir(), "protectmycondo-"));
 try {
   const dir = join(tmp, "site");
+  const insights = production && process.env.PUBLIC_ANALYTICS_DISABLED !== "true";
   const env = { ...process.env, PUBLIC_CRM_API_URL:api.url, PUBLIC_CRM_API_KEY:api.key,
+    PUBLIC_PMC_CLARITY:String(insights),
     PUBLIC_ALLOW_INDEXING:String(production), ASTRO_TELEMETRY_DISABLED:"1" };
   execFileSync("npm", ["run", "build", "--", "--outDir", dir], {cwd:root, env, stdio:"inherit"});
-  checkDist(dir, {indexing:production, api});
+  checkDist(dir, {indexing:production, api, insights});
   const archive = join(tmp, "site.zip");
   execFileSync("zip", ["-q", "-r", archive, "."], { cwd:dir });
   const { jobId, zipUploadUrl } = aws("amplify", "create-deployment", ...site);

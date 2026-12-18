@@ -11,7 +11,7 @@ const publicPaths = [
 ];
 const excluded = ["/about/", "/privacy/", "/terms/", "/404.html", "/quote/", "/quote/condo/"];
 
-export function checkDist(dir, { indexing, api } = {}) {
+export function checkDist(dir, { indexing, api, insights = false } = {}) {
   const read = path => readFileSync(join(dir, path), "utf8");
   const fileName = path => path.endsWith("/") ? path + "index.html" : path;
   const files = readdirSync(dir, { recursive: true });
@@ -22,6 +22,14 @@ export function checkDist(dir, { indexing, api } = {}) {
   const sitemap = new Set([...read("sitemap-0.xml").matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]));
   assert.ok(read("sitemap-index.xml").includes(origin + "/sitemap-0.xml"));
   assert.ok(read("robots.txt").includes(indexing ? "Allow: /\nSitemap: " + origin + "/sitemap-index.xml" : "Disallow: /"));
+  // No third-party script in the HTML. Only a production build may ship the
+  // opt-in loader, and only for the separate ProtectMyCondo project.
+  const scripts = files.filter(name => name.endsWith(".js")).map(read).join("\n");
+  const tags = [...scripts.matchAll(/www\.clarity\.ms\/tag\/([a-z0-9]+)/g)].map(m => m[1]);
+  assert.deepEqual(tags, insights ? ["zv5wbob26i"] : [], "Unexpected Clarity project or environment");
+  assert.ok(!insights || indexing, "Session replay on a non-production build");
+  const marketing = ["/", "/about-us/", "/carriers/", "/condo-insurance/", "/team/", "/unit-owners/",
+    "/what-we-do/", "/why-choose-us/", ...guides];
   const titles = new Set();
   for (const path of paths) {
     const html = read(fileName(path));
@@ -36,6 +44,14 @@ export function checkDist(dir, { indexing, api } = {}) {
     if (path !== "/404.html") assert.ok(html.includes('rel="canonical" href="' + origin + canonical + '"'), "Canonical on " + path);
     assert.ok(html.includes('/logo.svg') && !html.includes('/logo.png'), "Brand on " + path);
     assert.ok(!/googletagmanager|clarity\.ms|fonts\.googleapis/.test(html), "Unexpected third-party scripts or styles on " + path);
+    const selected = insights && marketing.includes(path);
+    assert.equal(html.includes("data-session-page="), selected, "Session replay page policy on " + path);
+    if (selected) {
+      assert.ok(html.includes('data-session-page="' + path + '" data-clarity-mask="true"'), "Mask page " + path);
+      for (const attribute of ["data-session-allow", "data-session-decline", "data-session-preferences"]) {
+        assert.ok(html.includes(attribute), "Missing consent control on " + path);
+      }
+    }
     for (const [,ref] of html.matchAll(/\s(?:href|src|data-src|poster|action)="([^"]+)"/g)) {
       const url = new URL(ref, origin + path);
       if (url.origin !== origin) continue;
@@ -60,5 +76,6 @@ export function checkDist(dir, { indexing, api } = {}) {
   console.log("Verified links, assets, forms, headings, indexing and metadata on " + paths.length + " pages.");
 }
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  checkDist("dist", { indexing: process.env.PUBLIC_ALLOW_INDEXING === "true" });
+  checkDist("dist", { indexing: process.env.PUBLIC_ALLOW_INDEXING === "true",
+    insights: process.env.PUBLIC_PMC_CLARITY === "true" });
 }

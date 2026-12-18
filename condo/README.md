@@ -4,9 +4,17 @@
 
 ## Brand and routes
 
-The site follows the ProtectMyHOA marketing layout with local assets, Inter and Source Serif 4. Use the [navy logo](public/logo.svg) on light surfaces and the [reverse logo](public/logo-on-dark.svg) over the hero and footer. Keep the gold sun and the tagline intact. The aerial hero and agency photography come from the existing site. The shorter agency video has a Condo Insurance Agency closing frame. The site does not load HOA advertising, session recording or address lookup scripts.
+The site follows the ProtectMyHOA marketing layout with local assets, Inter and Source Serif 4. Use the [navy logo](public/logo.svg) on light surfaces and the [reverse logo](public/logo-on-dark.svg) over the hero and footer. Keep the gold sun and the tagline intact. The aerial hero and agency photography come from the existing site. The shorter agency video has a Condo Insurance Agency closing frame. The site uses its own optional Microsoft Clarity project. It does not load HOA tracking or address lookup scripts.
 
 The home address field passes the street through session storage once, keeping it out of URLs. The three-step condo form is available at `/quote/` and `/quote/condo/`. A preliminary price appears only when the existing service returns one. The two-step board review stays at `/master-policy-review/`. Printable tools are on `/board-resources/` and `/property-managers/`. The journal links to published articles on the agency site. State guide indexing is controlled by the reviewed set in [states.ts](src/data/states.ts).
+
+## Session insights
+
+Only the manual condo production build enables [ProtectMyCondo.com in Microsoft Clarity](https://clarity.microsoft.com/projects/view/zv5wbob26i/settings#masking). Use Strict masking with default cookies off and no advertising integrations. Keep the ID pinned to the condo project in the loader, build check and Amplify headers. Staging and local builds omit the loader. To disable it for a production release, set `PUBLIC_ANALYTICS_DISABLED=true` on the condo deploy command.
+
+The site waits for an explicit choice in its own origin’s local storage for up to 180 days. Visitors can change it in **Analytics preferences**. Global Privacy Control prevents replay. Only the approved marketing pages at the exact production origin can load the tag. Query strings, fragments, unapproved referrers, quotes, review requests, contact pages and interactive board tools are excluded. Text and embedded forms are masked. Focusing or editing a field stops replay for the rest of that page.
+
+Clarity events are limited to `quote_start`, `review_click`, `phone_click`, `contact_start` and `calculator_start`. These measure intent. Use the CRM source below to count received requests. Do not send answers, contact details, price indications, CRM identifiers or receipts to Clarity.
 
 ## Development
 
