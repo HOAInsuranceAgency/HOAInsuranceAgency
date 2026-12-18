@@ -1,3 +1,4 @@
+import { ESTIMATE } from "../src/lib/publicApi.ts";
 import { mutation } from "../src/lib/webLead.ts";
 
 // Validate the actual form signature without running the mutation resolver.
@@ -20,6 +21,11 @@ export async function contractReady(url, key, request = fetch) {
     name: "", submissionId: "contract-check-no-write", retryProof: "contract-check-no-write-contract-check-no-write",
   });
   if (!result || Object.keys(result).length) return false;
+  // Ask GraphQL to validate the indication query without looking up a receipt.
+  const checkEstimate = ESTIMATE.replace(/\)\s*\}$/, ") @skip(if: true) }");
+  if (checkEstimate === ESTIMATE) return false;
+  const estimate = await read(checkEstimate, { estimateToken: "contract-check-no-read" });
+  if (!estimate || Object.keys(estimate).length) return false;
   const data = await read("query IntakeReadiness { leadIntakeReady(readinessContract: 3) }");
   const state = data?.leadIntakeReady;
   const ready = typeof state === "string" ? JSON.parse(state) : state;

@@ -1,0 +1,188 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Hero from "../../components/Hero.astro";
+import { publishedArticles } from "../../lib/articles";
+import { breadcrumbSchema, canonicalUrl } from "../../lib/seo";
+import { TOPICS } from "../../data/blog";
+import { BRAND, PHONE, PHONE_HREF } from "../../constants";
+import { AGENCY } from "../../../../shared/agency";
+import "./articles.css";
+
+const articles = publishedArticles();
+const [featured, ...rest] = articles;
+const topics = TOPICS.filter((topic) => articles.some((article) => article.topic === topic));
+const title = "Insurance Articles for Condo Boards | " + BRAND;
+const description = "Explore condo master policies, deductibles, claims and renewal planning with articles selected for condominium boards, trustees and property managers.";
+const jsonLd = [
+  breadcrumbSchema([{ name: "Home", path: "/" }, { name: "Articles", path: "/blog/" }]),
+  {
+    "@type": "ItemList",
+    "@id": canonicalUrl("/blog/") + "#articles",
+    name: title,
+    numberOfItems: articles.length,
+    itemListElement: articles.map(({ title, url }, index) => ({
+      "@type": "ListItem", position: index + 1, name: title, url,
+    })),
+  },
+];
+---
+
+<Layout title={title} description={description} canonicalPath="/blog/" jsonLd={jsonLd}>
+  <div class="journal-hero">
+    <Hero
+      eyebrow="Condo Insurance Agency journal"
+      title="Insurance guidance for condo boards and managers"
+      subtitle={"Selected articles on master policies, claims and renewals. " + AGENCY.name + " publishes the full articles on " + AGENCY.siteLabel + "."}
+      backgroundImage="/images/board-meeting.jpg"
+      compact
+      short
+    >
+      {articles.length > 0 && (
+        <form class="journal-search" role="search" slot="action" data-journal-search>
+          <label class="sr-only" for="journal-q">Search all articles</label>
+          <div class="journal-search__group">
+            <input id="journal-q" class="journal-search__input" type="search" placeholder="Search “HO-6”, “renewal” or “deductible”" autocomplete="off" />
+            <button class="journal-search__btn" type="submit">Search</button>
+          </div>
+          <p class="journal-search__note" aria-live="polite" data-journal-count>{articles.length} {articles.length === 1 ? "article" : "articles"}</p>
+        </form>
+      )}
+    </Hero>
+  </div>
+
+  <section class="section articles-section">
+    <div class="container">
+      {featured ? (
+        <>
+          <div class="journal-cats" role="group" aria-label="Filter by category">
+            <button type="button" class="journal-chip" aria-pressed="true" data-topic="">All<span>{articles.length}</span></button>
+            {topics.map((topic) => (
+              <button type="button" class="journal-chip" aria-pressed="false" data-topic={topic}>{topic}<span>{articles.filter((a) => a.topic === topic).length}</span></button>
+            ))}
+          </div>
+
+          <article class="journal-feature" data-journal-item data-topic={featured.topic} data-search={featured.searchText}>
+            <a href={featured.url} class="journal-feature__image" tabindex="-1" aria-hidden="true"><img src={featured.image} alt="" width="1600" height="900" loading="eager" /></a>
+            <div class="journal-feature__body">
+              <p class="articles-eyebrow">Featured · {featured.topic}</p>
+              <h2><a href={featured.url}>{featured.title}</a></h2>
+              <p>{featured.description}</p>
+              <p class="journal-meta"><time datetime={featured.publishedAt}>{featured.date}</time><span aria-hidden="true">·</span>{featured.minutes} min read</p>
+              <a class="btn btn-primary" href={featured.url}>Read on {AGENCY.siteLabel} <span aria-hidden="true">↗</span><span class="sr-only">: {featured.title}</span></a>
+            </div>
+          </article>
+
+          <div class="journal-layout">
+            <div class="journal-main">
+              <div class="articles-grid journal-grid">
+                {rest.map((article) => (
+                  <article class="article-card" data-journal-item data-topic={article.topic} data-search={article.searchText}>
+                    <a href={article.url} class="article-card__image" tabindex="-1" aria-hidden="true"><img src={article.image} alt="" width="1600" height="900" loading="lazy" /></a>
+                    <div class="article-card__body">
+                      <p class="articles-eyebrow">{article.topic}</p>
+                      <h3><a href={article.url}>{article.title}</a></h3>
+                      <p>{article.description}</p>
+                      <p class="journal-meta"><time datetime={article.publishedAt}>{article.date}</time><span aria-hidden="true">·</span>{article.minutes} min read</p>
+                      <a class="article-card__link" href={article.url}>Read on {AGENCY.siteLabel} <span aria-hidden="true">↗</span><span class="sr-only">: {article.title}</span></a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div class="journal-noresults" data-journal-empty hidden>
+                <strong>No articles match your search.</strong>
+                <p><button type="button" class="articles-text-link" data-journal-reset>Clear search and filters</button> or <a href="/contact/" class="articles-text-link">ask our team directly</a>.</p>
+              </div>
+            </div>
+            <aside class="journal-rail" aria-label="Get help from our team">
+              <div class="journal-panel journal-panel--navy">
+                <p class="articles-eyebrow">Free for boards</p>
+                <h2>Renewal coming up in the next 120 days?</h2>
+                <p>Tell us about your building. Our team will review your limits and deductibles and compare carriers for your board.</p>
+                <a class="btn btn-gold" href="/master-policy-review/">Request a policy review</a>
+              </div>
+              <div class="journal-panel">
+                <h2>For your next board meeting</h2>
+                <p>Prepare questions about your master policy, deductibles and what to tell unit owners.</p>
+                <a class="articles-text-link" href="/board-resources/">Explore board resources <span aria-hidden="true">→</span></a>
+              </div>
+              <div class="journal-panel">
+                <h2>Explore coverage</h2>
+                <ul class="journal-links">
+                  <li><a href="/what-we-do/">Coverage overview <span aria-hidden="true">→</span></a></li>
+                  <li><a href="/condo-insurance/">Condo association insurance <span aria-hidden="true">→</span></a></li>
+                  <li><a href="/unit-owners/">HO-6 reviews by phone <span aria-hidden="true">→</span></a></li>
+                </ul>
+              </div>
+            </aside>
+          </div>
+        </>
+      ) : (
+        <>
+          <div class="articles-section__heading">
+            <div><p class="articles-eyebrow">Condo Insurance Agency journal</p><h2>Association insights</h2></div>
+            <p>From {AGENCY.name}.</p>
+          </div>
+          <div class="articles-empty">
+            <span class="articles-empty__icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z"/><path d="M13 7a3 3 0 0 1 3-3h5v15h-4a4 4 0 0 0-4 2"/></svg></span>
+            <h3>A resource for your next board conversation.</h3>
+            <p>New articles will appear here as they’re published. In the meantime, explore how we work with associations or get in touch with our team.</p>
+            <div class="articles-empty__links"><a href="/what-we-do/" class="btn btn-primary">Explore association coverage</a><a href="/contact/" class="articles-text-link">Contact our team <span aria-hidden="true">→</span></a></div>
+          </div>
+        </>
+      )}
+    </div>
+  </section>
+
+  <section class="journal-band">
+    <div class="container journal-band__inner">
+      <div>
+        <h2>Have a question an article didn’t answer?</h2>
+        <p>Talk with a licensed agent about your condo association. Any broker fee is disclosed before purchase.</p>
+      </div>
+      <div class="journal-band__actions"><a class="btn btn-gold" href="/master-policy-review/">Request a policy review</a><a class="btn journal-band__call" href={PHONE_HREF}>Call {PHONE}</a></div>
+    </div>
+  </section>
+</Layout>
+
+<script>
+  // Search and category chips filter the cards already on the page.
+  const form = document.querySelector<HTMLFormElement>("[data-journal-search]");
+  const input = document.querySelector<HTMLInputElement>("#journal-q");
+  const chips = Array.from(document.querySelectorAll<HTMLButtonElement>(".journal-chip"));
+  const items = Array.from(document.querySelectorAll<HTMLElement>("[data-journal-item]"));
+  const empty = document.querySelector<HTMLElement>("[data-journal-empty]");
+  const count = document.querySelector<HTMLElement>("[data-journal-count]");
+  const reset = document.querySelector<HTMLButtonElement>("[data-journal-reset]");
+  let topic = "";
+
+  function apply() {
+    const terms = (input?.value ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const item of items) {
+      const match = (!topic || item.dataset.topic === topic) && terms.every((t) => item.dataset.search?.includes(t));
+      item.hidden = !match;
+      if (match) shown++;
+    }
+    if (empty) empty.hidden = shown > 0;
+    if (count) count.textContent = terms.length || topic
+      ? `${shown} matching ${shown === 1 ? "article" : "articles"}`
+      : `${items.length} ${items.length === 1 ? "article" : "articles"}`;
+  }
+
+  chips.forEach((chip) => chip.addEventListener("click", () => {
+    topic = chip.dataset.topic ?? "";
+    chips.forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+    apply();
+  }));
+  reset?.addEventListener("click", () => {
+    if (input) input.value = "";
+    chips[0]?.click();
+    input?.focus();
+  });
+  input?.addEventListener("input", apply);
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    apply();
+    document.querySelector(".journal-cats")?.scrollIntoView({ block: "start" });
+  });
+</script>

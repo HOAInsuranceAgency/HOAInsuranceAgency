@@ -1,27 +1,4 @@
 /* Association review and board examples. */
-.hero {
-  position: relative;
-  isolation: isolate;
-}
-.hero .wrap {
-  display: grid;
-  grid-template-columns: 52% 48%;
-  min-height: clamp(510px, 40.8vw, 602px);
-  align-items: center;
-}
-.hero-copy {
-  padding: clamp(50px, 5vw, 82px) clamp(28px, 4.1vw, 74px)
-    clamp(43px, 4.2vw, 67px) 0;
-  grid-column: 1;
-}
-.hero h1 {
-  margin: 21px 0 22px;
-  max-width: 560px;
-}
-.hero .lead {
-  max-width: 506px;
-  text-wrap: pretty;
-}
 .actions {
   display: flex;
   align-items: center;
@@ -29,45 +6,9 @@
   margin-top: 30px;
   flex-wrap: wrap;
 }
-.owner-jump {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  font-size: 14px;
-  line-height: 1.45;
-  letter-spacing: -0.01em;
-  margin-top: 30px;
-  color: var(--slate);
-  text-wrap: pretty;
-}
-.owner-jump .textlink {
-  font-size: inherit;
-  padding: 2px 0;
-  color: var(--navy);
-  gap: 6px;
-}
-.owner-jump .textlink .i {
-  width: 16px;
-  height: 16px;
-}
-.hero-photo {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: calc(48% + 3px);
-  z-index: -1;
-  overflow: hidden;
-}
-.hero-photo img {
-  height: 100%;
-  width: 100%;
-  object-position: 45% 54%;
-}
 .brief {
   padding: clamp(64px, 6vw, 94px) 0;
-  background: var(--navy);
+  background: var(--brand-blend);
 }
 .split {
   display: grid;
@@ -342,18 +283,7 @@ details p {
   display: none;
 }
 
-@media (min-width: 1550px) {
-  .hero-photo {
-    width: calc(50% - 24px);
-  }
-  .hero-copy {
-    padding-right: 43px;
-  }
-}
 @media (max-width: 1110px) {
-  .hero-copy {
-    padding-right: 32px;
-  }
   .actions .btn {
     font-size: 14px;
     gap: 13px;
@@ -365,27 +295,8 @@ details p {
   .split {
     gap: 50px;
   }
-  .hero .kicker {
-    letter-spacing: 0.085em;
-  }
 }
 @media (max-width: 935px) {
-  .hero .wrap {
-    grid-template-columns: 56% 44%;
-  }
-  .hero-photo {
-    width: 45%;
-  }
-  .hero .kicker {
-    font-size: 10.5px;
-    gap: 8px;
-  }
-  .hero .kicker:before {
-    width: 20px;
-  }
-  .hero h1 {
-    font-size: clamp(42px, 5.1vw, 49px);
-  }
   .actions {
     gap: 13px 18px;
   }
@@ -395,10 +306,6 @@ details p {
   }
   .actions .textlink {
     gap: 6px;
-  }
-  .owner-jump {
-    gap: 4px 8px;
-    margin-top: 22px;
   }
   .split,
   .questions .split {
@@ -420,35 +327,11 @@ details p {
   }
 }
 @media (max-width: 760px) {
-  .hero .wrap,
   .split,
   .questions .split,
   .owner .split {
     grid-template-columns: 1fr;
     gap: 0;
-  }
-  .hero .wrap {
-    min-height: 0;
-  }
-  .hero-copy {
-    padding: 42px 0 36px;
-    max-width: 550px;
-  }
-  .hero h1 {
-    font-size: clamp(39px, 8.3vw, 54px);
-    margin: 16px 0 19px;
-  }
-  .hero .kicker {
-    font-size: 10.2px;
-    letter-spacing: 0.08em;
-  }
-  .hero-photo {
-    position: relative;
-    width: 100%;
-    height: clamp(212px, 62vw, 370px);
-  }
-  .hero-photo img {
-    object-position: 50% 58%;
   }
   .actions {
     margin-top: 24px;
@@ -457,10 +340,6 @@ details p {
   .actions .btn {
     min-height: 49px;
     padding-inline: 18px;
-  }
-  .owner-jump {
-    margin-top: 20px;
-    font-size: 13.5px;
   }
   .brief,
   .questions {
@@ -546,24 +425,6 @@ details p {
   }
 }
 @media (max-width: 485px) {
-  .hero h1 {
-    font-size: clamp(36px, 9.1vw, 44px);
-    max-width: 420px;
-  }
-  .hero-copy {
-    padding: 37px 0 32px;
-  }
-  .hero .lead {
-    font-size: 15.8px;
-    line-height: 1.59;
-  }
-  .hero .kicker {
-    font-size: 9.8px;
-    letter-spacing: 0.065em;
-  }
-  .hero .kicker:before {
-    width: 15px;
-  }
   .actions {
     gap: 9px;
     align-items: stretch;
@@ -574,25 +435,10 @@ details p {
     font-size: 15px;
     justify-content: center;
   }
-  .owner-jump {
-    justify-content: center;
-    margin-top: 13px;
-    gap: 5px 7px;
-    font-size: 13px;
-  }
 }
 @media (max-width: 365px) {
-  .hero .kicker {
-    font-size: 9.3px;
-  }
-  .hero .kicker:before {
-    display: none;
-  }
   .paper .paper-head {
     flex-wrap: wrap;
     gap: 4px 12px;
-  }
-  .hero h1 {
-    font-size: 34px;
   }
 }
