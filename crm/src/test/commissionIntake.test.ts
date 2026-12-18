@@ -628,6 +628,27 @@ it("validates later reversal rows before any part of the settlement posts", asyn
   );
   expect(get<CommissionPolicy>("POLICY", "p").entries).toHaveLength(0);
 });
+it('validates an adjustment against the allocated settlement, not an earlier partial payment', async () => {
+  seed('POLICY', appendEntry(commissionPolicy(), line({agencyCents:10000, lineRef:'ORIGINAL'}),
+    {...statement(),receivedOn:'2026-10-05'}, 'original'));
+  expect(await save([
+    row({agencyCents:12000}),
+    row({id:'adjust',lineRef:'REV-2',transactionType:'REVERSAL',agencyCents:-2000,
+      originalId:'original',note:'Confirmed reversal'}),
+  ])).toMatchObject({ok:true});
+  const early = await payment('EARLY', 5000, '2026-10-03');
+  const later = await payment('LATER', 5000, '2026-10-08');
+  const allocations = [{rowId:'row1',amountCents:7000},{rowId:'adjust',amountCents:-2000}];
+  const earlyInput = {id:'inbox',settlementId:early.id,version:early.version,allocations};
+  const invalidDate = {ok:false, error:expect.stringMatching(/cannot precede its original receipt/)};
+  expect(await call('previewIntakeSettlement',earlyInput)).toMatchObject(invalidDate);
+  expect(await call('allocateIntakeSettlement',{...earlyInput,confirmed:true})).toMatchObject(invalidDate);
+  expect(get<IntakeSettlement>('INTAKE_SETTLEMENT',early.id).allocations).toEqual([]);
+  expect(await post(await allocate(later,allocations))).toMatchObject({ok:true,complete:true});
+  expect(get<CommissionPolicy>('POLICY','p').entries).toContainEqual(
+    expect.objectContaining({originalId:'original',agencyCents:-2000,receivedOn:'2026-10-08'}));
+});
+
 it("handles zero-net partial settlements without unlocking the original statement total", async () => {
   seed(
     "POLICY",

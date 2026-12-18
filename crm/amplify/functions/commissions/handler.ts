@@ -52,6 +52,7 @@ import {
   type CommissionBatch,
   type StatementLine,
 } from '../../../../shared/commissions';
+import { policyNumberClaim } from './policy-number';
 import { bindPolicy } from './bind';
 import { previewCarrierPaymentTerms } from './payment-preview';
 import {
@@ -363,6 +364,8 @@ export async function handler(event: Event) {
         required(input.policyId, 'an existing policy'),
       );
       const pendingSetup=await store.get<store.Data>('PENDING_SETUP',String(policy.id));
+      if (policy.commissionSetupPending && (!pendingSetup || pendingSetup.quoteId !== policy.quoteId))
+        throw new Error('The pending commission setup does not match this binding. Check the original quote.');
       if (input.policyUpdatedAt !== undefined && input.policyUpdatedAt !== policy.updatedAt) throw new Error('CRM policy details changed. Reopen the policy setup before saving.');
       if (policy.commissionSnapshotId || (await store.get('POLICY', String(policy.id))))
         throw new Error('This policy already has a commission snapshot.');
@@ -482,9 +485,23 @@ export async function handler(event: Event) {
         carrierTerms: carrierSnapshotTerms,
         entries: [],
       };
+      // Confirm the private reservation in the same transaction that completes setup.
+      // A pre-existing pending record may still hold the original number after a CRM edit.
+      const numberClaims: store.Transaction = [];
+      if (pendingSetup) {
+        const previous = pendingSetup.policyNumber;
+        const number = String(policy.policyNumber ?? '').trim();
+        if (number && number !== policy.id) {
+          numberClaims.push(...await policyNumberClaim(
+            { ...policy, policyNumber: previous }, snapshot.accountId, snapshot.id, number,
+          ));
+        } else if (previous && previous !== policy.id) {
+          throw new Error('Verify the original carrier policy number in Policies before completing setup.');
+        }
+      }
       await store.commit(
         [
-          ...(pendingSetup ? [change('PENDING_SETUP',{...pendingSetup,status:'COMPLETED',completedAt:new Date().toISOString(),completedBy:actor,completionEvidence:input.evidence},pendingSetup)] : []),
+          ...(pendingSetup ? [change('PENDING_SETUP',{...pendingSetup,policyNumber:snapshot.policyNumber,status:'COMPLETED',completedAt:new Date().toISOString(),completedBy:actor,completionEvidence:input.evidence},pendingSetup)] : []),
           change('POLICY', {
             ...snapshot,
             migrationEvidence: String(input.evidence) + (input.actualReceiptsOnly === true
@@ -502,7 +519,8 @@ export async function handler(event: Event) {
               TableName: tableName('Policy'),
               Key: { id: policy.id },
               UpdateExpression:
-                'SET commissionSnapshotId = :id, premium = :premium, commissionPct = :rate, effectiveDate = :effective, expirationDate = :expiration, updatedAt = :at, lastWriteBy = :actor',
+                'SET commissionSnapshotId = :id, premium = :premium, commissionPct = :rate, effectiveDate = :effective, expirationDate = :expiration, updatedAt = :at, lastWriteBy = :actor' +
+                (pendingSetup ? ' REMOVE commissionSetupPending' : ''),
               ConditionExpression:
                 'updatedAt = :old AND attribute_not_exists(commissionSnapshotId)',
               ExpressionAttributeValues: {
@@ -517,6 +535,7 @@ export async function handler(event: Event) {
               },
             },
           },
+          ...numberClaims,
           ...(ownerWritten ? [] : [{
             ConditionCheck: {
               TableName: store.table(),
@@ -672,16 +691,27 @@ export async function handler(event: Event) {
       const { get, absent } = await import('../communications/store');
       if (await get(`handoff:${id}`))
         throw new Error('Propose and review the final policy number in the policy handoff so the source reference is retained.');
-      const snapshot = await store.get<CommissionPolicy>('POLICY', id);
-      if (!snapshot) throw new Error('Commission policy not found.');
       const fromPolicies = input.policyUpdatedAt !== undefined;
+      const tracked = await store.get<CommissionPolicy>('POLICY', id);
+      // A pending bind has no earnings snapshot. Only the Owner's versioned Policies
+      // editor may correct its number, never the ledger or a statement suggestion.
+      const pending = !tracked && fromPolicies && input.missingOnly !== true
+        ? await store.get<Pick<CommissionPolicy, 'id' | 'version' | 'accountId' | 'quoteId' | 'carrierId' |
+            'effectiveDate' | 'expirationDate' | 'policyNumber'> & { status: string }>('PENDING_SETUP', id)
+        : undefined;
+      const snapshot = tracked ?? pending;
+      if (!snapshot || (pending && pending.status !== 'PENDING')) throw new Error('Commission policy not found.');
       if (!fromPolicies || input.version !== undefined) currentVersion(input, snapshot);
       const policy = await new AccountAccess(
         event.identity,
         undefined,
         event.request,
       ).requireRecord('Policy', id);
-      if (policy.commissionSnapshotId !== id || policy.accountId !== snapshot.accountId ||
+      const linked = pending
+        ? policy.commissionSetupPending === true && !policy.commissionSnapshotId &&
+          policy.quoteId === pending.quoteId && policy.expirationDate === pending.expirationDate
+        : policy.commissionSnapshotId === id;
+      if (!linked || policy.accountId !== snapshot.accountId ||
           policy.carrierId !== snapshot.carrierId || policy.effectiveDate !== snapshot.effectiveDate)
         throw new Error('The linked account, carrier or policy term differs. Check the policy and commission tracking before changing its number.');
       // The policy editor has the CRM revision. The ledger has the private revision.
@@ -695,17 +725,22 @@ export async function handler(event: Event) {
       const policyNumber = required(input.policyNumber, 'the carrier policy number', 200);
       if (policyNumber === id || /^bound-/i.test(policyNumber) || /^policy number pending$/i.test(policyNumber))
         throw new Error('Enter the number issued by the carrier.');
-      const { policyNumberClaim } = await import('./policy-number');
-      const claim = await policyNumberClaim(policy, snapshot.accountId, id, policyNumber);
+      const claim = await policyNumberClaim(
+        pending ? { ...policy, policyNumber: pending.policyNumber } : policy, snapshot.accountId, id, policyNumber,
+      );
       const updatedAt = new Date().toISOString();
-      await store.commit([change('POLICY', { ...snapshot, policyNumber, ...(numberEvidence ? {numberEvidence} : {}) }, snapshot)], actor, [
+      const kind = pending ? 'PENDING_SETUP' : 'POLICY';
+      await store.commit([change(kind, { ...snapshot, policyNumber, ...(numberEvidence ? {numberEvidence} : {}) }, snapshot)], actor, [
         {
           Update: {
             TableName: tableName('Policy'),
             Key: { id },
             UpdateExpression: 'SET policyNumber = :number, updatedAt = :at, lastWriteBy = :actor',
-            ConditionExpression: 'updatedAt = :old',
+            ConditionExpression: pending
+              ? 'updatedAt = :old AND attribute_not_exists(commissionSnapshotId) AND commissionSetupPending = :pending'
+              : 'updatedAt = :old',
             ExpressionAttributeValues: {
+              ...(pending ? { ':pending': true } : {}),
               ':number': policyNumber,
               ':at': updatedAt,
               ':actor': actor,

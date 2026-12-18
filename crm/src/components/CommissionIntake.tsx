@@ -516,6 +516,7 @@ function IntakeDetail({
   close: () => void;
   monthly?: boolean;
 }) {
+  const headerTask = useTask(onError);
   const editVersion = useRef<number>();
   const resource = useAsyncResource(
     async () => {
@@ -553,7 +554,7 @@ function IntakeDetail({
   const nextStep = detail ? statementStep(detail.intake, detail.settlements) : 0;
   const activeStep = chosenStep === null ? nextStep : chosenStep;
   const agencyOnly=!!detail && isAgencyOnlyStatement(detail);
-  const ready=!!onPrepared && !!detail && (!agencyOnly || nextStep===4) && !editingRows && !enteringPayment && !correction && !anotherReceipt &&
+  const ready=!!onPrepared && !!detail && (!agencyOnly || nextStep===4) && !editingRows && !headerTask.busy && !enteringPayment && !correction && !anotherReceipt &&
     !resource.loading && !resource.refreshing && !task.busy && !statementError && statementPrepared(detail.intake,detail.settlements);
   const advanceRef=useRef(onPrepared);
   useEffect(()=>{advanceRef.current=onPrepared;},[onPrepared]);
@@ -680,7 +681,7 @@ function IntakeDetail({
           >
             Original statement
           </Button>
-          <Button variant="secondary" disabled={task.busy || resource.loading} onClick={() => void task.run(reload)}>Refresh statement</Button>
+          <Button variant="secondary" disabled={task.busy || headerTask.busy || resource.loading} onClick={() => void task.run(reload)}>Refresh statement</Button>
           {!monthly&&<Button variant="secondary" onClick={close}>Close statement</Button>}
         </div>
       </div>
@@ -688,7 +689,7 @@ function IntakeDetail({
       {statementError&&<div role="alert" className="commission-notice">
         Statement updates paused. {statementError} Refresh the statement before saving.
       </div>}
-      <fieldset className="commission-statement-body" disabled={!!statementError||resource.loading}>
+      <fieldset className="commission-statement-body" disabled={!!statementError || resource.loading || headerTask.busy}>
       {intake.status === "VOID" ? (
         <p className="commission-notice">Voided: {intake.voidReason}</p>
       ) : (
@@ -717,6 +718,7 @@ function IntakeDetail({
               JSON.stringify([intake.totalCents,intake.statementDate,intake.statementPeriod,intake.reference])
             }
             printed={printed}
+            task={headerTask}
             draftCents={draftCents}
             intake={intake}
             refresh={reload}
@@ -884,6 +886,7 @@ function IntakeDetail({
   );
 }
 function HeaderEditor({
+  task,
   printed,
   draftCents,
   intake,
@@ -892,6 +895,7 @@ function HeaderEditor({
 }: {
   intake: StatementIntake;
   printed?: StatementDetails;
+  task: ReturnType<typeof useTask>;
   draftCents?: number|null;
   refresh: () => Promise<void>;
   onError: (e: unknown) => void;
@@ -904,8 +908,9 @@ function HeaderEditor({
     [date, setDate] = useState(intake.statementDate ?? ""),
     [period,setPeriod]=useState(intake.statementPeriod??''),
     [reference,setReference]=useState(intake.reference);
-  const task = useTask(onError),
-    initial = useRef(JSON.stringify([total,date,period,reference]));
+  const initial = useRef(JSON.stringify([total,date,period,reference]));
+  // Even an invalid amount (null) pins the row draft to its current statement revision.
+  const rowsDirty = draftCents !== undefined;
   const source = printed && (!printed.carrierId || printed.carrierId===intake.carrierId) && !printed.conflicts.includes('carrier') ? printed : undefined;
   const suggestedRef=source?.reference && source.reference!==reference &&
     reference===intake.filename.replace(/\.[^.]+$/,'') ? source.reference : undefined;
@@ -913,7 +918,7 @@ function HeaderEditor({
     JSON.stringify([total,date,period,reference]) !== initial.current,
     { busy: task.busy },
   );
-  const currentRows = draftCents===undefined ? intake.rowTotalCents : draftCents;
+  const currentRows = rowsDirty ? draftCents : intake.rowTotalCents;
   const difference =
     total === "" || currentRows===null
       ? undefined
@@ -929,6 +934,7 @@ function HeaderEditor({
       className="card intake-control"
       onSubmit={(e) => {
         e.preventDefault();
+        if (rowsDirty) return;
         void task.run(async () => {
           await commissionAction("saveStatementIntake", {
             ...intake,
@@ -982,7 +988,10 @@ function HeaderEditor({
             </span>
           </div>
         </div>
-        <Button variant="secondary" disabled={!reference.trim()}>Save statement details</Button>
+        {rowsDirty && <p role="status" className="commission-notice">
+          Save the source rows before saving statement details. You can leave rows pending.
+        </p>}
+        <Button variant="secondary" disabled={rowsDirty || !reference.trim()}>Save statement details</Button>
       </fieldset>
       <CommissionDraftRecovery compact intake={intake} scope="header" value={{ total, date, period, reference }}
         restore={d => { setTotal(d.total); setDate(d.date); setReference(d.reference??intake.reference);setPeriod(d.period??intake.statementPeriod??""); }} disabled={task.busy} onError={onError}
@@ -1573,12 +1582,12 @@ function RowsEditor({
       ]),
     ),
   );
-  const initialAmounts = useRef(JSON.stringify(amounts));
+  const initialAmounts = useRef(amounts);
   const initial = useRef(JSON.stringify(detail.rows));
   const task = useTask(onError);
   const dirty =
     JSON.stringify(drafts) !== initial.current ||
-    JSON.stringify(amounts) !== initialAmounts.current;
+    JSON.stringify(amounts) !== JSON.stringify(initialAmounts.current);
   const { markClean } = useUnsavedChanges(dirty, { busy: task.busy });
   const currentAmount = (r:IntakeRow) => amounts[r.id]?.trim() ? importedMoney(amounts[r.id]) : r.agencyCents;
   const previewCents = (row:IntakeRow) => {
@@ -1777,6 +1786,12 @@ function RowsEditor({
             JSON.stringify(detail.rows.find((old) => old.id === r.id)),
       );
       if (!changed.length) {
+        // Equivalent currency input (100 vs 100.00) should not keep the header locked.
+        if (JSON.stringify(next) === initial.current) {
+          setDrafts(detail.rows);
+          setAmounts(initialAmounts.current);
+          markClean();
+        }
         task.setMessage("No row changes to save.");
         return;
       }
@@ -1942,9 +1957,10 @@ function RowsEditor({
                   const ownerOnly=eligibilityChoice(r.reviewStatus,r.note)===ownerChoice;
                   const possible=!policy && !frozen && !r.importIssue && !r.summaryLabel
                     ? suggestedTerm(r,detail.intake.carrierId,data.policies) : undefined;
+                  // A reversal can belong to a later payment. The settlement preview and
+                  // posting both check the original date against the actual allocation.
                   const originals=policy && r.transactionType!=='RECEIPT'
-                    ? originalOptions(r,policy,previewAmount,detail.settlements.filter(s=>s.status!=='VOID')
-                      .map(s=>s.receivedOn).sort()[0]) : undefined;
+                    ? originalOptions(r,policy,previewAmount) : undefined;
                   const original=originals?.suggestion;
                   const pending=!policy&&!possible&&!r.policyId&&r.sourceDetails?.insured
                     ? data.pendingSetups?.filter(p=>p.carrierId===detail.intake.carrierId && p.effectiveDate===r.effectiveDate &&
@@ -2090,9 +2106,9 @@ function RowsEditor({
                           </Select>
                         )}
                         {!frozen && originals && r.originalId && !originals.options.some(o=>o.entry.id===r.originalId && o.remaining>=Math.abs(previewAmount??0)) &&
-                          <p className="error-text">Check the original entry. Its available amount or receipt date does not support this adjustment.</p>}
+                          <p className="error-text">Check the original entry and the amount still available for this adjustment.</p>}
                         {!frozen && originals && !original && !r.originalId && <p className="small muted">{originals.options.length
-                          ?'Check the carrier reference and remaining amounts before selecting an original.'
+                          ?'Check the reference, remaining amount and date of the payment receiving this adjustment.'
                           :'No available original on this term. Check the policy, transaction type and receipt date.'}</p>}
                         {!frozen && original && !r.originalId && <div className="commission-suggestion">
                           <strong>{original.reference} · {original.entry.receivedOn} · {money(original.remaining)}</strong>

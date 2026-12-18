@@ -32,6 +32,14 @@ it('finds a later matching policy and leaves its selection to the reviewer', asy
   expect(adopted).toHaveBeenCalledWith('p');
   expect(h.action).not.toHaveBeenCalled();
 });
+it('directs pending binds to the setup queue instead of starting a second adoption', async () => {
+  h.list.mockResolvedValue({data:[{id:'pending',policyNumber:'A123456',commissionSetupPending:true}]});
+  const {adopted} = mount();
+  expect(await screen.findByText(/Finish the original binding in Commission setup due/)).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Complete commission tracking'})).toBeNull();
+  expect(adopted).not.toHaveBeenCalled();
+});
+
 it('invalidates private state when a later search page denies access', async () => {
   h.list.mockResolvedValueOnce({data:[],nextToken:'later'})
     .mockResolvedValueOnce({data:[],errors:[{message:'Access denied',errorType:'Unauthorized'}]});

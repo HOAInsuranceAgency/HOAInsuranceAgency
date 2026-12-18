@@ -193,6 +193,7 @@ it('searches historical policies in filtered pages and follows empty continuatio
     filter: {
       and: [
         { commissionSnapshotId: { attributeExists: false } },
+        { commissionSetupPending: { attributeExists: false } },
         { policyNumber: { contains: 'OLD' } },
       ],
     },

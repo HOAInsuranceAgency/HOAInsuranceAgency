@@ -1254,6 +1254,7 @@ it.each([
 });
 
 function pendingCommissionSetup(){
+  vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX','byAccount');
   h.sources.set('Account:a',{id:'a',name:'Maple Grove'});
   h.sources.set('Policy:pending',{id:'pending',accountId:'a',carrierId:'c',updatedAt:'bound',quoteId:'q',policyNumber:'P-1',effectiveDate:'2026-02-01',expirationDate:'2027-02-01'});
   records.set('ACCOUNT:a',commissionAccount());records.set('CARRIER:c',commissionPolicy().carrierTerms);
@@ -1263,6 +1264,11 @@ function pendingCommissionSetup(){
 }
 it('completes pending setup with original bind provenance and no earnings or payroll release',async()=>{
   const input=pendingCommissionSetup();expect(await handler(request('adoptPolicy',input))).toEqual({ok:true});
+  // Older pending records may have the carrier number only on the CRM policy.
+  expect(h.commit.mock.calls[0][2]).toContainEqual({Put:expect.objectContaining({
+    Item:expect.objectContaining({kind:'POLICY_NUMBER',policyId:'pending'}),
+    ConditionExpression:'attribute_not_exists(id)',
+  })});
   expect(records.get('PENDING_SETUP:pending')).toMatchObject({status:'COMPLETED',completionEvidence:input.evidence});
   expect(records.get('POLICY:pending')).toMatchObject({boundAt:'2026-01-01T16:00:00.000Z',premiumCents:1000000,agencyRateUnits:120000,entries:[],brokerFeeCents:25000,ipfsCollectionRef:'original-collection'});
   expect([...records.keys()].some(key=>/^(EARNING|PAYROLL)/.test(key))).toBe(false);
@@ -1304,6 +1310,105 @@ it('synchronizes from an active Owner policy edit without changing posted entrie
   expect(extras[0].Update.ExpressionAttributeValues).toMatchObject({':old':'rev',':number':input.policyNumber});
   expect(extras[1].Put.ConditionExpression).toBe('attribute_not_exists(id)');
   expect(extras[2].ConditionCheck.Key).toEqual({id:'handoff:p'});
+});
+
+function pendingNumber() {
+  const adopt = pendingCommissionSetup();
+  const pending = records.get('PENDING_SETUP:pending') as Record<string,unknown>;
+  const policy = h.sources.get('Policy:pending')!;
+  Object.assign(pending,{carrierId:'c',quoteId:'q',policyNumber:'P-1'});
+  Object.assign(policy,{commissionSetupPending:true,premium:10000,commissionPct:12});
+  vi.stubEnv('COMMUNICATION_TABLE','communications');
+  return {policy,pending,adopt,edit:{id:'pending',accountId:'a',policyUpdatedAt:'bound',policyNumber:'NEW-2'}};
+}
+
+it('moves the pending number reservation with the CRM and setup revisions, then completes with the corrected number', async () => {
+  const {policy, pending, adopt, edit} = pendingNumber();
+  const result = await handler(request('updatePolicyNumber',edit));
+  expect(result).toMatchObject({ok:true,policyUpdatedAt:expect.any(String)});
+  const [changes,,writes] = h.commit.mock.calls[0];
+  expect(changes).toEqual([{kind:'PENDING_SETUP',previous:pending,value:{...pending,policyNumber:'NEW-2'}}]);
+  expect(records.has('POLICY:pending')).toBe(false);
+  const crmUpdate = writes[0].Update;
+  expect(crmUpdate.ExpressionAttributeValues).toMatchObject({':old':'bound',':number':'NEW-2'});
+  const reserved = writes[1].Put;
+  expect(reserved).toMatchObject({TableName:'private-ledger',Item:{kind:'POLICY_NUMBER',policyId:'pending'},
+    ConditionExpression:'attribute_not_exists(id)'});
+  expect(writes[2].Delete).toMatchObject({TableName:'private-ledger',Key:{kind:'POLICY_NUMBER'},
+    ConditionExpression:'attribute_not_exists(id) OR policyId = :policy',ExpressionAttributeValues:{':policy':'pending'}});
+  expect(writes[2].Delete.Key.id).not.toBe(reserved.Item.id);
+  Object.assign(policy,{policyNumber:'NEW-2',updatedAt:crmUpdate.ExpressionAttributeValues[':at']});
+  records.set('POLICY_NUMBER:'+reserved.Item.id,reserved.Item);
+  const setup = {...adopt,policyUpdatedAt:policy.updatedAt,setupVersions:{pending:2,carrier:1,account:2,plan:1}};
+  expect(await handler(request('adoptPolicy',{...setup,setupVersions:{...setup.setupVersions,pending:1}}))).toMatchObject({ok:false});
+  expect(await handler(request('adoptPolicy',setup))).toMatchObject({ok:true});
+  const completed = h.commit.mock.calls[1][2];
+  expect(completed[0].Update.UpdateExpression).toContain('REMOVE commissionSetupPending');
+  expect(completed).toContainEqual({ConditionCheck:expect.objectContaining({
+    Key:{kind:'POLICY_NUMBER',id:reserved.Item.id},ExpressionAttributeValues:{':policy':'pending'},
+  })});
+  expect(records.get('POLICY:pending')).toMatchObject({policyNumber:'NEW-2',entries:[]});
+  expect(records.get('PENDING_SETUP:pending')).toMatchObject({status:'COMPLETED',policyNumber:'NEW-2'});
+});
+
+it('adds a first pending number without releasing a placeholder as a real reservation', async () => {
+  const {policy,pending,edit} = pendingNumber();
+  policy.policyNumber = '';
+  pending.policyNumber = policy.id;
+  expect(await handler(request('updatePolicyNumber',edit))).toMatchObject({ok:true});
+  const writes = h.commit.mock.calls[0][2];
+  expect(writes[1].Put.Item).toMatchObject({kind:'POLICY_NUMBER',policyId:'pending'});
+  expect(writes).not.toContainEqual(expect.objectContaining({Delete:expect.anything()}));
+});
+
+it('leaves a missing number unreserved and refuses to silently drop an existing claim during setup', async () => {
+  const {policy,pending,adopt} = pendingNumber();
+  policy.policyNumber = '';
+  const setup = {...adopt,policyUpdatedAt:'bound',setupVersions:{pending:1,carrier:1,account:2,plan:1}};
+  expect(await handler(request('adoptPolicy',setup))).toMatchObject({ok:false,error:expect.stringMatching(/original carrier policy number/)});
+  expect(h.commit).not.toHaveBeenCalled();
+  pending.policyNumber = policy.id;
+  expect(await handler(request('adoptPolicy',setup))).toMatchObject({ok:true});
+  expect(h.commit.mock.calls[0][2]).not.toContainEqual(expect.objectContaining({Put:expect.anything()}));
+  expect(records.get('POLICY:pending')).toMatchObject({policyNumber:'pending',entries:[]});
+});
+
+it('checks a changed number on setup completion and cannot claim another policy’s reservation',async()=>{
+  const {policy,adopt,edit} = pendingNumber();
+  policy.policyNumber = edit.policyNumber;
+  const {createHash} = await import('node:crypto');
+  const key = (number:string) => createHash('sha256')
+    .update(JSON.stringify([policy.accountId,policy.carrierId,policy.effectiveDate,number])).digest('hex');
+  const reserved = 'POLICY_NUMBER:' + key(edit.policyNumber);
+  records.set(reserved,{policyId:'other'});
+  const setup = {...adopt,policyUpdatedAt:policy.updatedAt,setupVersions:{pending:1,carrier:1,account:2,plan:1}};
+  expect(await handler(request('adoptPolicy',setup))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
+  records.delete(reserved);
+  expect(await handler(request('adoptPolicy',setup))).toMatchObject({ok:true});
+  const writes = h.commit.mock.calls[0][2];
+  expect(writes[1].Put.Item).toMatchObject({kind:'POLICY_NUMBER',id:key('NEW-2'),policyId:'pending'});
+  expect(writes[2].Delete.Key).toEqual({kind:'POLICY_NUMBER',id:key('P-1')});
+});
+
+it('rejects stale, unauthorized, duplicate or mismatched number changes on a pending policy',async()=>{
+  const {policy,pending,edit} = pendingNumber();
+  for (const role of ['ADMIN','STAFF','PRODUCER'])
+    expect(await handler(request('updatePolicyNumber',edit,role))).toMatchObject({ok:false});
+  for (const patch of [{accountId:'different'},{policyUpdatedAt:'stale'},{policyUpdatedAt:undefined,version:1},
+    {missingOnly:true,version:1,evidence:'Statement'}, {version:0}])
+    expect(await handler(request('updatePolicyNumber',{...edit,...patch}))).toMatchObject({ok:false});
+  for (const patch of [{commissionSetupPending:false},{commissionSnapshotId:'other'},{carrierId:'other'},{quoteId:'other'},
+    {expirationDate:'2028-01-01'}, {effectiveDate:'2026-03-01'}]) {
+    h.sources.set('Policy:pending',{...policy,...patch});
+    expect(await handler(request('updatePolicyNumber',edit))).toMatchObject({ok:false});
+  }
+  h.sources.set('Policy:pending',policy);
+  h.db.mockResolvedValueOnce({Items:[{...policy,id:'other',policyNumber:' New-2 '}]});
+  expect(await handler(request('updatePolicyNumber',edit))).toMatchObject({ok:false});
+  records.set('PENDING_SETUP:pending',{...pending,status:'COMPLETED'});
+  expect(await handler(request('updatePolicyNumber',edit))).toMatchObject({ok:false});
+  expect(h.commit).not.toHaveBeenCalled();
 });
 
 it('rechecks pending setup revisions and rejects a changed agreement, CRM rate or stale policy before adoption',async()=>{

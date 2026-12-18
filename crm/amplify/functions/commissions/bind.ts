@@ -268,7 +268,7 @@ export async function bindPolicy(event: Event, input: Data) {
   const initialFee=brokerFeeCents(quote.brokerFee as number|undefined)>0?await getFee(quoteId):undefined;
   const policy = {
     ...(quote.clientBillingSelected === true ? {clientBillingSelected:true} : {}),
-    ...(!setupPending ? { commissionSnapshotId: policyId } : {}),
+    ...(setupPending ? { commissionSetupPending: true } : { commissionSnapshotId: policyId }),
     ...(redirected ? { carrierBillToAgency: true } : {}),
     ...(ipfsAgreementRef ? { ipfsAmountFinanced: quote.ipfsAmountFinanced, ipfsAgreementRef, ipfsConfirmedAt: at, ipfsConfirmedBy: access.actor } : {}),
     ...(initialFee ?{brokerFeeReportingKey:"BROKER_FEE",brokerFeeCollected:initialFee.collectedCents/100,brokerFeeRefunded:initialFee.refundedCents/100}:{}),

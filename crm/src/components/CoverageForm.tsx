@@ -76,12 +76,12 @@ export default function CoverageForm({
   const error = saveStatus.status.state === "error" ? saveStatus.status.message : "";
   const isPolicy = kind === "policy";
   const [numberState,setNumberState] = useState<'editing'|'saving'>();
-  const canSync = isPolicy && !!linkedNumberEdit &&
-    !!(existing as Policy | null)?.commissionSnapshotId && linkedNumberEdit.policy.id===existing?.id;
+  const asPolicy = existing as Policy | null;
+  const managedNumber = isPolicy && !!(asPolicy?.commissionSnapshotId || asPolicy?.commissionSetupPending);
+  const canSync = managedNumber && !!linkedNumberEdit && linkedNumberEdit.policy.id === existing?.id;
   const numberPending = canSync && !!numberState;
   const policies = useAsyncResource(() => isPolicy ? Promise.resolve([]) : listAllPages(token => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken: token })), [accountId, isPolicy], { initialData: [] , live: true });
   const editing = !!existing;
-  const asPolicy = existing as Policy | null;
 
   const [initialCommission] = useState(() => inputValue(carriers.find(carrier => carrier.id === initialCarrierId)?.standardCommissionPct));
   const defaultedCarrier = useRef(carriers.some(carrier => carrier.id === initialCarrierId) ? initialCarrierId : '');
@@ -251,7 +251,7 @@ export default function CoverageForm({
         const { errors } = await client.models.Policy.update({
           id: existing.id,
           ...shared,
-          ...(!asPolicy?.commissionSnapshotId ? { policyNumber: str(form.policyNumber) } : {}),
+          ...(!managedNumber ? { policyNumber: str(form.policyNumber) } : {}),
           status: form.status as Policy["status"],
           // Nullable on the way back out: a policy bound before this field
           // existed opens with the box empty, and saving other edits must not
@@ -340,10 +340,12 @@ export default function CoverageForm({
         </Field>
         {canSync ? <LinkedPolicyNumber {...linkedNumberEdit} onPending={setNumberState}/> : isPolicy && (
           <Field label="Policy number" id="coverage-policy-number"
-            help={asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href={'/commissions?tab=ledger&policyId='+encodeURIComponent(asPolicy.commissionSnapshotId)}>Commissions</a> to keep policy and payroll records consistent.</>}>
+            help={asPolicy?.commissionSetupPending
+              ? 'An Owner can update this number in Policies while commission setup is pending.'
+              : asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href={'/commissions?tab=ledger&policyId='+encodeURIComponent(asPolicy.commissionSnapshotId)}>Commissions</a> to keep policy and payroll records consistent.</>}>
             {control => <Input {...control}
-              disabled={!!asPolicy?.commissionSnapshotId}
-              value={asPolicy?.commissionSnapshotId ? carrierPolicyNumber(form.policyNumber,existing?.id) : form.policyNumber}
+              disabled={managedNumber}
+              value={managedNumber ? carrierPolicyNumber(form.policyNumber,existing?.id) : form.policyNumber}
               placeholder="Policy number pending"
               onChange={(e) => setF("policyNumber", e.target.value)}
             />}

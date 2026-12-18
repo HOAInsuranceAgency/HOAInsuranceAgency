@@ -4,7 +4,8 @@ import type {CommissionDestination} from '../lib/commissionWorkflow';
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommissionOverview } from "../../../shared/commissions";
-import { commissionPolicy } from "../test/commissionFixtures";
+import { commissionPolicy, line, statement } from "../test/commissionFixtures";
+import { appendEntry } from "../../../shared/commissions";
 import { decemberExample } from "../../scripts/connected-commissions-preview/december-preview";
 const h = vi.hoisted(() => ({
   action: vi.fn(),
@@ -748,6 +749,95 @@ it('keeps unsaved edits when reviewing the column mapping and prevents an overwr
   fireEvent.click(screen.getByRole('button',{name:'Source rows'}));
   expect(screen.getByLabelText('Transaction reference import-0-2')).toHaveValue('manual');
   expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+});
+
+it('saves source edits before the header and keeps both drafts across the new revision', async () => {
+  let current = detail;
+  h.action.mockImplementation(async op => {
+    if (op === 'intakeWorkspace') return { intakes: [current.intake], settlements: [], templates: [] };
+    if (op === 'getStatementIntake') return current;
+    if (op === 'saveIntakeRows') current = {
+      ...current, intake: { ...intake, version: 2 }, rows: [{ ...row, lineRef: 'edited', version: 2 }],
+    };
+    if (op === 'saveStatementIntake') current = {
+      ...current, intake: { ...intake, reference: 'NEW-HEADER', version: 3 },
+    };
+    return { ok: true };
+  });
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit details T1' }));
+  fireEvent.click(screen.getByText('Statement details & control total'));
+  const reference = screen.getByLabelText('Statement reference');
+  const header = screen.getByRole('button', { name: 'Save statement details' });
+  const source = screen.getByLabelText('Transaction reference r1');
+  fireEvent.change(reference, { target: { value: 'NEW-HEADER' } });
+  fireEvent.change(source, { target: { value: 'edited' } });
+  expect(header).toBeDisabled();
+  expect(screen.getByText(/Save the source rows before saving statement details/)).toBeVisible();
+  fireEvent.submit(header.closest('form')!);
+  expect(h.action.mock.calls.some(([op]) => op === 'saveStatementIntake')).toBe(false);
+  expect(source).toBeEnabled();
+  expect(source).toHaveValue('edited');
+  fireEvent.click(screen.getByRole('button', { name: 'Save source rows' }));
+  await waitFor(() => expect(header).toBeEnabled());
+  expect(reference).toHaveValue('NEW-HEADER');
+  fireEvent.click(header);
+  await waitFor(() => expect(h.action).toHaveBeenCalledWith('saveStatementIntake',
+    expect.objectContaining({ version: 2, reference: 'NEW-HEADER' })));
+  expect(await screen.findByRole('heading', { name: 'NEW-HEADER' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit details edited' }));
+  const updated = screen.getByLabelText('Transaction reference r1');
+  expect(updated).toHaveValue('edited');
+  expect(updated).toBeEnabled();
+  expect(screen.queryByText(/Another view changed this statement/)).toBeNull();
+});
+
+it('unlocks details after an equivalent amount edit and pauses row editing during a header save', async () => {
+  let finish!: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  h.action.mockImplementation(async op => op === 'intakeWorkspace'
+    ? { intakes:[intake], settlements:[], templates:[] }
+    : op === 'getStatementIntake' ? detail : op === 'saveStatementIntake' ? saving : {ok:true});
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button', {name:'Open'}));
+  fireEvent.click(await screen.findByRole('button', {name:'Edit details T1'}));
+  fireEvent.click(screen.getByText('Statement details & control total'));
+  const header = screen.getByRole('button', {name:'Save statement details'});
+  const amount = screen.getByLabelText('Agency amount r1');
+  fireEvent.change(amount, {target:{value:'invalid'}});
+  expect(screen.getByText('Check missing or invalid row amounts.')).toBeVisible();
+  expect(header).toBeDisabled();
+  fireEvent.change(amount, {target:{value:'100'}});
+  fireEvent.click(screen.getByRole('button', {name:'Save source rows'}));
+  await waitFor(() => expect(header).toBeEnabled());
+  expect(h.action.mock.calls.some(([op]) => op === 'saveIntakeRows')).toBe(false);
+  fireEvent.click(header);
+  expect(amount).toBeDisabled();
+  await act(async () => { finish(); await saving; });
+  await waitFor(() => expect(amount).toBeEnabled());
+});
+
+it('keeps a receipt between two partial payments available for a later reversal', async () => {
+  const policy = appendEntry(commissionPolicy(), line({lineRef:'ORIGINAL', agencyCents:10000}),
+    { ...statement(), receivedOn:'2026-10-05' }, 'original');
+  const settlements = ['2026-10-03', '2026-10-08'].map((receivedOn, i) => ({
+    id:'payment-'+i, intakeId:intake.id, version:1, reference:'Bank-'+i, totalCents:5000,
+    receivedOn, status:'RECORDED', settlementType:'DEPOSIT', allocations:[], postedRows:[], statementIds:[],
+  }));
+  const reversal = { ...row, transactionType:'REVERSAL', agencyCents:-2000 };
+  h.action.mockImplementation(async op => op === 'intakeWorkspace'
+    ? { intakes:[intake], settlements, templates:[] }
+    : op === 'getStatementIntake' ? { intake, rows:[reversal], settlements } : { ok:true });
+  render(<CommissionIntake data={{...data, policies:[policy]}} refreshLedger={vi.fn()}
+    renderPolicySetup={()=>null} onAccessDenied={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button', { name:'Open' }));
+  fireEvent.click(await screen.findByRole('button', { name:'Edit details T1' }));
+  const original = screen.getByLabelText('Original receipt r1');
+  expect(within(original).getByRole('option', {name:/ORIGINAL.*2026-10-05/})).toHaveValue('original');
+  fireEvent.change(original, {target:{value:'original'}});
+  expect(original).toHaveValue('original');
+  expect(h.action.mock.calls.some(([op]) => op === 'saveIntakeRows')).toBe(false);
 });
 
 it('preserves the open editor through a failed read and refuses to overwrite a newer statement on retry',async()=>{

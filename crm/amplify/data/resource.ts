@@ -913,6 +913,7 @@ const schema = a
       account: a.belongsTo("Account", "accountId"),
       // Who made this write — see the Contact model's note.
       lastWriteBy: a.string(),
+      commissionSetupPending: a.boolean(), // Server-owned until the original binding is fully tracked.
       commissionSnapshotId: a.string(), // Server-owned reference; no compensation details on shared policies.
       quoteId: a.id(),
       quote: a.belongsTo("Quote", "quoteId"),

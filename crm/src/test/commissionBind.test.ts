@@ -610,11 +610,16 @@ it('records a non-earning pending setup once when a normal bind lacks a plan, ra
   const request = {...input(),terms:packageTerms(incomplete),agencyRate:'',allowPendingSetup:true};
   const result = await bindPolicy(event, request);
   expect(result.commissionSetupPending).toBe(true);
+  expect(result.policy).toMatchObject({commissionSetupPending:true});
   expect(result.policy).not.toHaveProperty('commissionSnapshotId');
   const [changes,,guards] = h.commit.mock.calls[0];
   expect(changes).toEqual([{kind:'PENDING_SETUP',value:expect.objectContaining({
-    id:result.policy.id,status:'PENDING',producerId:'producer',entries:[],premiumCents:10000000,
+    id:result.policy.id,status:'PENDING',policyNumber:'POL-1',producerId:'producer',entries:[],premiumCents:10000000,
   })}]);
+  expect(guards).toContainEqual({Put:expect.objectContaining({
+    Item:expect.objectContaining({kind:'POLICY_NUMBER',policyId:result.policy.id}),
+    ConditionExpression:'attribute_not_exists(id)',
+  })});
   expect(changes[0].value.issues).toHaveLength(3);
   expect(guards).toContainEqual({ConditionCheck:expect.objectContaining({
     Key:{kind:'PLAN',id:'producer'},ConditionExpression:'attribute_not_exists(id)',

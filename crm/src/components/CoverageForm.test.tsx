@@ -4,7 +4,7 @@ const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), policies: vi.fn(
 vi.mock("../lib/commissions",()=>({commissionAction:h.sync}));
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Policy: { update: h.update, list: h.policies }, Quote: { create: h.create, update: h.update } } }) }));
 import CoverageForm from "./CoverageForm";
-beforeEach(() => { h.create.mockReset(); h.update.mockReset(); h.policies.mockReset().mockResolvedValue({ data: [] }); });
+beforeEach(() => { h.sync.mockReset(); h.create.mockReset(); h.update.mockReset(); h.policies.mockReset().mockResolvedValue({ data: [] }); });
 
 it('associates quote controls and their explanatory text with the visible field labels', () => {
   const view = render(<CoverageForm kind="quote" accountId="a" carriers={[]} existing={null} onSaved={() => {}} onCancel={() => {}} />);
@@ -249,6 +249,24 @@ it('requires retained revision terms to be reviewed before marking the offer quo
   fireEvent.click(screen.getByLabelText('I reviewed the retained terms against the revised offer.'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'QUOTED', coverageReviewRequired: false }));
+});
+
+it('uses the owner number action during pending setup and never sends the number in a coverage update', async () => {
+  const policy = { id:'p', accountId:'a', policyNumber:'A-01', commissionSetupPending:true, updatedAt:'bound' } as import('../lib/client').Policy;
+  h.update.mockResolvedValue({data:{}});
+  h.sync.mockResolvedValueOnce({ok:true,policyUpdatedAt:'new'});
+  const saved = vi.fn();
+  const form = <CoverageForm kind="policy" accountId="a" carriers={[]} existing={policy} onSaved={vi.fn()} onCancel={vi.fn()} />;
+  const view = render(form);
+  expect(screen.getByLabelText('Policy number')).toBeDisabled();
+  await act(async () => fireEvent.click(screen.getByRole('button', {name:'Save changes'})));
+  expect(h.update.mock.calls[0][0]).not.toHaveProperty('policyNumber');
+  view.rerender(<CoverageForm {...form.props} linkedNumberEdit={{policy,saved,refresh:vi.fn()}} />);
+  fireEvent.change(screen.getByLabelText('Policy number'),{target:{value:'B-02'}});
+  await act(async () => fireEvent.click(screen.getByRole('button',{name:'Save policy number'})));
+  expect(h.sync).toHaveBeenCalledWith('updatePolicyNumber',{id:'p',accountId:'a',policyUpdatedAt:'bound',policyNumber:'B-02'});
+  expect(saved).toHaveBeenCalledWith('B-02','new');
+  expect(h.update).toHaveBeenCalledTimes(1);
 });
 
 it('saves the missing number once from Policies and keeps unrelated coverage edits open through a retry',async()=>{

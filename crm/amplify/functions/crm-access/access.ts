@@ -401,10 +401,14 @@ export class AccountAccess {
       if ((prior?.clientBillingSelected === true || prior?.carrierBillType || usesIpfs(prior)) && Object.hasOwn(input, 'billType') && input.billType !== prior?.billType) throw new Error('Preserve the reviewed carrier billing and HOA collection arrangement.');
       assertBrokerFeeAgencyBilling({...prior,...input} as {brokerFee?:number|null;billType?:string|null});
       if(Object.hasOwn(input,"passThroughCharges")&&((input.passThroughCharges!=null)!==(prior?.passThroughCharges!=null)||JSON.stringify(normalizePassThroughCharges(input.passThroughCharges))!==JSON.stringify(normalizePassThroughCharges(prior?.passThroughCharges)))||Object.hasOwn(input,"clientConditions")&&normalizeClientConditions(input.clientConditions)!==normalizeClientConditions(prior?.clientConditions))throw new Error("Bound policy charges and client conditions are immutable. Record a reviewed adjustment instead.");
-      if (Object.hasOwn(input, "commissionSnapshotId") && input.commissionSnapshotId !== prior?.commissionSnapshotId) throw new Error("Commission provenance is server-owned.");
+      // This check precedes the ordinary write. Even an unchanged value can overwrite
+      // a concurrent number correction or reinstate a flag cleared by setup completion.
+      if (Object.hasOwn(input, "commissionSnapshotId") || Object.hasOwn(input, "commissionSetupPending"))
+        throw new Error("Commission provenance is server-owned.");
       if (prior && ["brokerFee", "accountId", "quoteId", "carrierId", "premium", "commissionPct", "effectiveDate", "expirationDate", "datePolicyBound"].some(f => Object.hasOwn(input, f) && (input[f] ?? null) !== (prior[f] ?? null))) throw new Error("Bound financial terms are immutable. Record a reviewed adjustment instead.");
       if (["brokerFeeReportingKey","brokerFeeCollected","brokerFeeRefunded","brokerFeeCollectedAt"].some(key=>Object.hasOwn(input,key) && input[key]!==prior?.[key])) throw new Error("Actual broker fee receipts are server-owned.");
-      if (prior?.commissionSnapshotId && Object.hasOwn(input, "policyNumber") && (input.policyNumber ?? null) !== (prior.policyNumber ?? null)) throw new Error("The Owner must update tracked policy numbers through Commissions so both records stay in sync.");
+      if ((prior?.commissionSnapshotId || prior?.commissionSetupPending) && Object.hasOwn(input, "policyNumber"))
+        throw new Error("The Owner must save this number separately in Policies so Commissions stays in sync.");
     }
     if (model === "Policy" && operation === "delete") throw new Error("Bound policies retain commission history and cannot be deleted.");
     if (this.admin) return;

@@ -85,7 +85,7 @@ export default function CommissionPolicyLink({
               { or: filters },
             ],
           },
-          selectionSet: ["id","accountId","account.name","policyNumber","effectiveDate","expirationDate","commissionSnapshotId"],
+          selectionSet: ["id","accountId","account.name","policyNumber","effectiveDate","expirationDate","commissionSnapshotId","commissionSetupPending"],
           limit: 100,
           nextToken,
         }), cursor);
@@ -177,6 +177,7 @@ export default function CommissionPolicyLink({
               const tracked = data.policies.find(t=>t.carrierId===carrierId && t.id===(p.commissionSnapshotId || p.id));
               const account = p.account?.name || tracked?.accountName || accounts.get(p.accountId);
               const reason = tracked && p.accountId && tracked.accountId!==p.accountId ? "The linked account differs. Check the policy before matching."
+                : p.commissionSetupPending ? "Finish the original binding in Commission setup due before matching this policy."
                 : p.commissionSnapshotId && !tracked ? "Already linked. Refresh linked policies to load tracking."
                 : knownAccount && p.accountId && p.accountId!==knownAccount ? "Different account. Check the insured on the statement."
                 : term && (p.effectiveDate || tracked?.effectiveDate) && (p.effectiveDate || tracked?.effectiveDate)!==term ? "Different start date. Check the source term before matching."

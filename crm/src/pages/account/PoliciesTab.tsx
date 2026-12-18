@@ -114,7 +114,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
           kind="policy"
           accountId={accountId}
           carriers={carriers}
-          linkedNumberEdit={owner && currentPolicy.commissionSnapshotId ? {
+          linkedNumberEdit={owner && (currentPolicy.commissionSnapshotId || currentPolicy.commissionSetupPending) ? {
             policy: currentPolicy, refresh,
             saved: (policyNumber,updatedAt) => setPolicies(rows=>rows.map(row=>
               row.id===editing.id ? {...row,policyNumber,updatedAt} : row)),
