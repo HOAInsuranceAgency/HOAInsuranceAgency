@@ -265,6 +265,15 @@ describe("SES feedback staging isolation", () => {
     const item = record(body); item.Sns.TopicArn = stagingTopic;
     return item;
   }
+  it("tracks Holly's staging staff login delivery without proposal tags", () => {
+    const event = loginRecord();
+    const body = JSON.parse(event.Sns.Message);
+    body.mail.destination = body.delivery.recipients = ["holly@protectmyhoa.com"];
+    event.Sns.Message = JSON.stringify(body);
+    expect(parseSesRecord(event, stagingTopic, now)).toMatchObject({
+      environment: "staging", mailKind: "login", recipientHashes: [sesHash("holly@protectmyhoa.com")],
+    });
+  });
   it.each(["Send", "Delivery", "DeliveryDelay", "Bounce", "Complaint", "Reject", "Rendering Failure"])("records Ethan's staging login %s feedback on its accepted operation", async type => {
     const { handler, deps, items } = setup(stagingEnv);
     const key = stagingKey.replace("/test/", "/login/");
