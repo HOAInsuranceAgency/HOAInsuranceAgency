@@ -87,6 +87,7 @@ export async function communicationRequest(operation:string,input:Row={}) {
   return baseRequest(operation,input);
 }
 export const getUrl=unavailable;
+export const certificateUploadExists=unavailable;
 export const uploadData=()=>({result:unavailable()});
 export const downloadData=()=>({result:unavailable()});
 export const remove=unavailable;
