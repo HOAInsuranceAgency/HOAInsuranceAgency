@@ -58,6 +58,16 @@ the release. Confirm the selected build commands, public artifact bytes,
 compiled handler behavior and unchanged retained backend; metadata alone is
 insufficient. Never leave a release manifest or fixed release override behind.
 
+The imported-quote browser repair uses `schema: 2` with `profile: "quote-readers"`
+and `reviewedBlobs` instead of `searchBlob`/`testBlob`. This production-only
+profile accepts only the exact quote reader, local error guard, related tests,
+hosting driver and documentation paths listed in the driver. `reviewedBlobs`
+must map every changed path to its reviewed Git blob SHA, with no missing or
+extra paths. It retains the same native source, sole parent, tree, expiry,
+account, monitoring and generated-output checks. The shared decoder changes
+enter the browser bundle; this release does not rebuild or deploy Lambda code,
+rewrite stored records, or include the staging PDF import writer changes.
+
 ## Shared organization and Slack alerts
 
 Keep HOA events in the three `hoainsuranceagency-*` projects, with explicit `staging` and `production` environment labels and environment-specific issue grouping. Preserve the original HOA organization, project keys, events, and fallback alerts while validating replacement deployments.

@@ -217,7 +217,8 @@ export function pendingCommission(
         selected.option.quoteIds.length &&
       selected.option.quoteIds.every((id) => {
         const q = quotes.find((q) => q.id === id);
-        return q && plan.selectedTerms?.[id] === packageTerms(q);
+        try { return q && plan.selectedTerms?.[id] === packageTerms(q); }
+        catch { return false; }
       });
     return {
       cents:

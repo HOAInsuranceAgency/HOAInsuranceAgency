@@ -20,6 +20,15 @@ describe('strict reviewed supplier charges', () => {
     expect(passThroughTotalCents(charges)).toBe(275000); expect(passThroughTotal(charges)).toBe(2750);
     expect(normalizePassThroughCharges(undefined)).toEqual([]); expect(normalizePassThroughCharges(null)).toEqual([]);
   });
+  it('reads two JSON envelopes without changing charge IDs, amounts or financial fingerprints', () => {
+    const wire = JSON.stringify(JSON.stringify(charges));
+    expect(normalizePassThroughCharges(wire)).toEqual(charges);
+    expect(passThroughTotalCents(wire)).toBe(275000);
+    expect(authorizedQuoteTerms({ ...quote, passThroughCharges: wire })).toBe(authorizedQuoteTerms({ ...quote, passThroughCharges: charges }));
+  });
+  it.each([JSON.stringify(JSON.stringify(JSON.stringify(charges))), JSON.stringify(JSON.stringify([{ ...charges[0], amountCents: -1 }])), JSON.stringify(JSON.stringify([charges[0], charges[0]]))])('retains strict charge checks after decoding %s', wire => {
+    expect(() => normalizePassThroughCharges(wire)).toThrow();
+  });
   it.each(['{bad', 'null', '{}', {}, [null], [{ ...charges[0], extra: true }], [charges[0], charges[0]], [{ ...charges[0], id: '../bad' }], [{ ...charges[0], kind: 'BROKER_FEE' }], [{ ...charges[0], amountCents: 0 }], [{ ...charges[0], amountCents: -1 }], [{ ...charges[0], amountCents: 1.5 }], [{ ...charges[0], amountCents: '500' }], [{ ...charges[0], amountCents: Number.MAX_SAFE_INTEGER }], [{ ...charges[0], description: 'x'.repeat(161) }], [{ ...charges[0], description: 'Hidden\namount' }]])('rejects malformed or unsafe recorded charges %j', value => {
     expect(() => normalizePassThroughCharges(value)).toThrow();
   });

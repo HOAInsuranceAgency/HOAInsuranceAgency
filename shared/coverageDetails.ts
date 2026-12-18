@@ -1,3 +1,4 @@
+import { decodeAwsJson } from './apiResponse';
 import { validCalendarDate } from './renewalPolicy';
 
 /** Quoted text is retained verbatim; never infer a limit, inclusion or endorsement. */
@@ -32,7 +33,18 @@ function date(value: unknown) { const result = text(value, 10); if (result && !v
 function list(value: unknown): unknown[] { if (value == null) return []; if (!Array.isArray(value) || value.length > 40) throw new Error('Use up to 40 endorsements or requirements.'); return value; }
 export function normalizeCoverageDetails(value: unknown): CoverageDetails {
   if (value == null || value === '') return emptyCoverageDetails();
-  if (typeof value === 'string') { if (value.length > 60000) throw new Error('Coverage details are too long.'); value = JSON.parse(value); }
+  if (typeof value === 'string') {
+    // Direct database imports can arrive inside a second AWSJSON envelope.
+    // Bound that envelope separately while retaining the original text limit.
+    const wrapped = value.trimStart().startsWith('"');
+    if (value.length > (wrapped ? 120002 : 60000)) throw new Error('Coverage details are too long.');
+    let inner: unknown = value;
+    try { if (wrapped) inner = JSON.parse(value); }
+    catch { throw new Error('Review the coverage details.'); }
+    if (typeof inner === 'string' && inner.length > 60000) throw new Error('Coverage details are too long.');
+    try { value = decodeAwsJson(value); }
+    catch { throw new Error('Review the coverage details.'); }
+  }
   const raw = object(value), terms = raw.terms == null ? {} : object(raw.terms), result = emptyCoverageDetails();
   result.quoteReference = text(raw.quoteReference, 200); result.program = text(raw.program, 200); result.revisionDate = date(raw.revisionDate);
   for (const group of Object.keys(COVERAGE_FIELDS) as CoverageGroup[]) {

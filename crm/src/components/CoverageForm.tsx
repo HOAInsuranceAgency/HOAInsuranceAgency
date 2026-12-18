@@ -1,6 +1,7 @@
 import { LinkedPolicyNumber, type LinkedNumberEdit } from "./LinkedPolicyNumber";
 import { carrierPolicyNumber } from "../lib/commissionPolicySearch";
 import CoverageDetailsEditor from "./CoverageDetailsEditor";
+import { readStoredTerms } from '../lib/quoteDisplay';
 import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
 import { str, inputValue } from "../lib/formCodec";
 import { assertGraphqlErrors } from '../lib/apiResponse';
@@ -50,17 +51,7 @@ const CHARGE_KINDS = [["CARRIER_FEE", "Carrier fee"], ["WHOLESALER_FEE", "Wholes
  */
 
 
-export default function CoverageForm({
-  kind,
-  accountId,
-  carriers,
-  linkedNumberEdit,
-  existing,
-  onSaved,
-  onCancel,
-  initialCarrierId = "",
-  onBusyChange, onDirtyChange, compactHeader=false,
-}: {
+type CoverageFormProps = {
   kind: "quote" | "policy";
   onBusyChange?:(busy:boolean)=>void;onDirtyChange?:(dirty:boolean)=>void;compactHeader?:boolean;
   accountId: string;
@@ -70,7 +61,29 @@ export default function CoverageForm({
   onSaved: (addAnother?: boolean) => void;
   initialCarrierId?: string;
   onCancel: () => void;
-}) {
+};
+
+export default function CoverageForm(props: CoverageFormProps) {
+  const stored = readStoredTerms(props.existing);
+  if (!stored.ok) return <div>
+    <p className="error-text" role="alert">{stored.message} No changes were made.</p>
+    <Button variant="secondary" onClick={props.onCancel}>Cancel</Button>
+  </div>;
+  return <CoverageEditor {...props} stored={stored} />;
+}
+
+function CoverageEditor({
+  stored,
+  kind,
+  accountId,
+  carriers,
+  linkedNumberEdit,
+  existing,
+  onSaved,
+  onCancel,
+  initialCarrierId = "",
+  onBusyChange, onDirtyChange, compactHeader=false,
+}: CoverageFormProps & { stored: Extract<ReturnType<typeof readStoredTerms>, { ok: true }> }) {
   const saveStatus = useSaveStatus({ singleFlight: true });
   const { busy: saving } = saveStatus;
   const error = saveStatus.status.state === "error" ? saveStatus.status.message : "";
@@ -106,9 +119,9 @@ export default function CoverageForm({
     premium: inputValue(existing?.premium),
     commissionPct: editing ? inputValue(existing?.commissionPct) : initialCommission,
     brokerFee: inputValue(existing?.brokerFee ?? 0),
-    passThroughCharges: normalizePassThroughCharges(existing?.passThroughCharges).map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
+    passThroughCharges: stored.charges.map(charge => ({ ...charge, amount: String(charge.amountCents / 100) })),
     clientConditions: existing?.clientConditions ?? "",
-    coverageDetails: normalizeCoverageDetails(existing?.coverageDetails),
+    coverageDetails: stored.coverageDetails,
     coverageReviewRequired: (existing as Quote | null)?.coverageReviewRequired === true,
     perOccDed: inputValue(existing?.perOccurrenceDeductible),
     perUnitDed: inputValue(existing?.perUnitDeductible),
