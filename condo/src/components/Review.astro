@@ -1,0 +1,106 @@
+---
+import { AGENCY, AGENCY_FMT } from "../../../shared/agency";
+import { US_STATE_CATALOG } from "../../../shared/usStates";
+import { boardNeeds, roles } from "../lib/intake";
+import Icon from "./Icon.astro";
+const states = [...US_STATE_CATALOG].sort((a,b) => a.name.localeCompare(b.name));
+---
+<section class="review">
+  <div class="wrap columns">
+    <div class="intro">
+      <div class="kicker">Condo association</div>
+      <h1>Request a master policy review.</h1>
+      <p class="lead">Tell us about your building and upcoming renewal. We’ll help your board compare the master policy with the association’s responsibilities.</p>
+      <a class="textlink" href="/unit-owners/">
+        <span>Insuring an individual unit?</span><Icon name="arrow" />
+      </a>
+      <div class="extra">
+        <h2>What happens next</h2>
+        <p>A member of {AGENCY.name} will follow up to confirm the details and explain how to share documents securely.</p>
+        <p>Prefer to talk? <a href={AGENCY_FMT.phoneHref}>{AGENCY.phone}</a></p>
+      </div>
+    </div>
+    <div class="sheet">
+      <form id="review-form" method="post" data-audience="board" novalidate>
+        <div class="progress"><span id="step-label">Step 1 of 2</span><span>Required unless marked optional</span></div>
+        <div class="rail" aria-hidden="true"></div>
+        <fieldset id="property">
+          <legend tabindex="-1">About the association</legend>
+          <div class="fields">
+            <label class="all">Your role
+              <select required name="role"><option value="">Choose your role</option>{roles.map(role => <option>{role}</option>)}</select>
+            </label>
+            <label class="all">Association or trust name<input name="association" autocomplete="organization" required maxlength="200" /></label>
+            <label class="all">What can we help with?
+              <select required name="need"><option value="">Select your priority</option>{boardNeeds.map(need => <option>{need}</option>)}</select>
+            </label>
+            <label class="all">Building street address<input name="address" autocomplete="address-line1" required maxlength="200"/></label>
+            <label>City or town<input name="city" autocomplete="address-level2" required maxlength="100"/></label>
+            <label>State<select required name="state" autocomplete="address-level1">
+              <option value="">Select state</option>{states.map(s => <option value={s.code}>{s.name}</option>)}
+            </select></label>
+            <label>ZIP code <em>(optional)</em><input name="zip" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}(-[0-9]{4})?" title="Use a five-digit ZIP or ZIP+4" maxlength="10"/></label>
+            <label>Number of units<input name="units" required inputmode="numeric" maxlength="6" pattern="[1-9][0-9]{0,4}|100000" title="Enter a number from 1 to 100,000" /></label>
+          </div>
+          <button type="submit" id="continue" class="btn" disabled>Continue <Icon name="arrow"/></button>
+        </fieldset>
+        <fieldset hidden disabled id="contact">
+          <legend tabindex="-1">How can we reach you?</legend>
+          <div class="fields">
+            <label>First name<input name="first" required maxlength="90" autocomplete="given-name"/></label>
+            <label>Last name<input name="last" required maxlength="90" autocomplete="family-name"/></label>
+            <label class="all">Email<input name="email" required type="email" maxlength="254" autocomplete="email" pattern=".+@.+\..+" title="Enter your full email address"/></label>
+            <label class="all">Phone <em>(optional)</em><input name="phone" type="tel" autocomplete="tel" maxlength="30"/></label>
+            <label class="all">Policy renewal date <em>(optional)</em><input name="expiration" type="date" min="2000-01-01" max="2100-12-31"/></label>
+          </div>
+          <p>By requesting a review, you agree that {AGENCY.name} can contact you about this request. Read our <a href="/privacy/">privacy policy</a> and <a href="/terms/">terms</a>. This request does not bind coverage.</p>
+          <div class="actions"><button type="button" id="back">Back</button><button type="submit" class="btn" id="send">Request my review</button></div>
+        </fieldset>
+        <p role="alert" hidden id="error">We couldn’t confirm your request. Your answers are still here. Please try again or call <a href={AGENCY_FMT.phoneHref}>{AGENCY.phone}</a>.</p>
+        <noscript>Please enable JavaScript or call <a href={AGENCY_FMT.phoneHref}>{AGENCY.phone}</a> to request a review.</noscript>
+      </form>
+      <div id="receipt" tabindex="-1" hidden>
+        <div class="kicker">Request received</div>
+        <h2>Thank you for reaching out.</h2>
+        <p>Our team at {AGENCY.name} has your request. Look for a follow-up from the agency. Please wait for a secure link before sharing documents.</p>
+        <p>Gather your master policy, declaration, bylaws and any renewal proposal you have.</p>
+        <a class="btn" href="/#brief">See a sample brief <Icon name="arrow"/></a>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="../lib/review.ts"></script>
+<style>
+  .review{background:var(--light);padding:clamp(38px,5vw,78px) 0 clamp(56px,7vw,102px)}
+  .columns{display:grid;grid-template-columns: .87fr 1.13fr;align-items:start;gap:clamp(38px,6vw,110px)}
+  .intro{padding:30px 0 0}
+  .intro h1{font-size:clamp(41px,4vw,63px);margin:22px 0}
+  .textlink{margin-top:15px}
+  .extra{margin-top:34px;border-top:1px solid #c3d1df;padding-top:29px}
+  .extra h2{font-size:21px;letter-spacing:-.02em}
+  .extra p,#receipt p{margin-top:12px;color:var(--slate)}
+  .sheet{padding:clamp(24px,3.1vw,48px);border:1px solid var(--line);background:white;border-radius:8px;box-shadow:0 10px 30px #17375e08;min-width:0}
+  .sheet a:not(.btn),.extra a{text-decoration:underline;text-underline-offset:3px;font-weight:600}
+  .progress{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:12px;line-height:1.4;color:var(--slate2)}
+  #step-label{font-weight:600;color:var(--navy);white-space:nowrap}
+  .rail{background:#e6edf3;margin:12px 0 25px;height:4px}
+  .rail::before{content:"";display:block;background:var(--gold);height:100%;width:50%}
+  #review-form[data-step="2"] .rail::before{width:100%}
+  fieldset{border:0;min-width:0}
+  legend,#receipt h2{padding:0;font-size:clamp(23px,2vw,31px);letter-spacing:-.04em;line-height:1.2;font-weight:600;margin-bottom:22px}
+  legend:focus,#receipt:focus{outline:none}
+  .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+  .all{grid-column:1/-1}
+  label{font-size:14px;font-weight:600;min-width:0}
+  em{color:var(--slate2);font-style:normal;font-size:13px;font-weight:400}
+  input,select{display:block;margin-top:5px;width:100%;min-width:0;min-height:46px;border:1px solid #a7bacb;border-radius:4px;background:#fff;font:400 16px/1.3 Inter,sans-serif;color:var(--deep);padding:10px}
+  .sheet .btn,.actions{margin-top:26px}
+  .actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .actions .btn{margin:0}
+  #back{font-weight:600;text-decoration:underline;text-underline-offset:4px}
+  form p{font-size:13px;color:var(--slate);margin-top:20px}
+  #error{color:#a51f28;font-size:15px}
+  #receipt .kicker{margin-bottom:20px}
+  @media(max-width:900px){.columns{grid-template-columns:1fr;max-width:650px;gap:18px}.intro{padding:0}.extra{display:none}.intro h1{margin:14px 0}.intro .lead{font-size:16px}}
+  @media(max-width:530px){.fields{grid-template-columns:minmax(0,1fr)}.sheet{padding:22px 18px}.progress{font-size:11px}.actions .btn{padding-inline:14px}.intro h1{font-size:37px}.columns{width:calc(100% - 32px)}}
+</style>

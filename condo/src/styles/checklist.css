@@ -1,0 +1,204 @@
+/* Interactive preparation checklist. */
+dialog {
+  margin: auto;
+  width: min(545px, calc(100% - 36px));
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: white;
+  color: var(--navy);
+  overflow: auto;
+  max-height: calc(100dvh - 44px);
+  box-shadow: 0 28px 80px #0e233d50;
+}
+dialog::backdrop {
+  background: #081b32a8;
+  backdrop-filter: blur(4px);
+}
+dialog[open] {
+  animation: appear 0.18s ease-out both;
+}
+.dialog-top {
+  padding: 18px 23px;
+  background: #f0f4f8;
+  border-bottom: 1px solid var(--line);
+}
+.dialog-top .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+.dialog-content {
+  padding: 27px 34px 30px;
+}
+.dialog-content h2 {
+  font-size: 29px;
+  line-height: 1.19;
+  letter-spacing: -0.04em;
+  margin-bottom: 14px;
+}
+.dialog-content h2:focus {
+  outline: none;
+}
+.dialog-content p {
+  color: var(--slate);
+  line-height: 1.55;
+  font-size: 14.5px;
+}
+.progress-caption {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate2);
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.progress {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 22px;
+}
+.progress i {
+  height: 3px;
+  flex: 1;
+  background: #e1e6ee;
+  border-radius: 3px;
+}
+.progress i.on {
+  background: var(--navy);
+}
+.choices {
+  border: 0;
+  padding: 5px 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.choices label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 15px 17px;
+  border: 1px solid #cbd5e1;
+  gap: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 5px;
+  font-size: 15px;
+  line-height: 1.4;
+  transition: background-color var(--ease);
+}
+.choices label:has(input:checked) {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 0.5px var(--navy);
+  background: #f4f7fa;
+}
+.choices label:hover {
+  background: #f6f8fb;
+}
+.choices input {
+  margin: 0;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--navy);
+}
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 23px;
+}
+.dialog-foot .btn {
+  min-height: 46px;
+  font-size: 14px;
+  padding: 12px 18px;
+  gap: 11px;
+}
+.dialog-foot .textlink {
+  font-size: 14px;
+}
+.todo {
+  list-style: none;
+  margin-top: 20px;
+  display: grid;
+  gap: 16px;
+}
+.todo label {
+  display: flex;
+  cursor: pointer;
+  gap: 12px;
+  align-items: flex-start;
+  color: var(--slate);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.todo li b {
+  display: block;
+  color: var(--navy);
+}
+.todo input {
+  width: 17px;
+  height: 17px;
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--navy);
+  cursor: pointer;
+}
+
+.dialog-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.checklist-note {
+  margin-top: 22px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--slate2);
+}
+.todo-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 14px;
+}
+.todo-links .textlink {
+  font-size: 14px;
+}
+.dialog-foot {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 485px) {
+  .dialog-content {
+    padding: 20px 22px;
+  }
+  .dialog-content p {
+    font-size: 14px;
+  }
+  .todo {
+    gap: 13px;
+    margin-top: 16px;
+  }
+  .checklist-note {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .dialog-top {
+    padding: 13px 18px;
+  }
+  .dialog-content h2 {
+    font-size: 25px;
+  }
+  .dialog-foot .btn {
+    font-size: 13.5px;
+    padding-inline: 14px;
+  }
+  .choices label {
+    font-size: 14.5px;
+  }
+}

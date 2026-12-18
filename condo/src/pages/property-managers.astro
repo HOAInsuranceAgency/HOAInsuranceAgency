@@ -1,0 +1,77 @@
+---
+import Site from "../layouts/Site.astro";
+import Icon from "../components/Icon.astro";
+const tasks = [
+  [120, "Collect the current file", "Gather the master policy and endorsements, the declaration and bylaws, a current valuation and available loss history."],
+  [90, "Confirm the building details", "Check unit count, updates to major systems and any open repairs. Mark changes since the last submission."],
+  [60, "Prepare the board comparison", "Ask for options side by side. Flag different water deductibles, valuation assumptions, exclusions and conditions that need a decision."],
+  [30, "Schedule the vote", "Circulate the comparison, confirm who can authorize binding and set a date to verify coverage in writing."],
+  [0, "Confirm the renewal", "Check the effective dates and evidence of insurance. Share approved changes with owners and file the board’s decision."],
+] as const;
+---
+<Site title="Condo association renewal calendar for property managers | ProtectMyCondo"
+  description="Build a printable 120-day condo insurance renewal calendar for each association you manage. Plan document collection, proposal review and the board vote.">
+  <section class="wrap calendar">
+    <div>
+      <div class="kicker">For property managers</div>
+      <h1>Plan the next board vote.</h1>
+      <p class="lead">Enter one association’s renewal date to build its 120-day calendar. Print a copy for the trustees, then start the next building’s plan.</p>
+      <div class="tools">
+        <label for="renewal">Master policy renewal date</label>
+        <input id="renewal" type="date" min="2000-01-01" max="2100-12-31"/>
+        <button type="button" class="textlink" id="print" hidden><Icon name="print"/><span>Print this calendar</span></button>
+      </div>
+      <p class="note">Dates are planning suggestions. Check actual carrier deadlines and board requirements. Your selection stays in this page.</p>
+      <a class="btn" href="/master-policy-review/?role=manager">Start an association review <Icon name="arrow" /></a>
+    </div>
+    <ol aria-live="polite">
+      {tasks.map(([days,title,text]) => <li>
+        <div class="timing">{days ? days + " days before" : "Renewal day"} <time data-days={days}></time></div>
+        <h2>{title}</h2><p>{text}</p>
+      </li>)}
+    </ol>
+  </section>
+</Site>
+<script>
+  const date = document.querySelector<HTMLInputElement>("#renewal")!;
+  const print = document.querySelector<HTMLButtonElement>("#print")!;
+  print.hidden = false;
+  print.addEventListener("click", () => window.print());
+  const fmt = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+  function render() {
+    const renewal = date.valueAsNumber;
+    for (const el of document.querySelectorAll<HTMLTimeElement>("time[data-days]")) {
+      const valid = date.validity.valid && Number.isFinite(renewal);
+      const when = renewal - Number(el.dataset.days) * 86400000;
+      el.textContent = valid ? fmt.format(when) : "";
+      if (valid) el.dateTime = new Date(when).toISOString().slice(0,10);
+      else el.removeAttribute("datetime");
+    }
+  }
+  date.addEventListener("input", render);
+  render();
+</script>
+<style>
+  .calendar{display:grid;grid-template-columns:.85fr 1.15fr;gap:clamp(46px,7vw,120px);padding-block:clamp(48px,6vw,92px)}
+  h1{margin:22px 0}
+  h2{font-size:clamp(23px,2vw,29px);margin:8px 0}
+  .tools{margin-top:30px;border-top:1px solid var(--line);padding-top:24px}
+  label{display:block;font-size:15px;font-weight:600}
+  input{font:inherit;color:inherit;border:1px solid #a0b5cc;padding:10px 12px;border-radius:5px;margin:9px 16px 10px 0;max-width:100%;background:white}
+  p{color:var(--slate);line-height:1.6}
+  .note{font-size:14px;max-width:46ch;margin:6px 0 24px}
+  ol{list-style:none}
+  li{padding:24px 0;border-top:1px solid var(--line);break-inside:avoid}
+  li:first-child{border-top:3px solid var(--gold)}
+  .timing{display:flex;justify-content:space-between;font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--slate)}
+  time{color:var(--navy)}
+  @media(max-width:840px){.calendar{grid-template-columns:1fr}}
+  @media print {
+    :global(header),:global(footer),:global(.pmc-utility),.tools,.btn,.lead{display:none}
+    .calendar{display:block;width:100%;padding:0}
+    h1{font-size:30px;margin:10px 0}
+    h2{font-size:17px}
+    .note,p{font-size:12px;max-width:none}
+    li{padding:10px 0}
+  }
+</style>

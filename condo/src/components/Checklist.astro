@@ -1,0 +1,129 @@
+---
+import Icon from "./Icon.astro";
+import { AGENCY } from "../../../shared/agency";
+
+// Each selected answer contributes one preparation item. The browser never
+// needs a CRM identifier or a contact detail to build either checklist.
+interface Question {
+  prompt: string;
+  answers: [label: string, task: string, detail: string][];
+}
+interface Flow {
+  id: "board" | "owner";
+  title: string;
+  result: string;
+  summary: string;
+  reviewLink: string;
+  reviewLabel: string;
+  questions: Question[];
+}
+const flows: Flow[] = [
+  {
+    id: "board",
+    title: "Master policy checklist",
+    result: "Your board checklist",
+    summary: "Use these three items to prepare for the board’s conversation with an insurance agent.",
+    reviewLink: "/master-policy-review/",
+    reviewLabel: "Start a policy review",
+    questions: [
+      {
+        prompt: "What’s your role?",
+        answers: [
+          ["Board member or trustee", "Set the agenda", "Collect your declaration, bylaws and current policy with all endorsements. Bring one question the board wants answered before it votes."],
+          ["Property manager", "Prepare a file for each association", "Pair each policy and its endorsements with the correct declaration and bylaws. Note the board contact and the date of its next meeting."],
+        ],
+      },
+      {
+        prompt: "When does the master policy renew?",
+        answers: [
+          ["Within 30 days", "Confirm deadlines now", "Find the decision date on the renewal notice and ask the agent which items are outstanding. Confirm when the board can meet."],
+          ["In 31 to 90 days", "Plan the renewal meeting", "Request recent loss runs and the building valuation. Allow time to compare the current and proposed terms before the vote."],
+          ["More than 90 days from now", "Get ahead of the review", "Check the latest valuation and list any recent building improvements. Set a date to request renewal terms."],
+          ["I’m not sure yet", "Find the expiration date", "Locate the policy period on the declarations page. Ask the agent about any earlier deadlines for the renewal decision."],
+        ],
+      },
+      {
+        prompt: "What should the board review first?",
+        answers: [
+          ["Water damage and deductibles", "Test a water-loss example", "Compare per-unit and per-event deductibles. Ask how a leak affecting several units would be treated and how the board can fund its share."],
+          ["Where unit coverage begins", "Check the unit boundary", "Compare the declaration with the policy language for original fixtures and owner upgrades. Ask the agent to explain any difference in writing."],
+          ["A proposed renewal change", "Prepare an owner update", "List changes to limits and deductibles in the proposal. Confirm the effective date and what owners should ask their own agents."],
+        ],
+      },
+    ],
+  },
+  {
+    id: "owner",
+    title: "Unit owner checklist",
+    result: "Your HO-6 checklist",
+    summary: "Bring these items to your conversation with a licensed insurance agent.",
+    reviewLink: "/unit-owners/",
+    reviewLabel: "Start my HO-6 review",
+    questions: [
+      {
+        prompt: "What would you like to check?",
+        answers: [
+          ["Buying insurance for a new condo", "Bring your closing requirements", "Gather any lender instructions and the expected closing date. Ask which parts of the unit you are responsible for insuring."],
+          ["Reviewing my current HO-6", "Compare the two policies", "Bring your HO-6 declarations and endorsements. Ask the agent to identify any gap between unit coverage and the association’s policy."],
+          ["Renovations and interior finishes", "Record the improvements", "Collect receipts and photos for upgraded finishes. Ask how the master policy and your HO-6 would each treat original and upgraded items."],
+          ["Loss assessments and deductibles", "Ask about assessment limits", "Find the master deductible and your HO-6 loss assessment wording. Ask about special limits, covered causes and exclusions for deductible assessments."],
+        ],
+      },
+      {
+        prompt: "Do you have the master policy?",
+        answers: [
+          ["Yes, including the endorsements", "Mark the key sections", "Flag the definition of building property, the deductible schedule and any changes made by endorsements."],
+          ["I only have a summary or certificate", "Request the full wording", "Ask the manager for the current master policy and endorsements. A certificate alone may omit the wording you need to compare."],
+          ["I need to request a copy", "Contact the association", "Request the declaration and the current master policy with endorsements from the board or property manager."],
+        ],
+      },
+    ],
+  },
+];
+---
+{flows.map(({ id, title, result, summary, questions, reviewLink, reviewLabel }) => (
+  <dialog class="checklist" id={`checklist-${id}`} aria-label={title}>
+    <div class="dialog-top row">
+      <span class="eyebrow">{title}</span>
+      <button type="button" class="icon-btn" data-close aria-label="Close checklist"><Icon name="close" /></button>
+    </div>
+    <div class="dialog-content">
+      {questions.map(({ prompt, answers }, step) => (
+        <div data-question hidden={step > 0}>
+          <div class="progress-caption">Question {step + 1} of {questions.length}</div>
+          <div class="progress" aria-hidden="true">
+            {questions.map((_, i) => <i class:list={{ on: i <= step }} />)}
+          </div>
+          <h2 tabindex="-1" id={`${id}-question-${step}`}>{prompt}</h2>
+          <fieldset class="choices" aria-labelledby={`${id}-question-${step}`}>
+            {answers.map(([label, task, detail]) => (
+              <label>
+                <input type="radio" name={`${id}-choice-${step}`} data-task={task} data-detail={detail} autocomplete="off" />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        </div>
+      ))}
+      <div data-result hidden>
+        <h2 tabindex="-1">{result}</h2>
+        <p>{summary}</p>
+        <ul class="todo"></ul>
+        <div class="todo-links">
+          <button type="button" class="textlink" data-print><Icon name="print" /><span>Print checklist</span></button>
+          <button type="button" class="textlink" data-edit><span>Edit answers</span></button>
+        </div>
+        <div class="dialog-foot">
+          <a class="btn" href={reviewLink}>{reviewLabel} <Icon name="arrow" /></a>
+        </div>
+        <div class="print-agency">{AGENCY.name} · ProtectMyCondo.com · {AGENCY.phone}</div>
+      </div>
+      <div class="dialog-foot" data-controls>
+        <button type="button" class="textlink" data-back><span>Cancel</span></button>
+        <button type="button" class="btn" data-next disabled><span>Continue</span><Icon name="arrow" /></button>
+      </div>
+      <div class="checklist-note">Your choices stay in this window until you close it. Requesting a review is a separate step.</div>
+    </div>
+  </dialog>
+))}
+<script src="../scripts/checklist.ts"></script>

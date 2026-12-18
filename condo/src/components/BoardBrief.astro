@@ -1,0 +1,96 @@
+---
+import Icon from "./Icon.astro";
+import { AGENCY } from "../../../shared/agency";
+
+const examples = [
+  {
+    id: "water",
+    label: "A leak affects three units",
+    title: "One deductible or three?",
+    situation: "Imagine one pipe breaks and damages three units. Assume a covered loss with a $10,000 water deductible and enough damage in each unit to exceed it.",
+    comparison: [
+      ["$10,000", "If applied once per event"],
+      ["$30,000", "If applied to each of 3 units"],
+    ],
+    board: "Read the water endorsement for how the deductible applies. Check the declaration and applicable law before allocating any cost to owners.",
+    owners: "We’re confirming how the deductible applies. Please ask your agent how your HO-6 addresses interior damage and any assessment.",
+  },
+  {
+    id: "kitchen",
+    label: "An owner upgrades a kitchen",
+    title: "Who insures the new cabinets?",
+    situation: "Imagine a unit owner replaces the original kitchen cabinets with custom millwork. The declaration and the policy may describe those cabinets differently.",
+    comparison: [
+      ["Original", "Check the building definition"],
+      ["Upgraded", "Check the improvements clause"],
+    ],
+    board: "Compare the declaration with the master policy’s wording on fixtures and improvements. Ask the insurer to confirm how it would treat upgrades.",
+    owners: "Please keep receipts for renovations. Ask your HO-6 agent how your policy would value the work and whether your current limits reflect it.",
+  },
+  {
+    id: "renewal",
+    label: "The deductible changes",
+    title: "What changes at renewal?",
+    situation: "Imagine a renewal proposal raises the water deductible from $5,000 to $15,000 per occurrence. Assume other terms stay the same.",
+    comparison: [
+      ["$5,000", "Current deductible"],
+      ["$15,000", "Proposed deductible"],
+    ],
+    board: "Review how the association would fund the extra $10,000 on a qualifying loss. Confirm who can bear that cost and whether owners need formal notice.",
+    owners: "The proposed water deductible is higher. We’re reviewing our funding options. Ask your agent whether your policy has a separate limit for assessments tied to a master deductible.",
+  },
+];
+---
+<section class="dark brief" id="brief" aria-labelledby="brief-title">
+  <div class="wrap split">
+    <div class="brief-copy">
+      <div class="kicker">The board brief</div>
+      <h2 id="brief-title">One page for your next meeting.</h2>
+      <p class="lead">
+        See how the brief turns policy wording into questions for the board and a message for owners.
+      </p>
+      <div class="examples" role="group" aria-label="Choose a sample situation" hidden>
+        {examples.map(({ id, label }, index) => (
+          <button
+            class="choice"
+            type="button"
+            aria-controls="brief-examples"
+            aria-pressed={index === 0}
+            data-sample={id}
+          >
+            <span class="num" aria-hidden="true">0{index + 1}</span>
+            {label}
+            <Icon name="arrow" />
+          </button>
+        ))}
+      </div>
+      <button type="button" class="textlink printlink" id="print-brief" hidden>
+        <Icon name="print" /><span>Print this example</span>
+      </button>
+    </div>
+    <div id="brief-examples" aria-live="polite" aria-atomic="true">
+      {examples.map(({ id, title, situation, comparison, board, owners }, index) => (
+        <article class="paper" data-brief={id} hidden={index !== 0}>
+          <div class="paper-head row">
+            <span class="eyebrow">Sample board brief</span><span>Illustrative only</span>
+          </div>
+          <h3>{title}</h3>
+          <p>{situation}</p>
+          <div class="metrics">
+            {comparison.map(([term, description]) => (
+              <div class="metric"><b>{term}</b><small>{description}</small></div>
+            ))}
+          </div>
+          <div class="detail"><b>What the board should check</b><p>{board}</p></div>
+          <div class="detail"><b>What to tell owners</b><p>“{owners}”</p></div>
+          <p class="note">
+            Fictional example. Actual responsibilities depend on the governing documents,
+            applicable law, policy terms and facts of a loss.
+          </p>
+          <p class="print-credit">{AGENCY.name} · ProtectMyCondo.com · {AGENCY.phone}</p>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>
+<script src="../scripts/brief.ts"></script>
