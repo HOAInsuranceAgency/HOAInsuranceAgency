@@ -92,6 +92,12 @@ const STATE_OPTIONS: Option[] = [...ALL_STATES]
   .sort((a, b) => a.name.localeCompare(b.name))
   .map((s) => ({ value: s.abbr, label: s.name }));
 
+export const PROPERTY_KIND_OPTIONS: Option[] = [
+  { value: "condominium", label: "Condominium association" },
+  { value: "other", label: "Other HOA / common areas only" },
+  { value: "unknown", label: "Not sure" },
+];
+
 export const STEPS: Record<string, Step> = {
   welcome: {
     type: "splash",
@@ -116,7 +122,7 @@ export const STEPS: Record<string, Step> = {
   assocBoard: {
     type: "group",
     question: "What's the association called?",
-    sub: "Use the name on the policy. Add building details if you have them; you can leave those blank.",
+    sub: "Use the name on the policy and select a property type. Square footage and replacement cost are optional.",
     fields: [
       {
         kind: "text",
@@ -132,8 +138,8 @@ export const STEPS: Record<string, Step> = {
         inputType: "number",
         half: true,
       },
-      { kind: "select", field: "propertyKind", label: "Property type", optional: true, half: true,
-        options: [{ value: "condominium", label: "Condominium association" }, { value: "other", label: "Other HOA / common areas only" }, { value: "unknown", label: "Not sure" }] },
+      { kind: "select", field: "propertyKind", label: "Property type", half: true,
+        placeholder: "Select a property type", options: PROPERTY_KIND_OPTIONS },
       { kind: "text", field: "grossSquareFeet", label: "Gross building area (sq ft)", half: true,
         placeholder: "e.g. 25,000", help: "Include common areas and garages; exclude basements.", optional: true, inputType: "number", validation: "area" },
       { kind: "text", field: "replacementValue", label: "Building replacement cost ($)", half: true,
