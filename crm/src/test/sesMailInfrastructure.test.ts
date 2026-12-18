@@ -73,7 +73,7 @@ describe("SES-only transactional mail infrastructure", () => {
       expect(JSON.stringify(existing.Resources[functionRole].Properties.ManagedPolicyArns)).toContain("TransactionalMailSendPermissions");
       const ss = attachedSendStatements(existing, permissions, name);
       const proposal = name === "communications" || name === "proposalClient";
-      const allowedRecipients = name === "magicLinkVerify" ? ["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com"]
+      const allowedRecipients = name === "magicLinkVerify" ? ["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com", "holly@protectmyhoa.com"]
         : proposal ? ["jake@getgim.com", "ethanroden@getgim.com", "holly@protectmyhoa.com"] : ["jake@getgim.com"];
       const vars = mailFunction(existing, name).Properties.Environment.Variables;
       expect(vars.HOA_STAGING_PROPOSAL_MAIL).toBe(branch === "staging" && proposal ? name : undefined);
@@ -101,7 +101,7 @@ describe("SES-only transactional mail infrastructure", () => {
       const proposal = name === "communications" || name === "proposalClient";
       expect(serialized.includes("brian@protectmyhoa.com")).toBe(name === "magicLinkVerify");
       expect(serialized.includes("ethanroden@getgim.com")).toBe(proposal || name === "magicLinkVerify");
-      expect(serialized.includes("holly@protectmyhoa.com")).toBe(proposal);
+      expect(serialized.includes("holly@protectmyhoa.com")).toBe(proposal || name === "magicLinkVerify");
       if (proposal) expect(mailFunction(existing, name).Properties.Environment.Variables.HOA_MIGRATION_WORKERS_ENABLED).toBe("false");
     }
   });

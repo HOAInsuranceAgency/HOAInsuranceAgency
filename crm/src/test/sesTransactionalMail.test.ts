@@ -96,12 +96,10 @@ describe("staging proposal mail", () => {
     expect(h.database.send).not.toHaveBeenCalled();
     expect(h.sesMock).not.toHaveBeenCalled();
   });
-  it("does not change staff login or team invites", async () => {
+  it("keeps team invitations blocked outside the proposal sender scope", async () => {
     const h = harness();
     vi.stubEnv("HOA_STAGING_PROPOSAL_MAIL", undefined);
-    for (const kind of ["invite", "login"] as const) {
-      await expect(new TransactionalMailClient(kind, h.deps).send(command("holly@protectmyhoa.com"))).rejects.toThrow("Staging");
-    }
+    await expect(new TransactionalMailClient("invite", h.deps).send(command("holly@protectmyhoa.com"))).rejects.toThrow("Staging");
     expect(h.sesMock).not.toHaveBeenCalled();
   });
 });
@@ -112,14 +110,14 @@ describe("reviewed staging login recipients", () => {
     vi.stubEnv("HOA_SES_CONFIGURATION_SET", "hoa-transactional-staging");
     vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "amplify-d1nuh9rw1hcuxo-st-magiclinkverify");
   });
-  it.each(["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com"])("delivers one tracked sign-in link to %s", async recipient => {
+  it.each(["jake@getgim.com", "ethanroden@getgim.com", "brian@protectmyhoa.com", "holly@protectmyhoa.com"])("delivers one tracked sign-in link to %s", async recipient => {
     const h = harness();
     await expect(new TransactionalMailClient("login", h.deps).send(command(recipient))).resolves.toEqual({ MessageId: "ses-receipt-12345" });
     expect(h.sesMock).toHaveBeenCalledOnce();
     expect(h.sesMock.mock.calls[0][0].input.Destination).toEqual({ ToAddresses: [recipient] });
     expect([...h.rows.values()].find(row => row.kind === "OPERATION")).toMatchObject({ environment: "staging", mailKind: "login", state: "ACCEPTED" });
   });
-  it.each(["ethanroden@getgim.com", "brian@protectmyhoa.com"].flatMap(recipient =>
+  it.each(["ethanroden@getgim.com", "brian@protectmyhoa.com", "holly@protectmyhoa.com"].flatMap(recipient =>
     (["invite", "invoice", "report", "accounting", "test"] as const).map(kind => ({ recipient, kind }))
   ))("does not extend $recipient's login exception to $kind", async ({ recipient, kind }) => {
     const h = harness();
@@ -136,6 +134,7 @@ describe("reviewed staging login recipients", () => {
     { ToAddresses: ["ethanroden@getgim.com", "jake@getgim.com"] },
     { ToAddresses: ["ethanroden@getgim.com"], CcAddresses: ["jake@getgim.com"] },
     { ToAddresses: ["ethanroden@getgim.com"], BccAddresses: ["jake@getgim.com"] },
+    { ToAddresses: ["holly@protectmyhoa.com"], BccAddresses: ["ethanroden@getgim.com"] },
     { ToAddresses: ["brian@protectmyhoa.com", "ethanroden@getgim.com"] },
     { ToAddresses: ["brian@protectmyhoa.com"], CcAddresses: ["jake@getgim.com"] },
     { ToAddresses: ["brian@protectmyhoa.com"], BccAddresses: ["ethanroden@getgim.com"] },

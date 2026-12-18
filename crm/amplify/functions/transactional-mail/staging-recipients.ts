@@ -1,6 +1,6 @@
 // Explicitly reviewed staging recipients. Login access does not authorize business mail.
 export const STAGING_BUSINESS_RECIPIENTS = ["jake@getgim.com"];
-export const STAGING_LOGIN_RECIPIENTS = [...STAGING_BUSINESS_RECIPIENTS, "ethanroden@getgim.com", "brian@protectmyhoa.com"];
+export const STAGING_LOGIN_RECIPIENTS = [...STAGING_BUSINESS_RECIPIENTS, "ethanroden@getgim.com", "brian@protectmyhoa.com", "holly@protectmyhoa.com"];
 export const STAGING_PROPOSAL_RECIPIENTS = [...STAGING_BUSINESS_RECIPIENTS, "ethanroden@getgim.com", "holly@protectmyhoa.com"];
 
 // Proposal invitations and signed copies share "invite" with team administration.
