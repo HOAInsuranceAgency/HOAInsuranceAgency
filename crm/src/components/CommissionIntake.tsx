@@ -3,6 +3,7 @@ import { planStatementReview, summaryReason, suggestPortions } from '../lib/comm
 import { CommissionNumberProposal } from './CommissionNumberProposal';
 import { type NumberTarget, canProposeNumber, formattedPolicy, originalOptions, suggestedTerm } from '../../../shared/commissionLinking';
 import { accountKey, transactionReferences, travelersEvidence } from "../../../shared/commissionSource";
+import { ownerWrittenReason } from "../../../shared/commissionIntake";
 import { CommissionTermWriter } from './CommissionTermWriter';
 import { CommissionAgreementSummary, RowEligibilityImpact } from './CommissionEligibility';
 import { rowDecisionKey } from "../../../shared/commissionRun";
@@ -44,7 +45,7 @@ import { sum,type CommissionOverview } from "../../../shared/commissions";
 import { isAuthorizationError } from "../../../shared/authorizationError";
 import { useEditProtection,useCommissionUnsavedChanges as useUnsavedChanges } from "../lib/commissionEditProtection";
 import { commissionWorkflowAction as commissionAction } from "../lib/commissions";
-import { displayCommissionAmount,importColumnLabels,suggestImportMapping,suggestImportTable,prepareSavedStatementFormat } from '../lib/commissionSourceGuidance';
+import { displayCommissionAmount,importColumnLabels,suggestImportMapping,suggestImportTable,prepareSavedStatementFormat,statementReferenceProposal } from '../lib/commissionSourceGuidance';
 import { readCommissionWorkbook } from "../lib/commissionWorkbook";
 import { CommissionBadge,useCommissionPreference,useCommissionWorkflow } from '../lib/commissionWorkflow';
 import { useAsyncResource } from "../lib/useAsyncResource";
@@ -398,6 +399,12 @@ export default function CommissionIntake({
         >
           Refresh inbox
         </Button>
+        {(!!search || !['active','all'].includes(filter)) && <div className="intake-filter-status">
+          <span role="status">Showing {items.length} of {queue.length} loaded statements</span>
+          <Button type="button" variant="link" onClick={()=>requestLeave(()=>{
+            setQuery(''); setFilter(includeHistory?'all':'active'); setHistoryPages([undefined]);
+          })}>Clear filters</Button>
+        </div>}
       </div>
       {groupResult && <p role="status" className="intake-completion-note">{groupResult}</p>}
       {!!candidates.length && !adding && <details className="intake-review-summary">
@@ -535,11 +542,13 @@ function IntakeDetail({
   const [differentPayment,setDifferentPayment]=useState(false);
   const [focusStep, setFocusStep] = useState(false);
   const [editingRows,setEditingRows] = useState(false);
+  const [draftCents,setDraftCents] = useState<number|null>();
   const statementError = resource.error || resource.refreshError;
   const currentVersion=detail?.intake.version;
-  const updateRowState = useCallback((dirty:boolean) => {
+  const updateRowState = useCallback((dirty:boolean, cents:number|null) => {
     editVersion.current = dirty ? currentVersion : undefined;
     setEditingRows(dirty);
+    setDraftCents(dirty ? cents : undefined);
   },[currentVersion]);
   const nextStep = detail ? statementStep(detail.intake, detail.settlements) : 0;
   const activeStep = chosenStep === null ? nextStep : chosenStep;
@@ -693,7 +702,7 @@ function IntakeDetail({
           </div> : paid ? null : <><CommissionJourney nextStep={nextStep} activeStep={activeStep} choose={chooseStep} />
           <StatementSummary detail={detail} data={data} choose={chooseStep} /></>}
           {nextStep < 2 && settlements.some(s => s.status === "RECORDED" || s.status === "POSTING") && <p role="status" className="commission-notice">Payment recorded. Complete the source review before allocating or posting this settlement.</p>}
-          {nextStep>=2 && !correcting && <div className="intake-completion-note" role="status">
+          {nextStep>=2 && !correcting && !editingRows && <div className="intake-completion-note" role="status">
             <strong>Source review complete</strong>
             <span>{statementRowCounts(rows)} · {money(intake.rowTotalCents)} reconciled. {completionText}</span>
           </div>}
@@ -708,6 +717,7 @@ function IntakeDetail({
               JSON.stringify([intake.totalCents,intake.statementDate,intake.statementPeriod,intake.reference])
             }
             printed={printed}
+            draftCents={draftCents}
             intake={intake}
             refresh={reload}
             onError={onError}
@@ -875,12 +885,14 @@ function IntakeDetail({
 }
 function HeaderEditor({
   printed,
+  draftCents,
   intake,
   refresh,
   onError,
 }: {
   intake: StatementIntake;
   printed?: StatementDetails;
+  draftCents?: number|null;
   refresh: () => Promise<void>;
   onError: (e: unknown) => void;
 }) {
@@ -901,12 +913,13 @@ function HeaderEditor({
     JSON.stringify([total,date,period,reference]) !== initial.current,
     { busy: task.busy },
   );
+  const currentRows = draftCents===undefined ? intake.rowTotalCents : draftCents;
   const difference =
-    total === ""
+    total === "" || currentRows===null
       ? undefined
       : (() => {
           try {
-            return importedMoney(total) - intake.rowTotalCents;
+            return importedMoney(total) - currentRows;
           } catch {
             return undefined;
           }
@@ -958,10 +971,10 @@ function HeaderEditor({
             set={setDate}
           />
           <div className="field">
-            <span>Imported / entered rows</span>
-            <strong>{money(intake.rowTotalCents)}</strong>
+            <span>{draftCents===undefined?'Imported / entered rows':'Current rows · unsaved'}</span>
+            <strong>{currentRows===null?'Check amounts':money(currentRows)}</strong>
             <span className={intake.rowCount && difference ? "error-text small" : "small muted"}>
-              {!intake.rowCount ? "Import the source rows to compare them with this total." : difference === undefined
+              {currentRows===null ? "Check missing or invalid row amounts." : !intake.rowCount && draftCents===undefined ? "Import the source rows to compare them with this total." : difference === undefined
                 ? "Enter the source total before posting."
                 : difference
                   ? money(difference) + " difference to resolve"
@@ -1046,6 +1059,7 @@ function IntakeImport({
     [header, setHeader] = useState(0),
     [mapping, setMapping] = useState(emptyImportMapping),
     [splitInvoices, setSplitInvoices] = useState(false),
+    [acceptedReferences,setAcceptedReferences] = useState(''),
     [reviewed, setReviewed] = useState(false),
     [text, setText] = useState(""),
     [processing, setProcessing] = useState(false),
@@ -1078,6 +1092,12 @@ function IntakeImport({
   const useInvoiceLines = splitInvoices && invoiceRows.length > 0;
   if (useInvoiceLines) preview = preview.map(row => row.sourceDetails?.invoiceLine
     ? {...row, lineRef: row.sourceDetails.invoiceLine} : row);
+  const proposal = table && !rows.length && !editingRows && !invoiceRows.length
+    ? statementReferenceProposal(table[0],mapping,text,preview,intake.carrierName) : undefined;
+  const proposalKey = proposal && JSON.stringify([sheet,header,mapping,...proposal.suggestions]);
+  const applyReferences = !!proposal && acceptedReferences===proposalKey;
+  if(applyReferences) preview=preview.map(row=>proposal.suggestions.has(row.id)
+    ? {...row,lineRef:proposal.suggestions.get(row.id)!} : row);
   const duplicates = repeatedReferences(preview);
   const duplicateKeys = new Set(duplicates.map(([key])=>key));
   const typeDifferences = new Map(preview.map(row => [row.id, businessTypeConflict(row,data.policies.find(p=>p.id===row.policyId))]));
@@ -1085,7 +1105,10 @@ function IntakeImport({
     transactionReferences(r).some(ref=>duplicateKeys.has(ref.toLowerCase()))).length;
   const mappedTotal = sum(preview.map(r=>r.agencyCents ?? 0));
   const individualReferences = mapping.reference === INDIVIDUAL_REFERENCE;
-  const canSaveFormat = !individualReferences && !duplicates.length && !useInvoiceLines && !preview.some(r=>!r.summaryLabel&&!r.lineRef);
+  const referenceHeading = table?.[0]?.[mapping.reference]?.trim().toLowerCase().replace(/\s+/g,' ');
+  const accountReference = referenceHeading === 'account number';
+  const describedInvoice = referenceHeading === 'invoice no. & description';
+  const canSaveFormat = !accountReference && !describedInvoice && !proposal && !individualReferences && !duplicates.length && !useInvoiceLines && !preview.some(r=>!r.summaryLabel&&!r.lineRef);
   const template=matchingLayout(templates,intake.carrierId,table?.[0]);
   const changedLayout=!!templates.length && !!table && !template;
   const hasSourceDates = preview.some(r=>r.sourceDetails?.invoiceDate || r.sourceDetails?.paymentDate);
@@ -1127,6 +1150,7 @@ function IntakeImport({
     const index = requestedSheet ?? suggested?.sheet ?? 0;
     const head = requestedHeader ?? suggested?.header ?? 0;
     setTables(next);
+    setAcceptedReferences('');
     setSplitInvoices(false);
     setSheet(index);
     setHeader(head);
@@ -1219,7 +1243,7 @@ function IntakeImport({
       <section className="intake-import-guide" aria-label="Source import instructions">
         <h3>{rows.length ? "Source import options" : "Next: check columns, then import"}</h3>
         <ol>
-          <li><strong>Check the column choices.</strong> {template ? "The saved carrier format is selected." : "Recognizable headings are suggested automatically. A worksheet and header are selected when only one matches the required columns."} Correct any missing or incorrect choice.</li>
+          <li><strong>Check the column choices.</strong> {template && individualReferences ? "The saved format does not supply a usable transaction ID. Review each reference below." : template ? "Check the saved carrier format against this statement." : "Recognizable headings are suggested automatically. A worksheet and header are selected when only one matches the required columns."} Correct any missing or incorrect choice.</li>
           <li><strong>Compare the preview with the original.</strong> Check policy numbers, references, amounts, dates and transaction types.</li>
           <li><strong>Prepare rows for review.</strong> Confirm the preview after checking the original. If correcting references, apply only those changes.</li>
         </ol>
@@ -1318,6 +1342,7 @@ function IntakeImport({
                   value={mapping[key]}
                   onChange={(e) => {
                     setMapping({ ...mapping, [key]: Number(e.target.value) });
+                    setAcceptedReferences('');
                     setSplitInvoices(false);
                     setReviewed(false);
                   }}
@@ -1339,7 +1364,20 @@ function IntakeImport({
             ))}
           </div>
           {issue && <p className="commission-notice" role="alert">{issue}</p>}
-          {individualReferences && <p className="commission-notice">These rows will stay pending. Supply and verify each transaction reference in row details before confirming eligibility.</p>}
+          {accountReference && <p className="commission-notice" role="status">An account number can repeat across statements. Verify it identifies this transaction or choose individual references. This mapping will apply to this file only.</p>}
+          {describedInvoice && !proposal && <p className="commission-notice" role="status">This column combines invoice numbers with descriptions. Check each invoice number in row details. Only use a policy effective date if the statement supplies it separately.</p>}
+          {proposal && <section className="intake-invoice-review" aria-label="Suggested transaction references">
+            <strong>Check transaction references</strong>
+            <p>{individualReferences ? 'This statement has no transaction ID column. Check the agent, statement month and policy against the original.' :
+              'The invoice column includes a description. Check each number before using it.'} These choices apply to this file only.</p>
+            {preview.filter(row=>proposal.suggestions.has(row.id)).map(row=><div key={row.id}>
+              Row {row.sourceRow} · {row.raw?.[1] || row.policyNumber} → <strong>{proposal.suggestions.get(row.id)}</strong>
+            </div>)}
+            <label className="intake-check"><input type="checkbox" checked={applyReferences}
+              onChange={e=>{setAcceptedReferences(e.target.checked?proposalKey!:'');setReviewed(false);}}/>
+              {proposal.label}</label>
+          </section>}
+          {individualReferences && !proposal && <p className="commission-notice">These rows will stay pending. Supply and verify each transaction reference in row details before confirming eligibility.</p>}
           {hasSourceDates && <p className="small muted">Only the policy effective date is used for matching. Invoice and payment dates are shown for comparison. Confirm deposits separately.</p>}
           {!!invoiceRows.length && <section className="intake-invoice-review" aria-label="Shared invoice review">
             <strong>One invoice covers several policies</strong>
@@ -1451,7 +1489,7 @@ function IntakeImport({
         busy={task.busy} close={()=>setRepairReview(undefined)}
         apply={()=>{setRepairReview(undefined);void task.run(async()=>{await saveRows(repairs,false);setReviewed(false);});}} />}
       {!!tables.length && <CommissionDraftRecovery compact intake={intake} scope="import" value={{ sheet, header, mapping }}
-        restore={d => { if (tables[d.sheet]) { setSheet(d.sheet); setHeader(d.header); setMapping(d.mapping); setSplitInvoices(false); setReviewed(false); } }}
+        restore={d => { if (tables[d.sheet]) { setSheet(d.sheet); setHeader(d.header); setMapping(d.mapping); setSplitInvoices(false); setAcceptedReferences(''); setReviewed(false); } }}
         disabled={task.busy || processing} onError={onError}
         renderSaved={d => <dl className="intake-saved-values">
           <div><dt>Worksheet</dt><dd>{tables[d.sheet]?.name || "Worksheet unavailable"}</dd></div>
@@ -1505,7 +1543,7 @@ function RowsEditor({
   onContinue,
   onDirtyChange,
 }: {
-  onDirtyChange: (dirty:boolean) => void;
+  onDirtyChange: (dirty:boolean, cents:number|null) => void;
   detail: Detail;
   data: CommissionOverview;
   refresh:()=>Promise<void>;
@@ -1542,7 +1580,19 @@ function RowsEditor({
     JSON.stringify(drafts) !== initial.current ||
     JSON.stringify(amounts) !== initialAmounts.current;
   const { markClean } = useUnsavedChanges(dirty, { busy: task.busy });
-  useEffect(()=>onDirtyChange(dirty),[dirty,onDirtyChange]);
+  const currentAmount = (r:IntakeRow) => amounts[r.id]?.trim() ? importedMoney(amounts[r.id]) : r.agencyCents;
+  const previewCents = (row:IntakeRow) => {
+    try { return currentAmount(row); } catch { return undefined; }
+  };
+  const rowSum=(omitted:string[]=[])=>{
+    const skip=new Set(omitted);
+    try {
+      const cents=drafts.filter(r=>!r.deleted&&!skip.has(r.id)).map(currentAmount);
+      return cents.every((n):n is number=>n!==undefined) ? sum(cents) : null;
+    } catch { return null; }
+  };
+  const liveTotal=rowSum();
+  useEffect(()=>onDirtyChange(dirty,liveTotal),[dirty,liveTotal,onDirtyChange]);
   const update = (id: string, value: Partial<IntakeRow>) => {
     setDrafts((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...value,
@@ -1562,7 +1612,8 @@ function RowsEditor({
   const [rowFilter, setRowFilter] = useCommissionPreference('rows-filter:' + detail.intake.id, defaultFilter);
   const [focusedRow, setFocusedRow] = useCommissionPreference('focused-row:' + detail.intake.id, '');
   const needsReference = (r:IntakeRow) => request?.field==='reference' && requestedRow?.id===r.id && !!requestedRow.lineRef.trim() && r.lineRef.trim().toLowerCase()===requestedRow.lineRef.trim().toLowerCase();
-  const unresolved = (r: IntakeRow) => !locked(r) && (!r.deleted && (needsReference(r) || r.reviewStatus === 'PENDING' || !!rowIssues(r, detail.intake.carrierId, data.policies, drafts).length));
+  const unresolved = (r: IntakeRow) => !locked(r) && !r.deleted && (needsReference(r) || r.reviewStatus === 'PENDING' ||
+    !!rowIssues({...r,agencyCents:previewCents(r)}, detail.intake.carrierId, data.policies, drafts).length);
   const rowChanged = (r: IntakeRow) => JSON.stringify(r) !== JSON.stringify(detail.rows.find(old => old.id === r.id)) ||
     (amounts[r.id] ?? "") !== (r.agencyCents === undefined ? "" : (r.agencyCents / 100).toFixed(2));
   // Keep edited decisions on screen until saved, even when they no longer need review.
@@ -1571,7 +1622,8 @@ function RowsEditor({
   const showExceptions=rowFilter==='exceptions' && combined && exceptionRows.length>0;
   const filtered = showExceptions ? exceptionRows : rowFilter === 'all' ? drafts : rowFilter==='excluded' ? drafts.filter(r=>r.deleted || rowChanged(r) || r.id===requestedRow?.id) : drafts.filter(inReview);
   const reviewed = statementStep(detail.intake, detail.settlements) >= 2;
-  const reviewReady = drafts.length > 0 && !drafts.some(unresolved);
+  const balanced=liveTotal!==null && liveTotal===detail.intake.totalCents;
+  const reviewReady = drafts.length > 0 && balanced && !drafts.some(unresolved);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 10) - 1));
   const visible = filtered.slice(currentPage * 10, currentPage * 10 + 10);
   const focus = filtered.find(r => r.id === focusedRow)?.id ?? filtered[0]?.id;
@@ -1604,11 +1656,8 @@ function RowsEditor({
       !rowIssues({...r,reviewStatus:'ELIGIBLE'},detail.intake.carrierId,data.policies,drafts).length;
   });
   const controlTotal=(omitted:string[]=[])=>{
-    const skip=new Set(omitted);
-    try {
-      return money(sum(drafts.filter(r=>!r.deleted&&!skip.has(r.id))
-        .map(r=>amounts[r.id]?.trim()?importedMoney(amounts[r.id]):r.agencyCents??0)));
-    } catch {return 'Check amounts';}
+    const cents=rowSum(omitted);
+    return cents===null ? 'Check amounts' : money(cents);
   };
   const summaries = drafts.filter(r => !locked(r) && !r.deleted && r.summaryLabel);
   const excludeRows = (ids: string[], reason: (row: IntakeRow) => RowExclusion) => {
@@ -1719,9 +1768,7 @@ function RowsEditor({
     await task.run(async () => {
       const next = drafts.map((r) => ({
         ...r,
-        agencyCents: amounts[r.id]?.trim()
-          ? importedMoney(amounts[r.id])
-          : r.agencyCents,
+        agencyCents: currentAmount(r),
       }));
       const changed = next.filter(
         (r) =>
@@ -1779,7 +1826,13 @@ function RowsEditor({
           {detail.settlements.some(s=>s.status!=='VOID') && ' The carrier payment is already saved.'}</p>
       </div>}
       {reviewed && !dirty && !requestedRow && <div className="intake-completion-note"><strong>All row decisions are saved.</strong><Button type="button" variant="primary" onClick={onContinue}>Continue to payment</Button><Button type="button" variant="secondary" onClick={() => setRowFilter("all")}>View reviewed rows</Button></div>}
-      {!!drafts.length && !(combined && !dirty && review.exclusions.length) && detail.intake.totalCents !== detail.intake.rowTotalCents && <p role="alert" className="commission-notice">Check the statement control total above. It must equal the imported rows before continuing to payment.</p>}
+      {!!drafts.length && !dirty && !(combined && review.exclusions.length) && !balanced && <p role="alert" className="commission-notice">Check the statement control total above. It must equal the imported rows before continuing to payment.</p>}
+      {dirty && <div className={'intake-live-total'+(balanced?' is-balanced':'')} role="status">
+        <span>Current rows <strong>{controlTotal()}</strong></span>
+        <span>Statement <strong>{detail.intake.totalCents===undefined?'Not entered':money(detail.intake.totalCents)}</strong></span>
+        <strong>{balanced?'Balanced · unsaved':liveTotal===null?'Check row amounts':detail.intake.totalCents===undefined?'Enter the statement total':
+          money(Math.abs(liveTotal-detail.intake.totalCents))+(liveTotal>detail.intake.totalCents?' over':' short')}</strong>
+      </div>}
       {!reviewed && !requestedRow && !dirty && <CommissionReviewSummary plan={review} printed={detail.intake.totalCents}
         disabled={task.busy || !!bulk} focus={showExceptions?undefined:()=>{setRowFilter('exceptions');setPage(0);}}
         confirm={()=>void task.run(async()=>{
@@ -1877,14 +1930,7 @@ function RowsEditor({
               </thead>
               <tbody>
                 {displayed.map((r) => {
-                  let previewAmount = r.agencyCents;
-                  try {
-                    previewAmount = amounts[r.id]?.trim()
-                      ? importedMoney(amounts[r.id])
-                      : undefined;
-                  } catch {
-                    previewAmount = undefined;
-                  }
+                  const previewAmount = previewCents(r);
                   const policy = data.policies.find((p) => p.id === r.policyId),
                     frozen = locked(r) || !!r.deleted,
                     problems = rowProblems(
@@ -1893,6 +1939,7 @@ function RowsEditor({
                       data.policies,
                       drafts,
                     );
+                  const ownerOnly=eligibilityChoice(r.reviewStatus,r.note)===ownerChoice;
                   const possible=!policy && !frozen && !r.importIssue && !r.summaryLabel
                     ? suggestedTerm(r,detail.intake.carrierId,data.policies) : undefined;
                   const originals=policy && r.transactionType!=='RECEIPT'
@@ -2112,15 +2159,16 @@ function RowsEditor({
                             I verified the CRM classification for this receipt.
                           </label>
                         </div>}
+                        {ownerOnly && <span className="intake-owner-label">{ownerWrittenReason}</span>}
                         <Textarea
                           aria-invalid={invalid('note')} data-review-field="note" aria-label={"Review notes " + r.id}
                           disabled={frozen}
                           rows={2}
-                          maxLength={2000}
+                          maxLength={ownerOnly ? 1999-ownerWrittenReason.length : 2000}
                           placeholder={difference?'Reason for using the CRM classification':early && r.reviewStatus==='ELIGIBLE'?'Reason for this earlier term':'Notes for exceptions'}
-                          value={r.note}
+                          value={ownerOnly ? r.note.slice(ownerWrittenReason.length).trimStart() : r.note}
                           onChange={(e) =>
-                            update(r.id, { note: e.target.value })
+                            update(r.id, { note: ownerOnly ? chooseEligibility(ownerChoice,e.target.value).note : e.target.value })
                           }
                         />
                         {r.importIssue && (
@@ -2193,7 +2241,7 @@ function RowsEditor({
               {task.busy ? "Saving…" : reviewReady ? requestedRow ? "Save correction & recalculate" : "Save review & continue" : "Save source rows"}
             </Button>
             <span className="small muted">
-              {reviewReady ? detail.settlements.some(s=>s.status!=='VOID') ? "Keep the recorded payment and recalculate payroll." : "Save these decisions to move to carrier payment." : "Choose a review decision for every row. Pending rows can be saved for later."}
+              {reviewReady ? detail.settlements.some(s=>s.status!=='VOID') ? "Keep the recorded payment and recalculate payroll." : "Save these decisions to move to carrier payment." : !balanced && dirty ? "Save your draft now. Reconcile the rows with the statement before moving to payment." : "Choose a review decision for every row. Pending rows can be saved for later."}
             </span>
           </div>
         </fieldset>

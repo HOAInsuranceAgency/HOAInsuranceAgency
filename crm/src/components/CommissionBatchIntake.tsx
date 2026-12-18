@@ -90,25 +90,44 @@ export default function CommissionBatchIntake({carriers,aliases,policies=[],temp
     } finally {active.current=false;setBusy(false);}
   };
   const preparedIds=[...new Set(rows.filter(r=>!r.duplicate && r.intakeId && !r.error).map(r=>r.intakeId!))];
-  return <section className="card intake-editor"><h3>Add statements together</h3>
-    <p>Check each suggestion against the statement. Enter the date the file arrived. Confirm any payment separately.</p>
-    <label className="field">Statement files<Input type="file" multiple accept=".pdf,.csv,.xlsx,.png,.jpg,.jpeg" disabled={busy}
-      onChange={e=>{addFiles(Array.from(e.target.files??[]));e.target.value='';}}/></label>
-    {rows.map(row=><div className="card" key={row.id}><strong>{row.file.name}</strong>{!row.intakeId?<fieldset disabled={busy||row.checking}>
+  const complete=rows.length>0 && rows.every(row=>row.prepared);
+  return <section className="card intake-editor batch-intake">
+    <div className="batch-file-picker">
+      <div><h3>Add statements together</h3>
+        <p>Check each file and its arrival date. Confirm carrier payments separately.</p>
+        <small>PDF, CSV, Excel, PNG or JPEG · up to 10 MB per file</small>
+      </div>
+      <label className="field">Statement files<Input type="file" multiple accept=".pdf,.csv,.xlsx,.png,.jpg,.jpeg" disabled={busy}
+        onChange={e=>{addFiles(Array.from(e.target.files??[]));e.target.value='';}}/></label>
+    </div>
+    {rows.length>0 && <div className="batch-progress">
+      <strong>{rows.length} {rows.length===1?'statement':'statements'}</strong>
+      <span role="status">{rows.filter(row=>row.prepared).length} of {rows.length} prepared</span>
+      {preparedIds.length>1 && rows.every(r=>r.intakeId) &&
+        <Button variant="primary" disabled={busy} onClick={()=>void saved(preparedIds[0],preparedIds)}>Review {preparedIds.length} new statements in sequence</Button>}
+    </div>}
+    {rows.map(row=><div className="batch-file" key={row.id}>
+      <div className="batch-file-title"><strong>{row.file.name}</strong>
+        {!row.intakeId&&<Button variant="link" disabled={busy} onClick={()=>setRows(old=>old.filter(r=>r.id!==row.id))}>Remove file</Button>}
+      </div>
+      {!row.intakeId?<fieldset disabled={busy||row.checking}>
       <p className="small muted" role="status">{row.checking?'Reading statement details…':row.notice||'Review these details. Scanned files are read after saving.'}</p>
       <div className="form-grid">
-      <label className="field">Carrier for {row.file.name}<Select value={row.carrierId} disabled={busy} onChange={e=>patch(row.id,{carrierId:e.target.value})}><option value="">Choose carrier after checking source</option>{carriers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</Select></label>
+      <label className="field">Carrier<Select aria-label={'Carrier for '+row.file.name} value={row.carrierId} disabled={busy} onChange={e=>patch(row.id,{carrierId:e.target.value})}><option value="">Choose carrier after checking source</option>{carriers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</Select></label>
       <label className="field">Statement reference<Input value={row.reference} disabled={busy} onChange={e=>patch(row.id,{reference:e.target.value})}/></label>
       <label className="field">Statement received on<Input type="date" value={row.date} max={payrollDay()} disabled={busy} onChange={e=>patch(row.id,{date:e.target.value})}/></label>
       <label className="field">Statement period<Input placeholder="Month or date range" maxLength={100} value={row.period} onChange={e=>patch(row.id,{period:e.target.value})}/></label>
       <label className="field">Statement date<Input type="date" value={row.statementDate} onChange={e=>patch(row.id,{statementDate:e.target.value})}/></label>
       <label className="field">Printed agency commission ($)<Input inputMode="decimal" placeholder="Enter now or at review" value={row.total} onChange={e=>patch(row.id,{total:e.target.value})}/></label>
       </div>
-    </fieldset>:<p>{row.duplicate?'Already added — prior review and payments are preserved.':row.prepared?'Saved; source preparation is ready or processing.':'Saved; preparation needs a retry.'}</p>}
+    </fieldset>:<p>{row.duplicate?'Already added — prior review and payments are preserved.':row.prepared?'Saved. Source preparation is ready or processing.':busy&&!row.error?'Saved. Preparing source rows…':'Saved. Preparation needs a retry.'}</p>}
     {row.error&&<p role="alert">{row.error}</p>}{row.intakeId&&<Button disabled={busy||rows.some(r=>!r.intakeId)} onClick={()=>void saved(row.intakeId!)}>{row.duplicate?'Continue existing review':'Review prepared statement'}</Button>}
-    {!row.intakeId&&<Button disabled={busy} onClick={()=>setRows(old=>old.filter(r=>r.id!==row.id))}>Remove file</Button>}</div>)}
-    {preparedIds.length>1 && rows.every(r=>r.intakeId) &&
-      <Button variant="primary" disabled={busy} onClick={()=>void saved(preparedIds[0],preparedIds)}>Review {preparedIds.length} new statements in sequence</Button>}
-    {message&&<p role="status">{message}</p>}{rows.some(r=>r.intakeId)&&rows.some(r=>!r.intakeId)&&<p>Save or remove the remaining files before opening a statement. Your queued files stay here.</p>}<div className="intake-actions"><Button variant="primary" disabled={busy||rows.some(r=>r.checking)||!rows.some(r=>!r.prepared)} onClick={()=>void prepare()}>{busy?'Preparing statements…':'Confirm file details & prepare statements'}</Button><Button disabled={busy} onClick={cancel}>Back to payroll workspace</Button></div>
+    </div>)}
+    {message&&<p role="status">{message}</p>}
+    {!busy&&rows.some(r=>r.intakeId)&&rows.some(r=>!r.intakeId)&&<p>Save or remove the remaining files before opening a statement. Your queued files stay here.</p>}
+    <div className="intake-actions">
+      <Button disabled={busy} onClick={cancel}>Back to payroll workspace</Button>
+      {!complete&&<Button variant="primary" disabled={busy||!rows.length||rows.some(r=>r.checking)} onClick={()=>void prepare()}>{busy?'Preparing statements…':'Confirm file details & prepare statements'}</Button>}
+    </div>
   </section>;
 }

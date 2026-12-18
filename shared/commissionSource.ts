@@ -75,11 +75,18 @@ export function travelersEvidence(row: SourceTerm, carrierId: string, policies: 
   const insured = accountKey(row.sourceDetails?.insured ?? "");
   const candidate = candidates[0];
   const unique = candidates.length === 1 && row.effectiveDate && insured && insured === accountKey(candidate.accountName);
+  // A shortened insured is useful for a human comparison only. Keep it out of
+  // exactPolicyMatches and never infer a term from an address alone.
+  const abbreviated = !unique && candidates.length===1 && row.effectiveDate &&
+    /^\d+\s+\S+.*\s+\S+$/.test(insured) &&
+    ['CONDOMINIUM ASSOCIATION','CONDOMINIUM TRUST','CONDOMINIUM'].some(suffix=>accountKey(candidate.accountName)===insured+' '+suffix) &&
+    !policies.some(p=>p.carrierId===carrierId && p.accountId!==candidate.accountId &&
+      p.effectiveDate===row.effectiveDate && (accountKey(p.accountName)===insured || accountKey(p.accountName).startsWith(insured+' ')));
   const message = unique
     ? "Travelers BIP · "+row.policyNumber+" and "+candidate.policyNumber+" share "+core+". Insured and policy start match "+candidate.accountName+" · "+row.effectiveDate+"."
     : "Travelers BIP · "+core+" needs review. "+(candidates.length > 1 ? "Multiple CRM terms share this number." :
       !row.effectiveDate ? "Verify the policy start date." : "Verify the insured against "+candidate.accountName+".");
-  return {match: unique ? candidate : undefined, message};
+  return {match: unique ? candidate : undefined, comparison:abbreviated ? candidate : undefined, message};
 }
 
 export function invoicePolicyReference(invoice: string, policy: string) {

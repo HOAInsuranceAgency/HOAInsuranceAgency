@@ -205,9 +205,6 @@ export default function CrmCommissionWorkspace(props:Props) {
   };
   return <section className="monthly-commissions" aria-label="Monthly commission workspace" data-crm-workspace="authoritative">
     <header className="lead-workspace-header crm-payroll-header">
-      <CommissionNavigation current={historyOpen?'history':dialog?.kind==='statement'?'statement':dialog?'editor':'run'}
-        go={goToSection} history={()=>requestLeave(()=>setDialog({kind:'history'}))}
-        historyDisabled={!!dialog&&dialog.kind!=='calendar'} reviewingHistory={dialog?.kind==='calendar'} busy={busy} backToPayroll={wideInspector}/>
       <div className="lead-workspace-title crm-payroll-title"><div><p className="lead-workspace-eyebrow">Commission workspace</p>
         <h1 id="commission-page-heading" tabIndex={-1}>{historyOpen?'Payroll history':title}</h1>
         {!wideInspector&&cycle?.reason&&<p className="crm-run-description" title={cycle.reason}>{cycle.reason}</p>}
@@ -239,9 +236,18 @@ export default function CrmCommissionWorkspace(props:Props) {
         <span>Held and later payments stay outside this run.</span>
       </div>}
       {summary&&preview&&!dialog&&<PayrollBreakdown key={preview.cycleId} workspace={workspace} preview={preview} summary={summary}/>}
-      <nav className="monthly-steps" aria-label="Payroll progress">{(['prepare','review','finish'] as const).map((step,i)=><Button key={step} variant="step" disabled={busy||!!dialog||(step==='finish'&&!approved)} aria-label={(i+1)+' '+(step==='prepare'?'Prepare':step==='review'?'Review':'Finish')} aria-current={phase===step?'step':undefined} onClick={()=>switchPhase(step)}><span className="crm-phase-number" aria-hidden="true">{i+1}</span>{step==='prepare'?'Prepare':step==='review'?'Review':'Finish'}</Button>)}</nav>
       </>}
     </header>
+    <div className="commission-workspace-frame">
+      <CommissionNavigation current={historyOpen?'history':dialog?.kind==='statement'?'statement':dialog?'editor':'run'}
+        go={goToSection} history={()=>requestLeave(()=>setDialog({kind:'history'}))}
+        historyDisabled={!!dialog&&dialog.kind!=='calendar'} reviewingHistory={dialog?.kind==='calendar'} busy={busy} backToPayroll={wideInspector}/>
+    <div className="commission-workspace-panel">
+      {!dialog && <nav className="monthly-steps" aria-label="Payroll progress">
+        {(['prepare','review','finish'] as const).map((step,i)=><Button key={step} variant="step" disabled={busy||(step==='finish'&&!approved)}
+          aria-label={(i+1)+' '+(step==='prepare'?'Prepare':step==='review'?'Review':'Finish')} aria-current={phase===step?'step':undefined}
+          onClick={()=>switchPhase(step)}><span className="crm-phase-number" aria-hidden="true">{i+1}</span>{step==='prepare'?'Prepare':step==='review'?'Review':'Finish'}</Button>)}
+      </nav>}
     {!dialog && !!props.data.pendingSetups?.length && <CommissionSetupQueue data={props.data} items={props.data.pendingSetups}
       refresh={refresh} stale={!!props.stale||!!readError}/>}
     {readError&&<div className="commission-notice" role="alert">
@@ -474,6 +480,7 @@ export default function CrmCommissionWorkspace(props:Props) {
         if(result.skippedCount) return result.recordedCount+' new payment(s) recorded. '+result.skippedCount+' already recorded and skipped.';
       },dialog.eventKind==='PAYMENT'?'Employee payment recorded.':'Payroll submission recorded.')}/></RecordInspector>}
     </div>
+    </div></div>
   </section>;
 }
 
