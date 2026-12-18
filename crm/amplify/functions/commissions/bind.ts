@@ -21,7 +21,7 @@ import {
 } from '../../../../shared/quotePackages';
 import { authorizedQuoteTerms } from '../../../../shared/quoteAuthorization';
 import {
-  selectCommissionTerms,
+  selectCommissionTerms, ownerTerms,
   selectCarrierPaymentTerms,
   type CommissionAccount,
   day,
@@ -36,6 +36,7 @@ import {
 import { db, get, commit, table, type Data, type Transaction } from './store';
 import type { Event } from './handler';
 import { allocateIpfsAgreement, bindBillingConditions, normalizedIpfsRef } from './ipfs-bind';
+import { reservePolicyNumber } from './policy-number';
 import { bindLinkWrites } from './bind-links';
 
 /** Financial snapshot, policy, quote status and client conversion share one
@@ -55,7 +56,8 @@ export async function bindPolicy(event: Event, input: Data) {
   const policyId = `bound-${createHash('sha256').update(quoteId).digest('hex').slice(0, 40)}`;
   if (quote.ipfsRegisteredPolicyId != null)
     throw new Error('This quote belongs to a previously bound IPFS policy.');
-  const previous = await get<CommissionPolicy>('POLICY', policyId);
+  const completed = await get<CommissionPolicy>('POLICY', policyId);
+  const previous = completed ?? await get<CommissionPolicy & { status: string }>('PENDING_SETUP', policyId);
   if (previous) {
     const policy = await access.requireRecord('Policy', policyId);
     if (previous.accountId !== accountId || policy.accountId !== previous.accountId)
@@ -67,7 +69,7 @@ export async function bindPolicy(event: Event, input: Data) {
     if (!previous.ipfsCollectionRef && (input.ipfsAgreementRef != null || input.ipfsConfirmed != null))
       throw new Error('This policy was already bound without IPFS collection.');
     if (previous.brokerFeeCents && !previous.ipfsCollectionRef) await reconcileQuotePayments(quoteId);
-    return { policy, account, replayed: true };
+    return { policy, account, replayed: true, commissionSetupPending: !completed };
   }
   if (quote.coverageReviewRequired === true) throw new Error('Review the retained terms before binding this revised quote.');
   if (!['DRAFT', 'SUBMITTED', 'QUOTED', 'PRESENTED'].includes(String(quote.status)))
@@ -110,17 +112,22 @@ export async function bindPolicy(event: Event, input: Data) {
     MONEY_MAX,
     'premium',
   );
-  const agencyRateUnits = integer(
+  // Older clients, issued renewals and financial allocations still need complete
+  // terms. A regular bind may explicitly defer missing setup without creating earnings.
+  const allowPending = input.allowPendingSetup === true && !issuedRenewal && !external &&
+    brokerFeeCents(quote.brokerFee as number | undefined) === 0;
+  const setupIssues: string[] = [];
+  const agencyRateUnits = allowPending && quote.commissionPct == null ? undefined : integer(
     decimal(required(input.agencyRate, 'the agency commission percentage'), 4),
     0,
     1_000_000,
     'agency commission rate',
   );
+  if (agencyRateUnits == null) setupIssues.push('Confirm the agency commission percentage.');
   if (
     quote.premium == null ||
-    quote.commissionPct == null ||
     premiumCents !== decimal(String(quote.premium)) ||
-    agencyRateUnits !== decimal(String(quote.commissionPct), 4)
+    (agencyRateUnits != null && (quote.commissionPct == null || agencyRateUnits !== decimal(String(quote.commissionPct), 4)))
   )
     throw new Error(
       'The confirmed premium and agency rate must match the quote. Edit and review the quote first.',
@@ -136,7 +143,19 @@ export async function bindPolicy(event: Event, input: Data) {
     throw new Error('Record valid policy dates and coverage lines.');
   const workflow = await access.get('Communication', `workflow:${accountId}`),
     commercial = await access.get('Communication', `commercial:${accountId}`);
-  const producerId = required(object(workflow?.data).salespersonId, 'an assigned producer');
+  const servicingId = required(object(workflow?.data).salespersonId, 'an assigned producer');
+  if (input.expectedSalespersonId !== undefined && input.expectedSalespersonId !== servicingId)
+    throw new Error('The account salesperson changed. Reopen binding to verify the original writer.');
+  const producerId = input.originalWriterId === undefined ? servicingId : required(input.originalWriterId, 'the original writer', 128);
+  const ownerWritten = input.ownerWritten === true;
+  if ((producerId !== servicingId || ownerWritten) && !isActiveOwner(event.identity, event.request))
+    throw new Error('Only an Owner can override the original writer or designate owner-written business.');
+  if (ownerWritten && !input.originalWriterId) throw new Error('Choose the owner who wrote this term.');
+  const needsWriter = producerId !== servicingId || ownerWritten;
+  const writer = needsWriter ? await access.get('Communication', 'eligibility:' + producerId) : undefined;
+  const writerData = writer?.data as { userId: string; name: string; enabled: boolean } | undefined;
+  if (needsWriter && (!writerData?.enabled || writerData.userId !== producerId))
+    throw new Error('Choose an active original writer.');
   const commercialPlan = commercial?.data as CommercialPlan | undefined;
   const transaction = issuedRenewal || quote.renewalPolicyId ? 'RENEWAL' : 'NEW';
   if (commercialPlan?.selectedOptionId && transaction === 'NEW') {
@@ -149,29 +168,28 @@ export async function bindPolicy(event: Event, input: Data) {
   }
   const plan = await get<CommissionPlan>('PLAN', producerId),
     carrierTerms = await get<CarrierCommissionTerms>('CARRIER', carrierId);
-  if (!plan)
-    throw new Error('An Owner must assign a commission plan to this producer before binding.');
-  if (!carrierTerms)
-    throw new Error(
-      'An Owner must configure this carrier’s commission payment terms before binding.',
-    );
-  const at = new Date().toISOString(),
-    today = agencyDay(at);
-  const selectedCarrierTerms = selectCarrierPaymentTerms(carrierTerms, {
+  if (!plan && !ownerWritten) {
+    if (!allowPending) throw new Error('An Owner must assign a commission plan to this producer before binding.');
+    setupIssues.push('Assign the original producer commission agreement.');
+  }
+  if (!carrierTerms) {
+    if (!allowPending) throw new Error('An Owner must configure this carrier’s commission payment terms before binding.');
+    setupIssues.push('Configure the carrier commission payment terms.');
+  }
+  const at = new Date().toISOString(), today = agencyDay(at);
+  const selectedCarrierTerms = carrierTerms && selectCarrierPaymentTerms(carrierTerms, {
     effectiveDate,
     lines: quote.lines.filter((line): line is string => typeof line === 'string'),
     billType: carrierBillType,
     transaction,
   });
   if (
-    carrierTerms.arrangements?.length &&
+    carrierTerms?.arrangements?.length &&
     (input.carrierTermsVersion !== carrierTerms.version ||
-      input.carrierArrangementId !== selectedCarrierTerms.payment?.id)
+      input.carrierArrangementId !== selectedCarrierTerms?.payment?.id)
   )
     throw new Error('Carrier payment terms changed or were not confirmed. Review and confirm the current payment terms before binding.');
-  // Freeze only the resolved contract, not every carrier arrangement. Apart
-  // from being unrelated history, the full configuration can exceed item limits.
-  const { arrangements: _arrangements, ...carrierSnapshotTerms } = selectedCarrierTerms;
+  const { arrangements: _arrangements, ...carrierSnapshotTerms } = selectedCarrierTerms ?? {};
   if (quote.renewalPolicyId) {
     const prior = await access.requireRecord('Policy', String(quote.renewalPolicyId));
     if (prior.accountId !== accountId)
@@ -201,7 +219,7 @@ export async function bindPolicy(event: Event, input: Data) {
         'This quote already has a policy. Review the existing policy instead of binding again.',
       );
     for (const priorPolicy of found.Items ?? []) {
-      if (issuedRenewal && priorPolicy.carrierId === carrierId && priorPolicy.effectiveDate === effectiveDate &&
+      if (policyNumber && priorPolicy.carrierId === carrierId && priorPolicy.effectiveDate === effectiveDate &&
           String(priorPolicy.policyNumber ?? '').trim().toUpperCase() === policyNumber.toUpperCase())
         throw new Error('This carrier policy and term already exist. Review the existing policy.');
       hasPolicies = true;
@@ -211,13 +229,15 @@ export async function bindPolicy(event: Event, input: Data) {
     return { items: [], next: found.LastEvaluatedKey };
   }, { maxPages: 100, error: () => new Error('Could not finish checking existing policies.') });
   const accountFirstBoundOn = firstBindDate(commissionAccount, today, hasPolicies, earliestKnown);
-  const selectedTerms = selectCommissionTerms(
-    plan,
-    commissionAccount,
-    rateDate,
-    transaction,
-    accountFirstBoundOn,
-  );
+  let selectedTerms: ReturnType<typeof selectCommissionTerms> | undefined;
+  try {
+    if (ownerWritten) selectedTerms = ownerTerms(commissionAccount, rateDate);
+    else if (plan) selectedTerms = selectCommissionTerms(plan, commissionAccount, rateDate, transaction, accountFirstBoundOn);
+  } catch (error) {
+    if (!allowPending || !(error instanceof Error)) throw error;
+    setupIssues.push(error.message);
+  }
+  const setupPending = setupIssues.length > 0;
   const firstBinding = commissionAccount?.neverBound === true;
   const fields = [
     'brokerFee',
@@ -248,7 +268,7 @@ export async function bindPolicy(event: Event, input: Data) {
   const initialFee=brokerFeeCents(quote.brokerFee as number|undefined)>0?await getFee(quoteId):undefined;
   const policy = {
     ...(quote.clientBillingSelected === true ? {clientBillingSelected:true} : {}),
-    commissionSnapshotId: policyId,
+    ...(!setupPending ? { commissionSnapshotId: policyId } : {}),
     ...(redirected ? { carrierBillToAgency: true } : {}),
     ...(ipfsAgreementRef ? { ipfsAmountFinanced: quote.ipfsAmountFinanced, ipfsAgreementRef, ipfsConfirmedAt: at, ipfsConfirmedBy: access.actor } : {}),
     ...(initialFee ?{brokerFeeReportingKey:"BROKER_FEE",brokerFeeCollected:initialFee.collectedCents/100,brokerFeeRefunded:initialFee.refundedCents/100}:{}),
@@ -268,7 +288,7 @@ export async function bindPolicy(event: Event, input: Data) {
     updatedAt: at,
     lastWriteBy: access.actor,
   };
-  const snapshot: CommissionPolicy = {
+  const snapshot = {
     id: policyId,
     version: 0,
     accountId,
@@ -276,9 +296,12 @@ export async function bindPolicy(event: Event, input: Data) {
     quoteId,
     policyNumber: policy.policyNumber || policyId,
     carrierId,
-    carrierName: carrierTerms.name,
+    carrierName: carrierTerms?.name,
     producerId,
-    producerName: plan.name,
+    producerName: writerData?.name || plan?.name,
+    originalWriter: { id: producerId, name: writerData?.name || plan?.name || producerId,
+      servicingId, recordedBy: access.actor, recordedAt: at },
+    ...(ownerWritten ? { ownerWritten: { by: access.actor, at, reason: 'Confirmed owner-written at binding.' } } : {}),
     ...(issuedRenewal ? { issuedRenewalEvidence } : { boundAt: at }),
     effectiveDate,
     expirationDate,
@@ -292,7 +315,7 @@ export async function bindPolicy(event: Event, input: Data) {
     } : {}),
     brokerFeeCents: brokerFeeCents(quote.brokerFee as number|undefined),
     ...selectedTerms,
-    planVersion: plan.version,
+    planVersion: ownerWritten ? 0 : plan?.version,
     carrierTerms: carrierSnapshotTerms,
     entries: [],
   };
@@ -340,38 +363,29 @@ export async function bindPolicy(event: Event, input: Data) {
         },
       },
     },
-    {
-      ConditionCheck: {
-        TableName: table(),
-        Key: { kind: 'PLAN', id: producerId },
-        ConditionExpression: '#v = :v',
-        ExpressionAttributeNames: { '#v': 'version' },
-        ExpressionAttributeValues: { ':v': plan.version },
-      },
-    },
-    {
-      ConditionCheck: {
-        TableName: table(),
-        Key: { kind: 'CARRIER', id: carrierId },
-        ConditionExpression: '#v = :v',
-        ExpressionAttributeNames: { '#v': 'version' },
-        ExpressionAttributeValues: { ':v': carrierTerms.version },
-      },
-    },
-    activeTeamUserCheck(producerId),
-    ...(access.actor !== producerId ? [activeTeamUserCheck(access.actor)] : []),
+    ...Array.from(new Set([producerId, servicingId, access.actor])).map(id => activeTeamUserCheck(id)),
+    ...(policyNumber ? await reservePolicyNumber(policy, accountId, policyId, policyNumber) : []),
   ];
-  if (!firstBinding)
+  // Fence missing setup records too, so a concurrent settings edit requires a fresh preview.
+  for (const [kind, id, record] of [
+    ['PLAN', producerId, plan],
+    ['CARRIER', carrierId, carrierTerms],
+    ['ACCOUNT', accountId, commissionAccount],
+  ] as const) {
+    if ((kind === 'ACCOUNT' && firstBinding) || (kind === 'PLAN' && ownerWritten)) continue;
     guards.push({
       ConditionCheck: {
-        TableName: table(),
-        Key: { kind: 'ACCOUNT', id: accountId },
-        ConditionExpression: '#v = :v',
-        ExpressionAttributeNames: { '#v': 'version' },
-        ExpressionAttributeValues: { ':v': commissionAccount!.version },
+        TableName: table(), Key: { kind, id },
+        ConditionExpression: record ? '#v = :v' : 'attribute_not_exists(id)',
+        ...(record ? {
+          ExpressionAttributeNames: { '#v': 'version' },
+          ExpressionAttributeValues: { ':v': record.version },
+        } : {}),
       },
     });
+  }
   for (const [id, row] of [
+    ...(writer ? [['eligibility:' + producerId, writer] as const] : []),
     [`workflow:${accountId}`, workflow],
     [`commercial:${accountId}`, commercial],
   ] as const)
@@ -428,7 +442,10 @@ export async function bindPolicy(event: Event, input: Data) {
     });
   await commit(
     [
-      { kind: 'POLICY', value: snapshot as unknown as Data & { id: string } },
+      setupPending
+        ? { kind: 'PENDING_SETUP', value: { ...snapshot, status: 'PENDING', issues: setupIssues,
+            carrierBillType, lines: quote.lines, rateDate, createdAt: at } }
+        : { kind: 'POLICY', value: snapshot },
       ...(firstBinding
         ? [
             {
@@ -447,9 +464,9 @@ export async function bindPolicy(event: Event, input: Data) {
     access.actor,
     guards,
   );
-  if (snapshot.brokerFeeCents && !external) {
+  if (!setupPending && snapshot.brokerFeeCents && !external) {
     try { await reconcileQuotePayments(quoteId); }
     catch(error) { console.error("Broker fee allocation queued for durable recovery",error); }
   }
-  return { policy, account: updatedAccount, replayed: false };
+  return { policy, account: updatedAccount, replayed: false, commissionSetupPending: setupPending };
 }

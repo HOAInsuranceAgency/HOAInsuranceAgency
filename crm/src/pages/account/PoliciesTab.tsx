@@ -1,3 +1,6 @@
+import { useIsOwner } from "../../lib/auth";
+import { usePolicyNumberRefresh } from "../../lib/policyNumberUpdates";
+import { displayPolicyNumber } from "../../lib/commissionPolicySearch";
 import { useAccountPermissions } from '../../components/AccountPermissions';
 import { assertGraphqlErrors } from '../../lib/apiResponse';
 import { useLiveUpdateBlock } from "../../lib/useLiveUpdates";
@@ -22,6 +25,7 @@ export function PoliciesTab({ accountId }: { accountId: string }) {
 }
 
 function AccountPolicies({ accountId }: { accountId: string }) {
+  const owner = useIsOwner();
   const permissions = useAccountPermissions();
   const [editing, setEditing] = useState<Policy | null>(null);
   useLiveUpdateBlock(!!editing);
@@ -45,6 +49,8 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   // Identity-stable, so CoverageForm's `onSaved` no longer closes over a
   // fresh function every render.
   const refresh = policyRes.refetch;
+  usePolicyNumberRefresh(refresh);
+  const currentPolicy = policies.find(p=>p.id===editing?.id);
 
   // A separate resource keeps policy refreshes from re-reading the carriers.
   const carrierRes = useAsyncResource(
@@ -102,12 +108,17 @@ function AccountPolicies({ accountId }: { accountId: string }) {
     <div className="card">
       <h2>Policies</h2>
 
-      {editing && policies.some(p => p.id === editing.id) && (
+      {editing && currentPolicy && (
         <CoverageForm
           key={editing.id}
           kind="policy"
           accountId={accountId}
           carriers={carriers}
+          linkedNumberEdit={owner && currentPolicy.commissionSnapshotId ? {
+            policy: currentPolicy, refresh,
+            saved: (policyNumber,updatedAt) => setPolicies(rows=>rows.map(row=>
+              row.id===editing.id ? {...row,policyNumber,updatedAt} : row)),
+          } : undefined}
           existing={editing}
           onSaved={() => {
             setEditing(null);
@@ -160,7 +171,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
                       billing, and billing is now the account's Invoices tab —
                       what remained was a read-only restatement of this row.
                       Editing is the button at the end of it. */}
-                  <td>{p.policyNumber || "—"}</td>
+                  <td>{displayPolicyNumber(p.policyNumber,p.id)}</td>
                   <td className="small">{carrierName(p.carrierId)}</td>
                   <td className="small">{(p.lines ?? []).filter(Boolean).join(", ") || "—"}</td>
                   {/* Blank for anything bound before the field existed, which
@@ -179,7 +190,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
                   <td>{fmtDate(p.datePolicyBound?.slice(0, 10))}</td>
                   <td>
                     <Select
-                      aria-label={`Status for policy ${p.policyNumber || p.id}`}
+                      aria-label={`Status for policy ${displayPolicyNumber(p.policyNumber,p.id)}`}
                       disabled={!permissions.assigned || rowStatus[p.id]?.state === "saving" || policyRes.loading || Boolean(policyRes.error) || Boolean(editing)}
                       value={p.status}
                       onChange={(e) =>

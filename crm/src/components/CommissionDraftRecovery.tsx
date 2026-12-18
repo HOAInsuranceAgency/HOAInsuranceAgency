@@ -64,6 +64,9 @@ export default function CommissionDraftRecovery<T extends object>({
     return () => window.clearTimeout(timer);
   }, [current, disabled, busy, resource.loading, resource.loaded, resource.error, error, stale, recoveryPending, intake.version]);
   return <div className="intake-draft-recovery" aria-label={(scope.startsWith("allocation-") ? "Settlement allocation" : ({header:"Statement details",rows:"Source rows",import:"Import mapping",settlement:"Payment details"} as Record<string,string>)[scope] ?? scope) + " working draft"}>
+    {compact&&<div className="intake-draft-status small" aria-live="polite">
+      {busy?'Saving draft…':error||resource.error?'Draft save needs attention':stale?'Earlier draft available':recoveryPending?'Saved draft ready to restore':state==='Waiting to save'?'Waiting to save draft…':draft?.data?'Draft saved · '+new Date(draft.savedAt).toLocaleTimeString():null}
+    </div>}
     <details open={compact ? undefined : true}><summary>Saved working copy{stale ? " · earlier version available" : recoveryPending ? " · available to restore" : error || resource.error ? " · needs attention" : " · automatic recovery"}</summary>
     <p role="status" className="small"><strong>{busy ? 'Saving…' : error || resource.error ? 'Needs retry' : stale ? 'Compare saved draft' : recoveryPending ? 'Saved draft available' : state}</strong> · Changes save privately after you pause. Review confirmations are never saved.</p>
     <div className="intake-actions">

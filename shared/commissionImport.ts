@@ -34,6 +34,12 @@ export function importedMoney(value: string): number {
   const amount = decimal((parentheses ? '-' : '') + text.replace(/,/g, ''));
   return integer(amount, -MONEY_MAX, MONEY_MAX, 'agency commission');
 }
+export function statementBusinessType(value?: string): CommissionPolicy['transaction'] | undefined {
+  const text = value?.trim().toUpperCase().replace(/\s+/g, ' ');
+  if (text === 'NEW' || text === 'NEW BUSINESS') return 'NEW';
+  if (text === 'RENEWAL') return 'RENEWAL';
+}
+
 /** Match exact carrier + policy number + optional effective date. Ambiguity stays unresolved. */
 export function prepareStatementImport(rows: string[][], mapping: StatementImportMapping, policies: CommissionPolicy[], carrierId: string, start = 1, count = 20) {
   if (!carrierId) throw new Error('Choose the carrier before importing.');
@@ -54,15 +60,18 @@ export function prepareStatementImport(rows: string[][], mapping: StatementImpor
       if (references.filter(r => r === lineRef.toLowerCase()).length !== 1 || known.has(lineRef.toLowerCase())) throw new Error('Transaction reference is duplicated in this file or already posted.');
       if (effective) day(effective);
       const transaction = get(row, mapping.transaction).toUpperCase();
-      const kinds: Record<string, StatementLine['kind']> = { RECEIPT: 'RECEIPT', COMMISSION: 'RECEIPT', NEW: 'RECEIPT', RENEWAL: 'RECEIPT', REVERSAL: 'REVERSAL', RESTORATION: 'RESTORATION' };
-      const kind = mapping.transaction < 0 ? 'RECEIPT' : kinds[transaction];
+      const kinds: Record<string, StatementLine['kind']> = { RECEIPT: 'RECEIPT', COMMISSION: 'RECEIPT', REVERSAL: 'REVERSAL', RESTORATION: 'RESTORATION' };
+      const businessType = statementBusinessType(transaction);
+      const kind = mapping.transaction < 0 || businessType ? 'RECEIPT' : kinds[transaction];
       if (!kind) throw new Error('Unrecognized transaction type. Map to RECEIPT, REVERSAL, or RESTORATION; review endorsements separately.');
       const agencyCents = importedMoney(get(row, mapping.amount));
       if (!agencyCents || (kind === 'REVERSAL' ? agencyCents > 0 : agencyCents < 0)) throw new Error('Commission amount and transaction sign disagree.');
       const matches = policies.filter(p => p.carrierId === carrierId && p.policyNumber.trim().toUpperCase() === policyNumber.toUpperCase() && (!effective || p.effectiveDate === effective));
       if (matches.length !== 1) warnings.push(`${label}: ${matches.length ? 'multiple policy terms match' : 'no exact policy match'}; select the correct term in the draft.`);
+      const conflict = matches.length === 1 && businessType && matches[0].transaction !== businessType;
+      if (conflict) warnings.push(`${label} lists ${businessType} and the CRM lists ${matches[0].transaction}. Verify the term and rate before matching.`);
       if (kind !== 'RECEIPT') warnings.push(`${label}: link the original receipt or reversal before saving.`);
-      lines.push({ sourceRow: index + 1, policyId: matches.length === 1 ? matches[0].id : '', lineRef, agencyCents, kind, eligible: false, reviewStatus: 'PENDING', eligibilityNote: '' });
+      lines.push({ sourceRow: index + 1, policyId: matches.length === 1 && !conflict ? matches[0].id : '', lineRef, agencyCents, kind, eligible: false, reviewStatus: 'PENDING', eligibilityNote: '' });
     } catch (error) { errors.push(`${label}: ${error instanceof Error ? error.message : 'Invalid row.'}`); }
   }
   if (!lines.length && !errors.length) errors.push('The selected rows contain no transactions.');

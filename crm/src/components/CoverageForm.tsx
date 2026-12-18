@@ -1,3 +1,5 @@
+import { LinkedPolicyNumber, type LinkedNumberEdit } from "./LinkedPolicyNumber";
+import { carrierPolicyNumber } from "../lib/commissionPolicySearch";
 import CoverageDetailsEditor from "./CoverageDetailsEditor";
 import { normalizeCoverageDetails, coverageGroups } from "../../../shared/coverageDetails";
 import { str, inputValue } from "../lib/formCodec";
@@ -52,6 +54,7 @@ export default function CoverageForm({
   kind,
   accountId,
   carriers,
+  linkedNumberEdit,
   existing,
   onSaved,
   onCancel,
@@ -62,6 +65,7 @@ export default function CoverageForm({
   onBusyChange?:(busy:boolean)=>void;onDirtyChange?:(dirty:boolean)=>void;compactHeader?:boolean;
   accountId: string;
   carriers: Carrier[];
+  linkedNumberEdit?: LinkedNumberEdit;
   existing: Quote | Policy | null;
   onSaved: (addAnother?: boolean) => void;
   initialCarrierId?: string;
@@ -71,6 +75,10 @@ export default function CoverageForm({
   const { busy: saving } = saveStatus;
   const error = saveStatus.status.state === "error" ? saveStatus.status.message : "";
   const isPolicy = kind === "policy";
+  const [numberState,setNumberState] = useState<'editing'|'saving'>();
+  const canSync = isPolicy && !!linkedNumberEdit &&
+    !!(existing as Policy | null)?.commissionSnapshotId && linkedNumberEdit.policy.id===existing?.id;
+  const numberPending = canSync && !!numberState;
   const policies = useAsyncResource(() => isPolicy ? Promise.resolve([]) : listAllPages(token => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken: token })), [accountId, isPolicy], { initialData: [] , live: true });
   const editing = !!existing;
   const asPolicy = existing as Policy | null;
@@ -175,7 +183,7 @@ export default function CoverageForm({
 
   async function save(addAnother = false) {
     const submitted = form;
-    if (saveStatus.isPending()) return;
+    if (saveStatus.isPending() || numberPending) return;
     let brokerFee: number, passThroughCharges: PassThroughCharge[], clientConditions: string;
     const ipfsAmount = form.financeWithIpfs ? Number(form.ipfsAmountFinanced) : null;
     try {
@@ -330,12 +338,13 @@ export default function CoverageForm({
             ))}
           </Select>}
         </Field>
-        {isPolicy && (
+        {canSync ? <LinkedPolicyNumber {...linkedNumberEdit} onPending={setNumberState}/> : isPolicy && (
           <Field label="Policy number" id="coverage-policy-number"
-            help={asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href="/commissions">Commissions</a> to keep policy and payroll records consistent.</>}>
+            help={asPolicy?.commissionSnapshotId && <>The Owner can update this number in <a href={'/commissions?tab=ledger&policyId='+encodeURIComponent(asPolicy.commissionSnapshotId)}>Commissions</a> to keep policy and payroll records consistent.</>}>
             {control => <Input {...control}
               disabled={!!asPolicy?.commissionSnapshotId}
-              value={form.policyNumber}
+              value={asPolicy?.commissionSnapshotId ? carrierPolicyNumber(form.policyNumber,existing?.id) : form.policyNumber}
+              placeholder="Policy number pending"
               onChange={(e) => setF("policyNumber", e.target.value)}
             />}
           </Field>
@@ -555,11 +564,12 @@ export default function CoverageForm({
         </Field>
       </div></details>
       <div className="form-actions">
-        <Button variant="primary"  disabled={saving} onClick={() => void save()}>
+        {numberPending && <span className="small muted">Save or discard the policy number before saving other changes.</span>}
+        <Button variant="primary"  disabled={saving || numberPending} onClick={() => void save()}>
           {saving ? "Saving…" : editing ? "Save changes" : "Save quote"}
         </Button>
         {!editing && !isPolicy && <Button variant="secondary" disabled={saving} onClick={() => void save(true)}>Save & add another quote</Button>}
-        <Button variant="link"  disabled={saving} onClick={() => { if (!saveStatus.isPending()) onCancel(); }}>
+        <Button variant="link" disabled={saving || numberState==='saving'} onClick={() => { if (!saveStatus.isPending()) onCancel(); }}>
           Cancel
         </Button>
         {error && <span className="error-text">{error}</span>}

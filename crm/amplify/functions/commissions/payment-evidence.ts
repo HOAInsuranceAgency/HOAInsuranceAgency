@@ -47,11 +47,11 @@ export async function recordEvidencePayments(actor:string,input:store.Data) {
     const next={...batch,payments,...(paid?{status:'PAID' as const,actualPaidOn:payments.map(p=>p.paidOn).sort().at(-1),reference:item.reference}:{})};
     updated.set(batch.id,next);writes.push(change('BATCH',next,batch),change('PAYROLL_EVENT#'+id,record),change('PAYROLL_EVENT_REFERENCE',record));
   }
-  if(!writes.length)return {ok:true};
+  if(!writes.length)return {ok:true,alreadyRecorded:true};
   if(cycle.version!==input.version)throw new Error('Payroll changed. Review the remaining amounts.');
   assertPaymentReady(cycle,batches);
   const complete=batches.every(b=>batchPaidCents(updated.get(b.id)??b)===b.totalCents);
   writes.push(change('PAYROLL_CYCLE',{...cycle,...(complete?{status:'PAID',paidOn:batches.flatMap(b=>(updated.get(b.id)??b).payments??[]).map(p=>p.paidOn).sort().at(-1),paymentReference:'See employee payment evidence'}:{})},cycle));
   await store.commit(writes,actor,[condition(paymentEvidenceKind(id),evidence)]);
-  return {ok:true};
+  return {ok:true,recordedCount:updated.size,skippedCount:evidence.items.length-updated.size};
 }

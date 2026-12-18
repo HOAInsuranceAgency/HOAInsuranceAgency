@@ -1,4 +1,8 @@
-param([switch]$NoBrowser)
+param(
+  [switch]$NoBrowser,
+  [ValidateSet('december','reference','late','eligibility','matching','followup','linking','processing','checks','months','historical')]
+  [string]$Scenario
+)
 $ErrorActionPreference = 'Stop'
 $previewRoot = $PSScriptRoot
 $crmPath = Join-Path $previewRoot 'crm'
@@ -21,4 +25,6 @@ if ($response) {
     Start-Process -FilePath $nodePath -ArgumentList @($quotedVitePath,'preview','--config',$configPath,'--configLoader','runner','--host','127.0.0.1','--port','8925','--strictPort') -WorkingDirectory $crmPath -WindowStyle Hidden -RedirectStandardOutput (Join-Path $previewRoot 'evidence/preview-server.log') -RedirectStandardError (Join-Path $previewRoot 'evidence/preview-server-error.log') | Out-Null
   } finally { Pop-Location }
 }
+if ($Scenario) { $previewUrl += 'api.html?scenario=' + $Scenario }
+Write-Output $previewUrl
 if (-not $NoBrowser) { Start-Process $previewUrl }

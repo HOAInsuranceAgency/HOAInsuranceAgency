@@ -482,3 +482,46 @@ it('shows the retained-terms review blocker before binding a revised draft',asyn
  expect(screen.getByText(/review of the retained terms from the revised quote/)).toBeVisible();
  expect(screen.queryByRole('button',{name:'Confirm bind'})).toBeNull();expect(h.bind).not.toHaveBeenCalled();
 });
+
+
+it('offers the Owner an independent original writer and resets consent after changing attribution',async()=>{
+  h.quotes.mockResolvedValue({data:[quote]});
+  const fallback=h.request.getMockImplementation()!;
+  h.request.mockImplementation((operation,args)=>operation==='team'?{team:[
+    {userId:'servicing',enabled:true,name:'Service team'}, {userId:'writer',enabled:true,name:'Agency owner'},
+    {userId:'former',enabled:false,name:'Former staff'}]}:operation==='commercialTable'?
+    {items:[{accountId:account.id,salespersonId:'servicing'}]}:fallback?.(operation,args));
+  render(<OwnerContext.Provider value={true}><QuotesPanel account={account} onAccountChange={vi.fn()}/></OwnerContext.Provider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Bind'}));
+  await screen.findByRole('option',{name:'Agency owner'});
+  expect(screen.queryByRole('option',{name:'Former staff'})).toBeNull();
+  const consent=screen.getByLabelText('I confirmed the exact premium and agency commission percentage.');
+  fireEvent.click(consent);
+  fireEvent.change(screen.getByLabelText('Original writer'),{target:{value:'writer'}});
+  expect(consent).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(/Owner-written · agency only/));
+  fireEvent.change(screen.getByLabelText('Bill type (required)'),{target:{value:'DIRECT'}});
+  fireEvent.click(consent);
+  const submit=screen.getByRole('button',{name:'Confirm bind'});
+  await waitFor(()=>expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  await waitFor(()=>expect(h.bind).toHaveBeenCalledOnce());
+  expect(JSON.parse(h.bind.mock.calls[0][0].input)).toMatchObject({originalWriterId:'writer',expectedSalespersonId:'servicing',ownerWritten:true});
+});
+
+it('lets an ordinary bind defer a missing rate and explains that earnings are on hold', async () => {
+  h.quotes.mockResolvedValue({ data: [{ ...quote, commissionPct: null }] });
+  h.preview.mockResolvedValue({ data: { ok:true, setupPending:true, carrierTermsVersion:0, basis:'UNSPECIFIED' } });
+  h.bind.mockResolvedValue({ data: {ok:true,policy:{id:'pending'},account,commissionSetupPending:true} });
+  render(<QuotesPanel account={account} onAccountChange={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Bind'}));
+  fireEvent.change(screen.getByLabelText('Bill type (required)'),{target:{value:'DIRECT'}});
+  await screen.findByText(/Carrier terms are missing/);
+  const submit = screen.getByRole('button',{name:'Confirm bind'});
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('I confirmed the premium and will leave commission setup pending.'));
+  expect(submit).toBeEnabled();
+  fireEvent.click(submit);
+  expect(await screen.findByText(/before employee earnings can be calculated/)).toBeVisible();
+  expect(JSON.parse(h.bind.mock.calls[0][0].input)).toMatchObject({allowPendingSetup:true,agencyRate:''});
+});

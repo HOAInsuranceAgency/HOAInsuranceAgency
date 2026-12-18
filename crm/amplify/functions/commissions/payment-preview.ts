@@ -18,7 +18,10 @@ export async function previewCarrierPaymentTerms(event: Event) {
   if (issuedRenewal && quote.billType != null && (quote.carrierBillToAgency === true ? 'DIRECT' : quote.billType) !== billType)
     throw new Error('The carrier’s billing type must match the recorded quote.');
   const terms = await get<CarrierCommissionTerms>('CARRIER', required(quote.carrierId, 'a carrier'));
-  if (!terms) throw new Error('An Owner must configure this carrier’s commission payment terms before binding.');
+  if (!terms) {
+    if (issuedRenewal) throw new Error('An Owner must configure this carrier’s commission payment terms before binding.');
+    return { carrierTermsVersion: 0, basis: 'UNSPECIFIED' as const, setupPending: true };
+  }
   const selected = selectCarrierPaymentTerms(terms, {
     effectiveDate: day(quote.effectiveDate),
     lines: Array.isArray(quote.lines) ? quote.lines.filter((v): v is string => typeof v === 'string') : [],

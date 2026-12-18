@@ -572,3 +572,64 @@ it('refuses binding a draft revision until retained terms have been reviewed',as
  h.rows.set('Quote:q',{...quote,status:'DRAFT',coverageReviewRequired:true});
  await expect(bindPolicy(event,input())).rejects.toThrow('retained terms');expect(h.commit).not.toHaveBeenCalled();
 });
+
+it('freezes a different original writer without moving the service handoff',async()=>{
+  h.rows.set('Communication:eligibility:writer',{id:'eligibility:writer',version:2,data:{userId:'writer',name:'Other Writer',enabled:true}});
+  const base=h.get.getMockImplementation()!;
+  h.get.mockImplementation(async(k,id)=>k==='PLAN'?{...(await base(k,id)),producerId:id,id,name:'Other Writer'}:base(k,id));
+  await bindPolicy(event,{...input(),originalWriterId:'writer',expectedSalespersonId:'producer'});
+  expect(h.commit.mock.calls[0][0][0].value).toMatchObject({producerId:'writer',producerName:'Other Writer',producerBps:1600,
+    originalWriter:{id:'writer',servicingId:'producer',recordedBy:'owner'}});
+  const checks=h.commit.mock.calls[0][2].map((e:any)=>e.ConditionCheck?.Key?.userId).filter(Boolean);
+  expect(checks).toContain('producer');
+  expect(new Set(checks).size).toBe(checks.length);
+});
+it('supports a named owner without an employee agreement and checks authority, identity and stale servicing assignments',async()=>{
+  const args={...input(),originalWriterId:'owner',ownerWritten:true};
+  await expect(bindPolicy({...event, identity:{sub:'staff',groups:['STAFF']}, request:{headers:{'x-crm-role':'STAFF'}}},args)).rejects.toThrow(/Only an Owner/);
+  await expect(bindPolicy(event,{...args,expectedSalespersonId:'old'})).rejects.toThrow(/salesperson changed/);
+  await expect(bindPolicy(event,args)).rejects.toThrow(/active original writer/);
+  expect(h.commit).not.toHaveBeenCalled();
+  h.rows.set('Communication:eligibility:owner',{id:'eligibility:owner',version:2,data:{userId:'owner',name:'Agency Owner',enabled:true}});
+  const base=h.get.getMockImplementation()!;
+  h.get.mockImplementation((k,id)=>k==='PLAN'?undefined:base(k,id));
+  await expect(bindPolicy(event,args)).resolves.toMatchObject({commissionSetupPending:false});
+  expect(h.commit.mock.calls[0][0][0].value).toMatchObject({producerId:'owner',producerBps:0,planVersion:0,ownerWritten:{by:'owner'},entries:[]});
+  const checks=h.commit.mock.calls[0][2].map((e:any)=>e.ConditionCheck?.Key?.userId).filter(Boolean);
+  expect(checks).toContain('producer');
+  expect(new Set(checks).size).toBe(checks.length);
+});
+
+it('records a non-earning pending setup once when a normal bind lacks a plan, rate and carrier terms', async () => {
+  const incomplete = { ...quote, commissionPct: undefined };
+  h.rows.set('Quote:q', incomplete);
+  const original = h.get.getMockImplementation()!;
+  h.get.mockImplementation((kind,id) => ['PLAN','CARRIER'].includes(kind) ? undefined : original(kind,id));
+  expect(await previewCarrierPaymentTerms({ ...event, arguments: {quoteId:'q',billType:'DIRECT'} }))
+    .toMatchObject({setupPending:true,carrierTermsVersion:0});
+  const request = {...input(),terms:packageTerms(incomplete),agencyRate:'',allowPendingSetup:true};
+  const result = await bindPolicy(event, request);
+  expect(result.commissionSetupPending).toBe(true);
+  expect(result.policy).not.toHaveProperty('commissionSnapshotId');
+  const [changes,,guards] = h.commit.mock.calls[0];
+  expect(changes).toEqual([{kind:'PENDING_SETUP',value:expect.objectContaining({
+    id:result.policy.id,status:'PENDING',producerId:'producer',entries:[],premiumCents:10000000,
+  })}]);
+  expect(changes[0].value.issues).toHaveLength(3);
+  expect(guards).toContainEqual({ConditionCheck:expect.objectContaining({
+    Key:{kind:'PLAN',id:'producer'},ConditionExpression:'attribute_not_exists(id)',
+  })});
+  h.rows.set('Policy:'+result.policy.id, result.policy);
+  h.get.mockImplementation((kind,id)=>kind==='PENDING_SETUP'?changes[0].value:original(kind,id));
+  await expect(bindPolicy(event,request)).resolves.toMatchObject({replayed:true,commissionSetupPending:true});
+  expect(h.commit).toHaveBeenCalledOnce();
+});
+it('reserves the policy number in the bind transaction and blocks simultaneous claims for that term',async()=>{
+  await bindPolicy(event,input());
+  const guard=h.commit.mock.calls[0][2].find((g:any)=>g.Put?.Item?.kind==='POLICY_NUMBER');
+  expect(guard.Put).toMatchObject({TableName:'commissions',ConditionExpression:'attribute_not_exists(id)'});
+  const original=h.get.getMockImplementation()!;
+  h.get.mockImplementation((kind,id)=>kind==='POLICY_NUMBER' && id===guard.Put.Item.id?{policyId:'other'}:original(kind,id));
+  await expect(bindPolicy(event,{...input(),policyNumber:' pol-1 '})).rejects.toThrow(/already assigned/);
+  expect(h.commit).toHaveBeenCalledOnce();
+});

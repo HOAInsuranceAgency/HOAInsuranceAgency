@@ -90,6 +90,29 @@
   accent-color: var(--accent, #2e7dd1);
 }
 
+.ui-review-fields :is(.ui-input[data-ui-appearance='field'], .ui-select, .ui-textarea) {
+  font-weight: 400;
+}
+
+.ui-input.ui-input--upload[type="file"] { padding:5px; background:var(--card); }
+.ui-input.ui-input--upload::file-selector-button {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--navy);
+  border-radius: 5px;
+  font: inherit;
+  font-size:13px;
+  font-weight:600;
+  padding: 7px 12px;
+  margin-inline-end:10px;
+  cursor: pointer;
+}
+
+.ui-review-fields :is(.ui-input[data-ui-appearance='field'], .ui-select, .ui-textarea)[aria-invalid='true'] {
+  border-color: #b1362b;
+  background-color: #fff8f7;
+}
+
 @media (forced-colors: active) {
   .ui-select:not([data-listbox]) {
     appearance: auto;

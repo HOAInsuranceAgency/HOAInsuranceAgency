@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), policies: vi.fn() }));
+const h = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), policies: vi.fn(), sync: vi.fn() }));
+vi.mock("../lib/commissions",()=>({commissionAction:h.sync}));
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models: { Policy: { update: h.update, list: h.policies }, Quote: { create: h.create, update: h.update } } }) }));
 import CoverageForm from "./CoverageForm";
 beforeEach(() => { h.create.mockReset(); h.update.mockReset(); h.policies.mockReset().mockResolvedValue({ data: [] }); });
@@ -101,7 +102,7 @@ it('routes tracked policy number corrections to the synchronized commission work
     onSaved={saved} onCancel={() => {}} />);
   expect(screen.getByLabelText('Policy number')).toBeDisabled();
   expect(screen.getByLabelText('Policy number')).toHaveAccessibleDescription('The Owner can update this number in Commissions to keep policy and payroll records consistent.');
-  expect(screen.getByRole('link', { name: 'Commissions' })).toHaveAttribute('href', '/commissions');
+  expect(screen.getByRole('link', { name: 'Commissions' })).toHaveAttribute('href', '/commissions?tab=ledger&policyId=p');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalled();
   expect(h.update.mock.calls[0][0]).not.toHaveProperty('policyNumber');
@@ -248,4 +249,36 @@ it('requires retained revision terms to be reviewed before marking the offer quo
   fireEvent.click(screen.getByLabelText('I reviewed the retained terms against the revised offer.'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' })));
   expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'QUOTED', coverageReviewRequired: false }));
+});
+
+it('saves the missing number once from Policies and keeps unrelated coverage edits open through a retry',async()=>{
+  const policy={id:'bound-1',accountId:'a',commissionSnapshotId:'bound-1',policyNumber:'bound-1',updatedAt:'v1',effectiveDate:'2026-11-11',status:'ACTIVE'} as import('../lib/client').Policy;
+  const saved=vi.fn(),refresh=vi.fn(),onSaved=vi.fn();
+  const editor=(current:typeof policy)=><CoverageForm kind="policy" accountId="a" carriers={[]}
+    existing={policy} linkedNumberEdit={{policy:current,saved,refresh}} onSaved={onSaved} onCancel={()=>{}}/>;
+  const view=render(editor(policy));
+  const number=screen.getByLabelText('Policy number');
+  expect(number).toHaveValue('');
+  expect(number).toHaveAttribute('placeholder','Policy number pending');
+  fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'Keep this edit'}});
+  fireEvent.change(number,{target:{value:'BP99000001'}});
+  expect(screen.getByRole('button',{name:'Save changes'})).toBeDisabled();
+  h.sync.mockRejectedValueOnce(new Error('Temporary failure')).mockResolvedValueOnce({ok:true,policyUpdatedAt:'v2'});
+  await act(async()=>fireEvent.click(screen.getByText('Save policy number')));
+  expect(number).toHaveValue('BP99000001');
+  expect(saved).not.toHaveBeenCalled();
+  await act(async()=>fireEvent.click(screen.getByText('Retry number save')));
+  expect(h.sync).toHaveBeenLastCalledWith('updatePolicyNumber',{id:'bound-1',accountId:'a',policyUpdatedAt:'v1',policyNumber:'BP99000001'});
+  expect(saved).toHaveBeenCalledWith('BP99000001','v2');
+  expect(h.update).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
+  view.rerender(editor({...policy,policyNumber:'BP99000001',updatedAt:'v2'}));
+  expect(screen.getByText('Policy and commission tracking updated.')).toBeVisible();
+  expect(screen.getByLabelText('Notes')).toHaveValue('Keep this edit');
+  fireEvent.change(number,{target:{value:'draft'}});
+  view.rerender(editor({...policy,policyNumber:'other',updatedAt:'v3'}));
+  expect(number).toHaveValue('draft');
+  expect(screen.getByText('Save policy number')).toBeDisabled();
+  fireEvent.click(screen.getByText('Discard number edit'));
+  expect(number).toHaveValue('other');
 });
