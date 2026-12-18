@@ -29,6 +29,7 @@ export function LegacyPolicies({
         filter: {
           and: [
             { commissionSnapshotId: { attributeExists: false } },
+            { commissionSetupPending: { attributeExists: false } },
             { policyNumber: { contains: query } },
           ],
         },

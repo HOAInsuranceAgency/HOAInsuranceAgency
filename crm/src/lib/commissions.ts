@@ -1,10 +1,12 @@
 import { privateApiRecord, privateApiError, ApiResponseError } from './apiResponse';
 import { type CommissionOperationName, isCommissionOperationName } from '../../../shared/apiOperations';
 import { client } from './client';
+import { notifyPolicyNumberChange } from './policyNumberUpdates';
 import type { CommissionOverview, CommissionBasis, CarrierPaymentArrangement } from '../../../shared/commissions';
 import type { CommissionOperation, CommissionInput, CommissionResult, CommissionFileUpload, CommissionFileRead } from './commissionContracts';
 export type { CommissionOperation, CommissionInput, CommissionResult } from './commissionContracts';
 export interface CarrierPaymentPreview {
+  setupPending?: boolean;
   carrierTermsVersion: number;
   basis: CommissionBasis | 'UNSPECIFIED';
   payment?: Pick<CarrierPaymentArrangement,
@@ -28,12 +30,16 @@ export function commissionAction(operation: 'file', input: CommissionFileRead): 
 export function commissionAction<K extends CommissionOperation>(operation: K, input: NoInfer<CommissionInput<K>>): Promise<CommissionResult<K>>;
 export async function commissionAction(operation: CommissionOperation | 'file', input: CommissionInput<CommissionOperation> | CommissionFileUpload | CommissionFileRead): Promise<unknown> {
   if (!isCommissionOperationName(operation)) throw new ApiResponseError('Unknown commission operation.', { code: 'INVALID_API_OPERATION' });
-  return commissionResponse(await client.mutations.commissionAction({ operation, input: JSON.stringify(input) }).catch(privateApiError));
+  const result = commissionResponse(await client.mutations.commissionAction({ operation, input: JSON.stringify(input) }).catch(privateApiError));
+  if (operation === 'updatePolicyNumber') notifyPolicyNumberChange();
+  return result;
 }
 
 /** Versioned workflow payloads are validated by their server operation. Existing
  * policy and binding callers retain their operation-specific typed contract. */
 export async function commissionWorkflowAction<T = { ok: true }>(operation: CommissionOperationName, input: object): Promise<T> {
   if (!isCommissionOperationName(operation)) throw new ApiResponseError('Unknown commission operation.', { code: 'INVALID_API_OPERATION' });
-  return commissionResponse<T>(await client.mutations.commissionAction({operation, input: JSON.stringify(input)}).catch(privateApiError));
+  const result = commissionResponse<T>(await client.mutations.commissionAction({operation, input: JSON.stringify(input)}).catch(privateApiError));
+  if (operation === 'updatePolicyNumber') notifyPolicyNumberChange();
+  return result;
 }

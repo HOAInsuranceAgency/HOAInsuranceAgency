@@ -1,13 +1,19 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-export type CommissionDestination = { tab: string; depositId?: string; intakeId?: string; newIntake?: boolean; intakeReference?: string; intakeStep?: number; statementId?: string; policyId?: string; departureId?: string; adjustmentId?: string; earningId?: string; cycleId?: string; earningKeys?: string[]; producerId?: string };
-export const CommissionWorkflowContext = createContext<{ target: CommissionDestination; navigate: (target: CommissionDestination) => void; storageKey?: string; remember?: (target: Partial<CommissionDestination>) => void }>({ target: { tab: 'queue' }, navigate: () => {} });
+import type {ReviewField} from '../../../shared/commissionIntake';
+
+export type CommissionSection = 'commission-agreements' | 'commission-plan-assignments' | 'commission-carrier-terms' |
+  'commission-account-eligibility' | 'commission-existing-policies' | 'commission-payroll-schedules' |
+  'commission-add-payroll-month' | 'commission-report-delivery';
+export type CommissionDestination = { tab: string; openHistory?: boolean; originTab?: string; settingsSection?: CommissionSection; decisionRowId?: string; payrollPhase?: 'prepare' | 'review' | 'finish'; depositId?: string; intakeId?: string; newIntake?: boolean; intakeReference?: string; intakeStep?: number; intakeRow?: {id:string; version:number; field:ReviewField}; statementId?: string; policyId?: string; departureId?: string; adjustmentId?: string; earningId?: string; cycleId?: string; earningKeys?: string[]; producerId?: string };
+export const CommissionWorkflowContext = createContext<{ target: CommissionDestination; navigate: (target: CommissionDestination) => void; storageKey?: string; receiptCutoff?: string; remember?: (target: Partial<CommissionDestination>) => void }>({ target: { tab: 'queue' }, navigate: () => {} });
 export const useCommissionWorkflow = () => useContext(CommissionWorkflowContext);
 /** Only navigation preferences belong in browser storage. Working values stay private on the server. */
-export function useCommissionPreference<T>(name: string, initial: T) {
+export function useCommissionPreference<T>(name: string, initial: T, preferInitial = false) {
   const { storageKey } = useCommissionWorkflow();
   const [value, setValue] = useState(initial);
   const loaded = useRef('');
-  const changedBeforeLoad = useRef(false);
+  // A link to an explicit payroll takes priority over the previously viewed month.
+  const changedBeforeLoad = useRef(preferInitial);
   useEffect(() => {
     if (!storageKey) return;
     const key = storageKey + ':' + name;

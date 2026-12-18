@@ -32,6 +32,14 @@ it('finds a later matching policy and leaves its selection to the reviewer', asy
   expect(adopted).toHaveBeenCalledWith('p');
   expect(h.action).not.toHaveBeenCalled();
 });
+it('directs pending binds to the setup queue instead of starting a second adoption', async () => {
+  h.list.mockResolvedValue({data:[{id:'pending',policyNumber:'A123456',commissionSetupPending:true}]});
+  const {adopted} = mount();
+  expect(await screen.findByText(/Finish the original binding in Commission setup due/)).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Complete commission tracking'})).toBeNull();
+  expect(adopted).not.toHaveBeenCalled();
+});
+
 it('invalidates private state when a later search page denies access', async () => {
   h.list.mockResolvedValueOnce({data:[],nextToken:'later'})
     .mockResolvedValueOnce({data:[],errors:[{message:'Access denied',errorType:'Unauthorized'}]});
@@ -114,4 +122,65 @@ it('keeps valid account history available and confirms receipt-only tracking for
     policyId:'old',actualReceiptsOnly:true,confirmed:true,policyUpdatedAt:'before',
   }));
   expect(h.action.mock.calls.some(([op])=>op==='saveCarrier')).toBe(false);
+});
+
+it('allows an existing term to be selected by account even when the number search fails',async()=>{
+  h.list.mockResolvedValue({data:[]});
+  const {adopted}=mount();
+  await screen.findByText(/No matching policy found/);
+  fireEvent.click(screen.getByText('Find a tracked policy by account or term'));
+  fireEvent.change(screen.getByLabelText('Account name or effective date'),{target:{value:data.policies[0].accountName}});
+  fireEvent.click(screen.getByRole('button',{name:'Match this term'}));
+  expect(adopted).toHaveBeenCalledWith(data.policies[0].id);
+  expect(h.action).not.toHaveBeenCalled();
+});
+
+it('starts with the insured and effective date even with no policy number, and never creates duplicate tracking',async()=>{
+  const current={...data.policies[0],accountName:'Cedar Trust',policyNumber:'bound-internal',effectiveDate:'2026-11-11'};
+  const older={...current,id:'old',effectiveDate:'2025-11-11'};
+  const adopted=vi.fn();
+  h.list.mockResolvedValue({data:[
+    {id:'linked',accountId:current.accountId,policyNumber:'bound-hidden',effectiveDate:'2026-11-11',commissionSnapshotId:'unavailable'},
+    {id:'untouched',accountId:current.accountId,policyNumber:'P-12',effectiveDate:'2026-11-11',account:{name:'Cedar Trust'}},
+  ]});
+  render(<CommissionPolicyLink policyNumber="" carrierId="c" sourceContext={{insured:'Cedar Trust',effectiveDate:'2026-11-11'}}
+    data={{...data,policies:[older,current]}} refresh={vi.fn()} adopted={adopted} denied={vi.fn()} renderAccountSetup={()=>null}/>);
+  await screen.findByText(/Already linked/);
+  expect(h.list).toHaveBeenCalledWith(expect.objectContaining({filter:{and:[
+    {carrierId:{eq:'c'}},{or:[{effectiveDate:{eq:'2026-11-11'}},{accountId:{eq:current.accountId}}]}
+  ]}}));
+  expect(screen.getByLabelText('Account name or effective date')).toHaveValue('Cedar Trust');
+  expect(screen.getByRole('button',{name:'Complete commission tracking'})).toBeEnabled();
+  expect(screen.queryByText(/bound-hidden|bound-internal/)).toBeNull();
+  const terms=screen.getAllByRole('button',{name:'Match this term'});
+  expect(terms[1]).toBeDisabled();
+  expect(adopted).not.toHaveBeenCalled();
+  fireEvent.click(terms[0]);
+  expect(adopted).toHaveBeenCalledWith(current.id);
+  expect(h.action).not.toHaveBeenCalled();
+});
+
+it('refreshes a pending number in the open search and uses the original tracked term without creating another record',async()=>{
+  const renderLookup=(number:string,adopted:(id:string)=>void)=>
+    <CommissionPolicyLink policyNumber="BP99000001" sourceContext={{effectiveDate:'2026-11-11'}} carrierId="c"
+      data={{...data,policies:[{...commissionPolicy(),id:'bound-1',policyNumber:number,effectiveDate:'2026-11-11'}]}}
+      refresh={vi.fn()} adopted={adopted} denied={vi.fn()} renderAccountSetup={()=>null}/>;
+  const crm={id:'bound-1',commissionSnapshotId:'bound-1',effectiveDate:'2026-11-11'};
+  h.list.mockResolvedValueOnce({data:[crm]}).mockResolvedValue({data:[{...crm,policyNumber:'BP99000001'}]});
+  const adopted=vi.fn();
+  const view=render(renderLookup('bound-1',adopted));
+  await screen.findByText('Policy number pending');
+  view.rerender(renderLookup('bound-1',adopted));
+  expect(h.list).toHaveBeenCalledTimes(1);
+  view.rerender(renderLookup('BP99000001',adopted));
+  await screen.findByText('BP99000001');
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(adopted).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Use this policy'}));
+  expect(adopted).toHaveBeenCalledWith('bound-1');
+  view.unmount();
+  render(renderLookup('BP99000001',adopted));
+  expect(await screen.findByText('BP99000001')).toBeVisible();
+  expect(screen.queryByText('Complete commission tracking')).toBeNull();
+  expect(h.action).not.toHaveBeenCalled();
 });

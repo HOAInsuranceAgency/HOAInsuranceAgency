@@ -122,6 +122,7 @@ function QuotesPanelContent({
   const [editing, setEditing] = useState<Quote | null>(null);
   const permissions = useAccountPermissions();
   const [binding, setBinding] = useState<Quote | null>(null);
+  const [setupDeferred, setSetupDeferred] = useState(false);
   const [bindError, setBindError] = useState("");
   const [authorization, setAuthorization] = useState<Quote | null>(null);
   const [clientAuthorized, setClientAuthorized] = useState(false);
@@ -409,7 +410,7 @@ function QuotesPanelContent({
                             <Button variant="link"
                               className="quote-action"
                               disabled={!permissions.bind || statusSave.busy || !!binding}
-                              onClick={() => setBinding(qt)}
+                              onClick={() => { setSetupDeferred(false); setBinding(qt); }}
                             >
                               Bind
                             </Button>
@@ -520,7 +521,8 @@ function QuotesPanelContent({
             key={binding.id}
             quote={binding}
             account={account}
-            onDone={(updated) => {
+            onDone={(updated, pending) => {
+              setSetupDeferred(!!pending);
               setBinding(null);
               refresh();
               if (updated) onAccountChange(updated);
@@ -528,6 +530,9 @@ function QuotesPanelContent({
             onError={setBindError}
           />
         )}
+        {setupDeferred && <p className="quotes-feedback" role="status">
+          Policy created. An Owner must finish setup in Commissions before employee earnings can be calculated.
+        </p>}
         {bindError && (
           <p className="error-text quotes-feedback" role="alert">
             {bindError}
@@ -547,10 +552,22 @@ function BindForm({
 }: {
   quote: Quote;
   account: Account;
-  onDone: (updatedAccount: Account | null) => void;
+  onDone: (updatedAccount: Account | null, setupPending?: boolean) => void;
   onError: (msg: string) => void;
 }) {
   const owner = useIsOwner();
+  const [writerId,setWriterId]=useState('');
+  const [ownerWritten,setOwnerWritten]=useState(false);
+  const writers=useAsyncResource(async()=>{
+    if (!owner) return;
+    const [accounts,people]=await Promise.all([
+      communicationRequest('commercialTable',{accountIds:[account.id]}),
+      communicationRequest('team',{}),
+    ]);
+    const servicingId=accounts.items?.find(a=>a.accountId===account.id)?.salespersonId;
+    const team=(people.team??[]).filter(person=>person.enabled);
+    return {servicingId,team,assigned:team.find(p=>p.userId===servicingId)?.name};
+  },[account.id,owner]);
   const [policyNumber, setPolicyNumber] = useState("");
   const [premium, setPremium] = useState(quote.premium == null ? "" : String(quote.premium));
   const [agencyRate, setAgencyRate] = useState(quote.commissionPct == null ? "" : String(quote.commissionPct));
@@ -575,8 +592,9 @@ function BindForm({
   const [ipfsConfirmation, setIpfsConfirmation] = useState("");
   const ipfsKey = JSON.stringify([quote.id, packageTerms(quote), ipfsAgreementRef.trim()]);
   const collectionBillType = redirected || (issuedRenewal && quote.clientBillingSelected !== true && carrierBillType === "DIRECT" && hoaCollects) ? "AGENCY" : carrierBillType;
-  const renewalReady = !issuedRenewal || Boolean(renewalEvidence.trim() && policyNumber.trim());
+  const renewalReady = !issuedRenewal || Boolean(quote.commissionPct != null && renewalEvidence.trim() && policyNumber.trim());
   const hasBrokerFee = (quote.brokerFee ?? 0) > 0;
+  const allowPendingSetup = !issuedRenewal && !ipfs && !hasBrokerFee;
   const [paymentConfirmation, setPaymentConfirmation] = useState('');
   const paymentPreview = useAsyncResource(
     () => readCarrierPaymentPreview(quote.id, carrierBillType, issuedRenewal),
@@ -585,6 +603,7 @@ function BindForm({
   );
   const paymentKey = JSON.stringify({ carrierBillType, issuedRenewal, preview: paymentPreview.data });
   const paymentReady = !!paymentPreview.data && !paymentPreview.loading && !paymentPreview.error &&
+    (!paymentPreview.data.setupPending || allowPendingSetup) &&
     (!paymentPreview.data.payment || paymentConfirmation === paymentKey);
   const [saving, setSaving] = useState(false);
   useLiveUpdateBlock(saving);
@@ -606,15 +625,19 @@ function BindForm({
     !(quote.premium && quote.premium > 0) && "a premium",
     !quote.effectiveDate && "an effective date",
     !quote.expirationDate && "an expiration date",
-    quote.commissionPct == null && "the exact agency commission percentage",
+    quote.commissionPct == null && (ipfs || hasBrokerFee) && "the exact agency commission percentage",
     !(quote.lines ?? []).filter(Boolean).length && "at least one line",
     hasBrokerFee && quote.billType !== "AGENCY" && "agency billing for the broker fee",
   ].filter(Boolean) as string[];
 
+  const bindReady = !!carrierBillType && (!hasBrokerFee || collectionBillType === "AGENCY") &&
+    renewalReady && confirmed && paymentReady && ipfsReady && !!premium &&
+    (quote.commissionPct == null ? allowPendingSetup : !!agencyRate);
+
   async function bind() {
     // Belt and braces: the button is disabled without one, but `bind` is the
     // thing that writes the row and an unset bill type must never reach it.
-    if (!carrierBillType || (hasBrokerFee && collectionBillType !== "AGENCY") || !renewalReady || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
+    if (!bindReady || !carrierBillType || bindLock.current) return;
     bindLock.current = true;
     let policyCreated = false;
     setSaving(true);
@@ -622,6 +645,9 @@ function BindForm({
     try {
       const result = await bindCommissionPolicy({
         quoteId: quote.id, terms: packageTerms(quote), premium, agencyRate, billType: collectionBillType, policyNumber,
+        ...(allowPendingSetup ? { allowPendingSetup: true } : {}),
+        ...(owner && writers.data?.servicingId ? {expectedSalespersonId:writers.data.servicingId} : {}),
+        ...(owner && writerId ? {originalWriterId:writerId, ownerWritten} : {}),
         ...(ipfs ? { ipfsAgreementRef: ipfsAgreementRef.trim(), ipfsConfirmed: true } : {}),
         ...(issuedRenewal ? { issuedRenewalEvidence: renewalEvidence.trim(), carrierBillType } : {}),
         carrierTermsVersion: paymentPreview.data!.carrierTermsVersion,
@@ -630,7 +656,7 @@ function BindForm({
       policyCreated = true;
       // The bind service completes policy links with its captured authority.
       // A shared lead may become inaccessible to this browser on conversion.
-      if (live.current) onDone(result.account);
+      if (live.current) onDone(result.account, result.commissionSetupPending);
     } catch (err) {
       const message = friendlyError(err, "Bind failed");
       if (live.current) onError(policyCreated ? `Policy created, but binding did not finish: ${message}. Check the policies and account before retrying.` : message);
@@ -673,13 +699,30 @@ function BindForm({
             setConfirmed(false);
             setPaymentConfirmation("");
           }} /> Record an already-issued renewal</label>}
+          {owner && <div className="field">
+            <label htmlFor="bind-original-writer">Original writer</label>
+            <Select id="bind-original-writer" disabled={saving || writers.loading} value={writerId} onChange={e=>{
+              setWriterId(e.target.value); setOwnerWritten(false); setConfirmed(false);
+            }}>
+              <option value="">Account salesperson{writers.data?.assigned ? ' · '+writers.data.assigned : ''}</option>
+              {writers.data?.team.map(p=><option value={p.userId} key={p.userId}>{p.name || p.email}</option>)}
+            </Select>
+            <span className="small muted">{writers.error ? 'Could not load other writers. Reopen to change the writer.' :
+              'Choose who wrote this term. The account salesperson keeps servicing and follow-up tasks.'}</span>
+            <label><Input type="checkbox" checked={ownerWritten} disabled={saving || !writerId}
+              onChange={e=>{setOwnerWritten(e.target.checked);setConfirmed(false);}}/> Owner-written · agency only, no employee commission</label>
+            {!writerId && <span className="small muted">For owner-written business, select the owner by name.</span>}
+          </div>}
           {issuedRenewal && <label className="field">Renewal evidence
             <Input value={renewalEvidence} maxLength={2000} disabled={saving} onChange={e => setRenewalEvidence(e.target.value)} />
           </label>}
           {(quote.brokerFee ?? 0) > 0 && <div className="small" role="status"><strong>Broker fee: {fmtMoney(quote.brokerFee)}</strong><p>{feeStatus.loading ? (ipfs ? "Checking signed disclosure…" : "Checking signed disclosure and payment…") : feeStatus.error || (!currentFeeSigned ? "Client signature is needed on the current broker fee disclosure." : ipfs ? "Disclosure signed." : feeStatus.data!.collectedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment received." : feeStatus.data!.submittedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment submitted and clearing." : "Disclosure signed · fee payment is still needed.")}</p>{feeStatus.error && <Button variant="link" disabled={feeStatus.loading || saving} onClick={() => void feeStatus.refetch()}>Retry fee status</Button>}</div>}
           <div className="form-grid">
             <label className="field">Exact policy premium ($)<Input aria-label="Exact policy premium" inputMode="decimal" value={premium} disabled={saving} onChange={e => { setPremium(e.target.value); setConfirmed(false); }} /></label>
-            <label className="field">Agency commission (%)<Input aria-label="Agency commission percentage" inputMode="decimal" value={agencyRate} disabled={saving} onChange={e => { setAgencyRate(e.target.value); setConfirmed(false); }} /></label>
+            {quote.commissionPct == null ? <p className="small muted">{issuedRenewal
+              ? 'Add the agency commission percentage to the quote before recording an issued renewal.'
+              : 'Agency commission rate pending. An Owner must verify it in Commissions.'}</p> :
+            <label className="field">Agency commission (%)<Input aria-label="Agency commission percentage" inputMode="decimal" value={agencyRate} disabled={saving} onChange={e => { setAgencyRate(e.target.value); setConfirmed(false); }} /></label>}
             <div className="field">
               <label htmlFor="bind-bill-type">{issuedRenewal ? "Carrier bill type (required)" : "Bill type (required)"}</label>
               <Select
@@ -739,7 +782,9 @@ function BindForm({
               {paymentPreview.data && !paymentPreview.loading && !paymentPreview.error && (
                 <>
                   <p><strong>{COMMISSION_BASES[paymentPreview.data.basis]}</strong></p>
-                  {paymentPreview.data.payment ? (
+                  {paymentPreview.data.setupPending ? <p role="status">{allowPendingSetup
+                    ? 'Carrier terms are missing. An Owner must complete commission setup after binding.'
+                    : 'An Owner must configure the carrier terms before binding this quote.'}</p> : paymentPreview.data.payment ? (
                     <>
                       <p className="small">
                         Payor: {paymentPreview.data.payment.payor}. Remittance: {({ ONCE: 'once', MONTHLY: 'monthly', QUARTERLY: 'quarterly' })[paymentPreview.data.payment.cadence]}.
@@ -757,11 +802,13 @@ function BindForm({
               <Button variant="secondary" type="button"  disabled={saving || paymentPreview.loading} onClick={() => { setPaymentConfirmation(''); void paymentPreview.refetch(); }}>Refresh carrier payment terms</Button>
             </div>
           )}
-          <label><Input type="checkbox" checked={confirmed} disabled={saving} onChange={e => setConfirmed(e.target.checked)} /> I confirmed the exact premium and agency commission percentage.</label>
+          <label><Input type="checkbox" checked={confirmed} disabled={saving} onChange={e => setConfirmed(e.target.checked)} /> {quote.commissionPct == null
+            ? 'I confirmed the premium and will leave commission setup pending.'
+            : 'I confirmed the exact premium and agency commission percentage.'}</label>
           <div className="form-actions quote-flow-actions">
             <Button variant="primary"
 
-              disabled={saving || !carrierBillType || (hasBrokerFee && collectionBillType !== "AGENCY") || !renewalReady || !confirmed || !paymentReady || !ipfsReady || !premium || !agencyRate}
+              disabled={saving || !bindReady}
               onClick={bind}
             >
               {issuedRenewal ? saving ? "Recording…" : "Record renewal" : saving ? "Binding…" : "Confirm bind"}

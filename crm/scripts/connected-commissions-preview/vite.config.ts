@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {resolve,dirname,normalize} from 'node:path';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const fixture=resolve(root,'api-fixtures.ts');
-const services=new Set(['client','auth','commissions','communications','commissionStatementAttachment'].map(name=>normalize(resolve(root,'../../src/lib',name))));
+const services=new Set(['client','auth','commissions','communications','commissionStatementAttachment','commissionSourceFile'].map(name=>normalize(resolve(root,'../../src/lib',name))));
 export default defineConfig({
   root,publicDir:resolve(root,'../../public'),
   plugins:[{name:'local-only-commission-boundary',enforce:'pre',resolveId(source,importer){

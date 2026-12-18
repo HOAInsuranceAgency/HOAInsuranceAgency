@@ -23,7 +23,9 @@ export interface CommissionContracts {
   payPayroll: Operation<{ id: string; version: number; reference: string; payDate: string }>;
   cancelPayroll: Operation<{ id: string; version: number; reference: string; payDate: string }>;
   adoptPolicy: Operation<{ policyId: string; producerId: string; boundOn: string; transaction: 'NEW' | 'RENEWAL' | ''; evidence: string; premium: string; agencyRate: string; effectiveDate: string; expirationDate: string }>;
-  updatePolicyNumber: Operation<{ id: string; version: number; policyNumber: string }>;
+  updatePolicyNumber: Operation<{ id: string; policyNumber: string } & (
+    { version: number } | { accountId: string; policyUpdatedAt: string }
+  ), { policyUpdatedAt?: string }>;
 }
 export type CommissionOperation = keyof CommissionContracts;
 export type CommissionInput<K extends CommissionOperation> = CommissionContracts[K]['input'];

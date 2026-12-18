@@ -63,3 +63,28 @@
 /* Progress actions share keyboard, sizing and focus behavior with other controls. */
 .ui-button[data-variant='step'] { border: 0; border-radius: 0; background: transparent; padding: 12px 8px; }
 .ui-button[data-variant='step'][aria-current='step'] { border-bottom: 3px solid var(--gold, #c2a261); font-weight: 700; }
+
+.ui-button[data-variant='link'].ui-button--inline { padding-inline: 0; }
+.ui-button.ui-button--choice:is([aria-pressed="true"],[aria-current="step"]) {
+  background: #edf4fc;
+  border-color: #86adc9;
+  color: #174872;
+  font-weight: 650;
+}
+.ui-button.ui-button--phase[data-variant='step'] {
+  font-size:13px;
+  font-weight:600;
+  padding:6px 12px;
+  color:var(--muted);
+  border:1px solid transparent;
+  border-radius:6px;
+  gap:7px;
+}
+.ui-button.ui-button--phase[data-variant='step'][aria-current='step'] {
+  background:#edf4fc;
+  border:1px solid #c4d8ee;
+  color:var(--navy);
+}
+@media (max-width: 600px) {
+  .ui-button.ui-button--phase[data-variant='step']{padding:6px 4px;gap:4px;font-size:12px}
+}

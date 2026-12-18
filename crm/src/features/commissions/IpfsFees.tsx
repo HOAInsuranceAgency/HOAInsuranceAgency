@@ -1,3 +1,4 @@
+import { displayPolicyNumber } from '../../lib/commissionPolicySearch';
 import CommissionReferenceField from '../../components/CommissionReferenceField';
 import { client } from '../../lib/client';
 import { listAllPages } from '../../../../shared/pagination';
@@ -27,9 +28,10 @@ export function IpfsFees({ policies, refresh, initialPolicyId }: { policies: Com
   const policy = policies.find(row => row.id === policyId);
   const fees = policies.flatMap(row => feeSources(row).map(source => ({ row, source })));
   return (
-    <>
+    <section className="card commission-ipfs">
       <h2>IPFS remittances</h2>
-      {fees.length ? <div className="commission-scroll"><Table>
+      <p className="small muted">Select a bound policy term to check its agreement, record a fee or review an outstanding balance.</p>
+      {fees.length ? <div className="commission-scroll"><Table className="commission-list-table">
         <thead><tr>
           <th>Policy term</th><th>Fee source</th><th>IPFS agreement</th><th>Expected</th><th>Received</th>
           <th>Refunded</th><th>Net received</th><th>Outstanding</th>
@@ -37,10 +39,10 @@ export function IpfsFees({ policies, refresh, initialPolicyId }: { policies: Com
         <tbody>{fees.map(({ row, source }) => {
           const balance = ipfsFeeBalances(row, source);
           return <tr key={row.id + source}>
-            <td>{row.accountName} · {row.policyNumber} · {row.effectiveDate}</td><td>{sourceLabels[source]}</td>
-            <td>{source === 'BROKER_FEE' ? row.ipfsCollectionRef : row.ipfsAgreementRef}</td>
-            <td>{money(balance.expected)}</td><td>{money(balance.collected)}</td>
-            <td>{money(balance.refunded)}</td><td>{money(balance.net)}</td><td>{money(balance.outstanding)}</td>
+            <td>{row.accountName} · {displayPolicyNumber(row.policyNumber,row.id)} · {row.effectiveDate}</td><td data-label="Fee source">{sourceLabels[source]}</td>
+            <td data-label="IPFS agreement">{source === 'BROKER_FEE' ? row.ipfsCollectionRef : row.ipfsAgreementRef}</td>
+            <td data-label="Expected">{money(balance.expected)}</td><td data-label="Received">{money(balance.collected)}</td>
+            <td data-label="Refunded">{money(balance.refunded)}</td><td data-label="Net received">{money(balance.net)}</td><td data-label="Outstanding">{money(balance.outstanding)}</td>
           </tr>;
         })}</tbody>
       </Table></div> : <p>No IPFS fees recorded.</p>}
@@ -49,12 +51,13 @@ export function IpfsFees({ policies, refresh, initialPolicyId }: { policies: Com
         <Select value={policyId} onChange={event => setPolicyId(event.target.value)}>
           <option value="">Choose a bound policy…</option>
           {policies.map(row => <option key={row.id} value={row.id}>
-            {row.accountName} · {row.policyNumber} · {row.effectiveDate}
+            {row.accountName} · {displayPolicyNumber(row.policyNumber,row.id)} · {row.effectiveDate}
           </option>)}
         </Select>
       </label>
+      {initialPolicyId && !policy && policyId===initialPolicyId && <p role="alert">This linked policy is unavailable. Check the account and term.</p>}
       {policy && <IpfsFeeEditor key={`${policy.id}:${policy.version}`} policy={policy} refresh={refresh} />}
-    </>
+    </section>
   );
 }
 

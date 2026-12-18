@@ -1,10 +1,14 @@
 import { invalidateLiveUpdates } from "../test/liveUpdates";
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { decemberExample } from '../../scripts/connected-commissions-preview/december-preview';
 import { appendEntry } from '../../../shared/commissions';
 import { commissionPolicy, line, statement } from '../test/commissionFixtures';
 const h = vi.hoisted(() => ({
   report: vi.fn(),
+  run: vi.fn(),
+  inbox: vi.fn(),
+  userId:'test-owner',
   owner: false,
   read: vi.fn(),
   action: vi.fn(),
@@ -14,13 +18,16 @@ const h = vi.hoisted(() => ({
   createCarrier: vi.fn(),
   communications: vi.fn(),
 }));
-vi.mock('aws-amplify/auth',()=>({getCurrentUser:async()=>({userId:'test-owner'})}));
+vi.mock('aws-amplify/auth',()=>({getCurrentUser:async()=>{
+  if(!h.userId) throw new Error('No current user');
+  return {userId:h.userId};
+}}));
 vi.mock('../components/CommissionWorkQueue',()=>({default:()=> <div>Work queue contents</div>}));
 vi.mock('../lib/auth', () => ({ useIsOwner: () => h.owner }));
 vi.mock('../lib/commissions', () => ({
   readCommissions: h.read,
   commissionAction: h.action,
-  commissionWorkflowAction: (op: string, input: unknown) => op === 'commissionRunWorkspace' ? Promise.resolve({payroll:{owner:true,cycles:[],batches:[],deliveries:[],environment:'local'},sources:[],deposits:[],groups:[],events:[]}) : op === 'intakeWorkspace' ? Promise.resolve({intakes:[],settlements:[],templates:[]}) : h.action(op,input),
+  commissionWorkflowAction: (op: string, input: unknown) => op === 'commissionRunWorkspace' ? Promise.resolve(h.run() ?? {payroll:{owner:true,cycles:[],batches:[],deliveries:[],environment:'local'},sources:[],deposits:[],groups:[],events:[]}) : op === 'intakeWorkspace' ? Promise.resolve(h.inbox()??{intakes:[],settlements:[],templates:[]}) : h.action(op,input),
 }));
 vi.mock('../lib/client', () => ({
   client: {
@@ -44,18 +51,18 @@ const snapshot = () => ({
   statements: [{ ...statement(), lines: [line()] }],
   batches: [],
 });
-async function historyButton(name:string) {
-  if(!screen.queryByRole('navigation',{name:'Commission workspace'}))await screen.findByRole('button',{name:'History'});
-  const history=screen.queryByRole('button',{name:'History'});
-  if(history&&history.getAttribute('disabled')===null)fireEvent.click(history);
-  return screen.getByRole('button',{name:name==='Setup'?'Agreements & setup':name==='Statements & history'?'Statement history':name});
+async function workspaceButton(name:string) {
+  const nav=await screen.findByRole('navigation',{name:'Commission workspace'});
+  return within(nav).getByRole('button',{name:name==='Setup'?'Commission settings':name==='Statements & history'?'Statements':name});
 }
 async function openLedger() {
-  if(h.owner){await screen.findByRole('button',{name:'History'});fireEvent.click(await historyButton('Ledger'));}
+  if(h.owner){await screen.findByRole('button',{name:'History'});fireEvent.click(await workspaceButton('Ledger'));}
   await screen.findByText('Producer earned');
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  h.userId='test-owner';
+  localStorage.clear();
   localStorage.setItem("hoa-commission-navigation:test-owner:owner:location",JSON.stringify({tab:"ledger"}));
   h.owner = false;
   h.carriers.mockResolvedValue({ data: [], nextToken: null });
@@ -77,13 +84,14 @@ it('shows producer earnings without any reconciliation or payroll controls', asy
   expect(screen.queryByRole('tab', { name: 'Payroll' })).toBeNull();
   expect(screen.queryByRole('tab', { name: 'IPFS fees' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'New reconciliation' })).toBeNull();
+  expect(screen.queryByRole('button',{name:'Commission settings'})).toBeNull();
   expect(h.action).not.toHaveBeenCalled();
 });
 it('allows the Owner to review and post only after explicit settlement confirmation', async () => {
   h.owner = true;
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   expect(screen.getByRole('button', { name: 'Post reconciled statement' })).toBeDisabled();
   expect(h.action).not.toHaveBeenCalled();
@@ -102,7 +110,7 @@ it('unmounts owner forms and clears old data immediately when switching roles', 
   h.owner = true;
   const view = render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   expect(screen.getByText('OCT-1')).toBeVisible();
   let finish!: (v: unknown) => void;
@@ -134,7 +142,7 @@ it('cannot post pending eligibility even after settlement confirmation', async (
   h.read.mockResolvedValue(data);
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   fireEvent.click(screen.getByLabelText(/I verified settlement evidence/));
   expect(screen.getByRole('button', { name: 'Post reconciled statement' })).toBeDisabled();
@@ -144,13 +152,13 @@ it('clears the parent commission view when a source-file request loses authoriza
   h.owner = true;
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   h.action.mockRejectedValue(new Error('Not authorized'));
   fireEvent.click(screen.getByRole('button', { name: 'Download original statement' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Not authorized');
   expect(screen.queryByText('OCT-1')).toBeNull();
-  fireEvent.click(await historyButton('Ledger'));
+  fireEvent.click(await workspaceButton('Ledger'));
   expect(screen.queryByText('Producer earned')).toBeNull();
 });
 it('clears the parent commission view when the payroll workspace loses authorization', async () => {
@@ -158,11 +166,11 @@ it('clears the parent commission view when the payroll workspace loses authoriza
   render(<Commissions />);
   await openLedger();
   h.action.mockRejectedValue(new Error('Not authorized'));
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByRole('button', { name: 'All payroll cycles & history' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Not authorized');
   expect(screen.queryByText('Individual payroll batches (manual exceptions)')).toBeNull();
-  fireEvent.click(await historyButton('Ledger'));
+  fireEvent.click(await workspaceButton('Ledger'));
   expect(screen.queryByText('Producer earned')).toBeNull();
 });
 
@@ -174,7 +182,7 @@ it('searches historical policies in filtered pages and follows empty continuatio
   });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add existing policy' }));
   const search = await screen.findByLabelText('Find historical policy number');
   expect(h.policies).not.toHaveBeenCalled();
@@ -185,6 +193,7 @@ it('searches historical policies in filtered pages and follows empty continuatio
     filter: {
       and: [
         { commissionSnapshotId: { attributeExists: false } },
+        { commissionSetupPending: { attributeExists: false } },
         { policyNumber: { contains: 'OLD' } },
       ],
     },
@@ -210,7 +219,7 @@ it('retries a failed historical search with the same text without leaving the pa
     });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add existing policy' }));
   fireEvent.change(await screen.findByLabelText('Find historical policy number'), {
     target: { value: 'OLD' },
@@ -243,7 +252,7 @@ it('lets the Owner confirm missing historical dates before adopting a policy', a
   });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add existing policy' }));
   fireEvent.change(await screen.findByLabelText('Find historical policy number'), {
     target: { value: 'OLD' },
@@ -297,7 +306,7 @@ it('configures a reusable plan before assigning it to a producer', async () => {
   h.action.mockResolvedValue({ ok: true, id: 'standard' });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add plan' }));
   await screen.findByLabelText('Plan name');
   for (const [label, value] of [['Plan name','Producer standard'],['Plan new business %','20'],['Plan renewal %','10'],['Plan document reference','Final plan']]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -310,7 +319,7 @@ it('keeps employee effective dates and eligibility on the plan assignment', asyn
   h.owner = true;
   h.read.mockResolvedValue({ ...snapshot(), planDefinitions: [{ id: 'standard', version: 3, name: 'Producer standard', newBps: 2000, renewalBps: 1000, agreement: 'Plan reference', archived: false }] });
   render(<Commissions />); await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Assign plan to Brian Cole' }));
   fireEvent.change(screen.getByLabelText('Commission plan 1'), { target: { value: 'standard:3' } });
   fireEvent.click(screen.getByText('Eligibility limits and end date (optional)'));
@@ -322,7 +331,7 @@ it('searches and classifies a GIM account with dates and evidence and clears con
   h.owner = true;
   const view = render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add account classification' }));
   fireEvent.change(await screen.findByRole('textbox', { name: /Find insured account/ }), {
     target: { value: 'Cedar' },
@@ -391,7 +400,7 @@ it('does not offer an empty classification editor after a failed read and reload
   });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add account classification' }));
   fireEvent.change(await screen.findByRole('textbox', { name: /Find insured account/ }), {
     target: { value: 'Cedar' },
@@ -458,7 +467,7 @@ it('saves scoped dated carrier payment arrangements without inferring legacy sch
   });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Edit carrier Carrier' }));
   fireEvent.change(await screen.findByLabelText('Carrier'), {
     target: { value: 'c' },
@@ -645,7 +654,7 @@ it('defers live plan updates through a dirty draft and failed save without repea
   h.read.mockResolvedValue({...snapshot(),planDefinitions:[definition]});
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button',{name:'Edit plan Standard'}));
   fireEvent.change(screen.getByLabelText('Plan new business %'),{target:{value:'21'}});
   h.read.mockResolvedValue({...snapshot(),planDefinitions:[{...definition,version:2,newBps:3000}]});
@@ -706,8 +715,8 @@ it('opens the setup checklist from the ledger and refreshes newly added employee
   h.owner = true;
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
-  await screen.findByRole('heading', { name: 'Agreements & carriers' });
+  fireEvent.click(await workspaceButton('Setup'));
+  await screen.findByRole('heading', { name: 'Setup overview' });
   expect(screen.getByRole('link', { name: 'Carriers' })).toHaveAttribute('href', '#commission-carrier-terms');
   expect(screen.getByRole('link', { name: 'Policies' })).toHaveAttribute('href', '#commission-existing-policies');
   h.communications.mockResolvedValue({ team: [{ userId: 'producer', name: 'Brian Cole' }, { userId: 'second', name: 'Holly Martin' }] });
@@ -718,7 +727,7 @@ it('creates a missing carrier, refreshes the directory, and opens its payment te
   h.owner = true;
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add a carrier' }));
   expect(screen.getByRole('button', { name: 'Create carrier' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('New carrier name'), { target: { value: '  New Carrier  ' } });
@@ -738,7 +747,7 @@ it('prevents a duplicate carrier and preserves the draft when creation fails', a
   h.carriers.mockResolvedValue({ data: [{ id: 'existing', name: 'Existing Carrier' }], nextToken: null });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Add a carrier' }));
   fireEvent.change(screen.getByLabelText('New carrier name'), { target: { value: ' existing carrier ' } });
   fireEvent.change(screen.getByLabelText('New carrier appointment status'), { target: { value: 'PROSPECTIVE' } });
@@ -756,7 +765,7 @@ it('does not expose owner setup controls in the producer view', async () => {
   render(<Commissions />);
   await openLedger();
   expect(screen.queryByRole('button', { name: 'Commission setup' })).toBeNull();
-  expect(screen.queryByRole('heading', { name: 'Agreements & carriers' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Setup overview' })).toBeNull();
 });
 
 it('opens the linked setup view for an Owner without exposing it to a Producer', async () => {
@@ -764,11 +773,11 @@ it('opens the linked setup view for an Owner without exposing it to a Producer',
   try {
     h.owner = true;
     const view = render(<Commissions />);
-    await screen.findByRole('heading', { name: 'Agreements & carriers' });
+    await screen.findByRole('heading', { name: 'Setup overview' });
     h.owner = false;
     view.rerender(<Commissions />);
     await openLedger();
-    expect(screen.queryByRole('heading', { name: 'Agreements & carriers' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Setup overview' })).toBeNull();
   } finally {
     window.history.replaceState({}, '', '/');
   }
@@ -792,10 +801,10 @@ it('allows setup reference data to be retried after a temporary lookup failure',
   h.communications.mockRejectedValueOnce(new Error('Team lookup unavailable'));
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   expect(await screen.findByRole('alert')).toHaveTextContent('Team lookup unavailable');
   fireEvent.click(screen.getByRole('button', { name: 'Retry team & carriers' }));
-  await screen.findByRole('heading', { name: 'Agreements & carriers' });
+  await screen.findByRole('heading', { name: 'Setup overview' });
   expect(screen.getByRole('button', { name: 'Assign plan to Brian Cole' })).toBeVisible();
 });
 
@@ -808,7 +817,7 @@ it('shows saved plans, assignments, carrier schedules and account classification
     accounts: [{ id: 'a', name: 'Cedar HOA', version: 1, firstBoundOn: '2026-10-01', periods: [{ from: '2026-10-01', classification: 'STANDARD', evidence: 'Reviewed' }] }],
   });
   render(<Commissions />);
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   expect(await screen.findByRole('table', { name: 'Saved commission plans' })).toHaveTextContent('Sales Rep');
   expect(screen.getByRole('table', { name: 'Saved employee assignments' })).toHaveTextContent('2026-10-05');
   expect(screen.getByRole('table', { name: 'Saved carrier settings' })).toHaveTextContent('Test MGA');
@@ -823,7 +832,7 @@ it('enables actual receipts without asking for payment timing or guessing carrie
   h.owner = true;
   h.carriers.mockResolvedValue({ data: [{ id: 'c', name: 'Carrier' }], nextToken: null });
   render(<Commissions />);
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Configure carrier' }));
   fireEvent.change(screen.getByLabelText('Carrier'), { target: { value: 'c' } });
   expect(screen.queryByLabelText('Carrier terms effective from 1')).toBeNull();
@@ -838,7 +847,7 @@ it('prefills the plan reference for an assignment without clearing an employee-s
     { id: 'b', version: 1, name: 'Plan B', newBps: 1600, renewalBps: 800, agreement: 'Plan B agreement', archived: false },
   ] });
   render(<Commissions />);
-  fireEvent.click(await historyButton('Setup'));
+  fireEvent.click(await workspaceButton('Setup'));
   fireEvent.click(await screen.findByRole('button', { name: 'Assign plan to Brian Cole' }));
   fireEvent.change(screen.getByLabelText('Commission plan 1'), { target: { value: 'a:1' } });
   expect(screen.getByLabelText('Employee agreement reference 1')).toHaveValue('Plan A agreement');
@@ -851,7 +860,7 @@ it('requires a reason and explicit confirmation before voiding a draft', async (
   h.owner=true;
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('Statements & history'));
+  fireEvent.click(await workspaceButton('Statements & history'));
   fireEvent.click(screen.getByText('Earlier reconciliation records'));
   fireEvent.click(screen.getByText('Void draft · OCT-1'));
   const button=screen.getByRole('button',{name:'Void draft'});
@@ -882,7 +891,7 @@ it('opens the unified monthly workspace even when a legacy IPFS destination was 
   expect(await screen.findByRole('button',{name:'History'})).toBeVisible();
   expect(await screen.findByRole('region',{name:'Monthly commission workspace'})).toBeVisible();
   expect(screen.queryByLabelText('Policy term to record or reconcile')).toBeNull();
-  fireEvent.click(await historyButton('IPFS fees'));
+  fireEvent.click(await workspaceButton('IPFS fees'));
   expect(await screen.findByLabelText('Policy term to record or reconcile')).toBeVisible();
 });
 
@@ -892,7 +901,7 @@ it('allows an Owner to record the fee entered in IPFS and match its settlement i
   h.read.mockResolvedValue({ ...snapshot(), policies: [policy] });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('IPFS fees'));
+  fireEvent.click(await workspaceButton('IPFS fees'));
   expect(screen.getByText('IPFS-123')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Policy term to record or reconcile'), { target: { value: 'p' } });
   fireEvent.change(screen.getByLabelText('Expected fee ($)'), { target: { value: '126.00' } });
@@ -917,7 +926,7 @@ it('matches an IPFS-collected policy broker fee without creating expected lender
   h.read.mockResolvedValue({ ...snapshot(), policies: [policy] });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('IPFS fees'));
+  fireEvent.click(await workspaceButton('IPFS fees'));
   expect(screen.getByText('PFA-123')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Policy term to record or reconcile'), { target: { value: 'p' } });
   expect(screen.getByLabelText('Remittance fee source')).toHaveValue('BROKER_FEE');
@@ -942,7 +951,7 @@ it('requires an attached term document and explicit confirmation before register
     entityType: 'ACCOUNT', entityId: 'a', category: 'OTHER', quoteId: 'q' }], nextToken: null });
   render(<Commissions />);
   await openLedger();
-  fireEvent.click(await historyButton('IPFS fees'));
+  fireEvent.click(await workspaceButton('IPFS fees'));
   fireEvent.change(screen.getByLabelText('Policy term to record or reconcile'), { target: { value: 'p' } });
   fireEvent.click(screen.getByText('Register a previously bound IPFS term'));
   await screen.findByRole('option', { name: 'Signed IPFS agreement' });
@@ -956,4 +965,201 @@ it('requires an attached term document and explicit confirmation before register
   await waitFor(() => expect(h.action).toHaveBeenCalledWith('registerLegacyIpfsCollection', {
     policyId: 'p', version: 1, agreementRef: 'PFA-1', amountFinancedCents: 100000, documentId: 'doc', confirmed: true,
   }));
+});
+
+it('clears private values on a missing user and offers a deliberate recovery',async()=>{
+  render(<Commissions />);
+  await openLedger();
+  h.read.mockRejectedValueOnce(new Error('No current user'));
+  await invalidateLiveUpdates();
+  expect(await screen.findByRole('alert')).toHaveTextContent('verify your session');
+  expect(screen.queryByText('Producer earned')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Retry commission access'}));
+  await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
+  expect(await screen.findByText('Producer earned')).toBeVisible();
+});
+
+it('takes the Owner directly to the linked policy number editor',async()=>{
+  window.history.replaceState({},'', '/commissions?tab=ledger&policyId=p');
+  try {
+    h.owner=true;
+    render(<Commissions/>);
+    expect(await screen.findByLabelText('Carrier policy number')).toBeVisible();
+    expect(screen.getByRole('button',{name:'Show all policies'})).toBeVisible();
+  } finally {window.history.replaceState({},'','/');}
+});
+
+it('keeps the previous editor private during a failed retry and starts fresh for a different owner',async()=>{
+  h.owner=true;
+  render(<Commissions/>);
+  await openLedger();
+  h.read.mockRejectedValueOnce(new Error('No current user'));
+  await invalidateLiveUpdates();
+  const reads=h.read.mock.calls.length;
+  h.userId='';
+  fireEvent.click(await screen.findByRole('button',{name:'Retry commission access'}));
+  expect(await screen.findByText(/Sign in to the CRM, then retry/)).toBeVisible();
+  expect(h.read).toHaveBeenCalledTimes(reads);
+  expect(screen.queryByText('Producer earned')).toBeNull();
+  h.userId='different-owner';
+  fireEvent.click(screen.getByRole('button',{name:'Retry commission access'}));
+  expect(await screen.findByRole('button',{name:'Current payroll'})).toHaveAttribute('aria-current','page');
+  expect(screen.getByRole('button',{name:'History'})).toBeVisible();
+  expect(screen.queryByText('Producer earned')).toBeNull();
+  expect(localStorage.getItem('hoa-commission-navigation:different-owner:owner:location')).toBeNull();
+});
+
+it('goes directly to setup, limits schedule editing to open months and returns to the same payroll step', async () => {
+  h.owner=true;
+  const {workspace,policies}=decemberExample('december');
+  h.run.mockReturnValue(workspace);
+  h.read.mockResolvedValue({...snapshot(), policies});
+  h.action.mockResolvedValue({...workspace.payroll,cycles:[...workspace.payroll.cycles,
+    {...workspace.payroll.cycles[0],id:'2026-11',status:'PAID'},
+    {...workspace.payroll.cycles[0],id:'2026-10',cycleType:'OFF_CYCLE'}]});
+  render(<Commissions/>);
+  fireEvent.click(await screen.findByRole('button',{name:'1 Prepare'}));
+  fireEvent.click(screen.getByRole('button',{name:'Commission settings'}));
+  const nav=await screen.findByRole('navigation',{name:'Setup sections'});
+  for (const name of ['Agreements','Employee assignments','Carriers','Accounts','Policies']) {
+    const link=within(nav).getByRole('link',{name});
+    fireEvent.click(link);
+    await waitFor(()=>expect(document.querySelector(link.getAttribute('href')!)).toHaveFocus());
+  }
+  expect(h.action).not.toHaveBeenCalled();
+  fireEvent.click(within(nav).getByRole('link',{name:'Payroll schedules'}));
+  const month=await screen.findByText('December 2026');
+  expect(document.getElementById('commission-payroll-schedules')).toHaveFocus();
+  expect(screen.queryByText('November 2026')).toBeNull();
+  expect(screen.queryByText('October 2026')).toBeNull();
+  fireEvent.click(month);
+  expect(screen.getByDisplayValue('2026-12-18')).toBeVisible();
+  expect(screen.queryByRole('button',{name:/approve payroll/i})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Back to current payroll'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'1 Prepare'})).toHaveAttribute('aria-current','step'));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Commission settings'})).toHaveFocus());
+  expect(h.action.mock.calls.map(([op])=>op)).toEqual(['payrollWorkspace']);
+});
+
+it('returns from a missing policy number to tracking without exposing internal binding identifiers', async () => {
+  h.owner=true;
+  h.read.mockResolvedValue({...snapshot(),policies:[{...commissionPolicy(), policyNumber:'bound-internal-id'}]});
+  render(<Commissions/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Commission settings'}));
+  const table=await screen.findByRole('table',{name:'Tracked commission policies'});
+  expect(table).not.toHaveTextContent('bound-internal-id');
+  fireEvent.click(within(table).getByRole('button',{name:/Policy number pending/}));
+  expect(await screen.findByRole('button',{name:'Show all policies'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Back to policy tracking'}));
+  await waitFor(()=>expect(document.getElementById('commission-existing-policies')).toHaveFocus());
+  expect(h.action).not.toHaveBeenCalled();
+});
+
+it('keeps owner tools directly available across sections and active in one place',async()=>{
+  h.owner=true;
+  render(<Commissions/>);
+  for(const label of ['Work queue','Statements','IPFS fees','Ledger','Commission settings']){
+    fireEvent.click(await workspaceButton(label));
+    const nav=await screen.findByRole('navigation',{name:'Commission workspace'});
+    expect(within(nav).getAllByRole('button')).toHaveLength(8);
+    expect(within(nav).getByRole('button',{name:label})).toHaveAttribute('aria-current','page');
+    expect(within(nav).getByRole('button',{name:'Commission settings'})).toBeVisible();
+    expect(within(nav).getByRole('button',{name:'Corrections & exceptions'})).toBeVisible();
+  }
+  fireEvent.click(await workspaceButton('History'));
+  expect(await screen.findByLabelText('Payroll run')).toBeVisible();
+  expect(h.action).not.toHaveBeenCalled();
+});
+
+it('opens one policy from a multi-policy ledger and preserves the carrier search on return',async()=>{
+  h.owner=true;
+  const data=snapshot();
+  data.policies.push({...commissionPolicy(),id:'bound-second',accountName:'Lakeview',policyNumber:'bound-second',carrierName:'Other carrier'});
+  h.read.mockResolvedValue(data);
+  render(<Commissions/>);
+  await openLedger();
+  const list=await screen.findByRole('table',{name:'Commission policy terms'});
+  expect(within(list).getAllByRole('button',{name:'Open policy'})).toHaveLength(2);
+  expect(list).not.toHaveTextContent('bound-second');
+  fireEvent.change(screen.getByRole('searchbox',{name:'Search ledger'}),{target:{value:'Other carrier'}});
+  fireEvent.click(within(list).getByRole('button',{name:'Open policy'}));
+  expect(await screen.findByRole('heading',{name:/Lakeview · Policy number pending/})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Show all policies'}));
+  expect(screen.getByRole('searchbox',{name:'Search ledger'})).toHaveValue('Other carrier');
+  expect(screen.getAllByRole('button',{name:'Open policy'})).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button',{name:'Open policy'}));
+  fireEvent.click(await workspaceButton('Ledger'));
+  expect(await screen.findByRole('searchbox',{name:'Search ledger'})).toHaveValue('Other carrier');
+  expect(h.action).not.toHaveBeenCalled();
+});
+
+it('routes an active inbox item into monthly review, restores the same step after settings and leaves payment untouched',async()=>{
+  h.owner=true;
+  const {workspace,policies}=decemberExample('followup');
+  const source=workspace.sources.find(s=>s.intake.id==='c')!;
+  h.read.mockResolvedValue({...snapshot(),policies});
+  h.run.mockReturnValue(workspace);
+  h.inbox.mockReturnValue({intakes:[source.intake],settlements:[],templates:[]});
+  h.action.mockImplementation(async(op,input)=>{
+    if(op==='getStatementIntake'&&input.id==='c')return source;
+    if(op==='getIntakeWorkingDraft') return {draft:null};
+    return {};
+  });
+  render(<Commissions/>);
+  fireEvent.click(await workspaceButton('Statements'));
+  expect(await screen.findByText('Bank activity pending')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Open'}));
+  const payment=await screen.findByRole('button',{name:'Carrier payment'});
+  expect(payment).toHaveAttribute('aria-current','step');
+  fireEvent.click(screen.getByRole('button',{name:'Source rows'}));
+  fireEvent.click(await workspaceButton('Commission settings'));
+  fireEvent.click(await workspaceButton('Back to statement'));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Source rows'})).toHaveAttribute('aria-current','step'));
+  expect(screen.getByRole('heading',{name:source.intake.reference})).toBeVisible();
+  expect(h.action.mock.calls.filter(([op])=>op==='getStatementIntake').every(([,input])=>input.id==='c')).toBe(true);
+  expect(h.action.mock.calls.some(([op])=>/^(save|record|post|approve|create)/.test(op))).toBe(false);
+});
+
+it('opens both payroll settings panels directly on demand and never saves by navigating',async()=>{
+  h.owner=true;
+  const {workspace}=decemberExample('december');
+  h.run.mockReturnValue(workspace);
+  h.action.mockResolvedValue(workspace.payroll);
+  render(<Commissions/>);
+  fireEvent.click(await workspaceButton('Commission settings'));
+  const nav=await screen.findByRole('navigation',{name:'Setup sections'});
+  for(const name of ['Report delivery','Add a payroll month','Report delivery']){
+    const link=within(nav).getByRole('link',{name});
+    fireEvent.click(link);
+    await waitFor(()=>expect(document.querySelector(link.getAttribute('href')!+' summary')).toHaveFocus());
+    expect(document.querySelector(link.getAttribute('href')!)).toHaveAttribute('open');
+  }
+  expect(h.action.mock.calls.map(([op])=>op)).toEqual(['payrollWorkspace']);
+});
+
+it('inspects another saved cycle without replacing the working month',async()=>{
+  h.owner=true;
+  const {workspace}=decemberExample('december');
+  const earlier={...workspace.payroll.cycles[0],id:'2026-11',payDate:'2026-11-27',cutoff:'2026-11-20',
+    status:'CANCELLED' as const,cancellationReason:'Unused historical cycle'};
+  workspace.payroll.cycles.push(earlier);
+  h.run.mockReturnValue(workspace);
+  h.action.mockResolvedValue(workspace.payroll);
+  render(<Commissions/>);
+  fireEvent.click(await workspaceButton('History'));
+  expect(await screen.findByText('Past and canceled payrolls')).toBeVisible();
+  expect(screen.getByText('Unused historical cycle')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Inspect record'}));
+  const picker=await screen.findByRole('combobox',{name:/Review payroll cycle/});
+  expect(picker).toHaveValue('2026-11');
+  fireEvent.change(picker,{target:{value:'2026-12'}});
+  await waitFor(()=>expect(picker).toHaveValue('2026-12'));
+  fireEvent.change(picker,{target:{value:'2026-11'}});
+  await waitFor(()=>expect(picker).toHaveValue('2026-11'));
+  fireEvent.click(await workspaceButton('Back to history'));
+  expect(await screen.findByLabelText('Payroll run')).toHaveValue('2026-12');
+  expect(screen.getByText('Unused historical cycle')).toBeVisible();
+  fireEvent.click(await workspaceButton('Back to payroll'));
+  expect(await screen.findByRole('heading',{name:'December 2026 payroll'})).toBeVisible();
+  expect(h.action.mock.calls.map(([op])=>op)).toEqual(['payrollWorkspace']);
 });

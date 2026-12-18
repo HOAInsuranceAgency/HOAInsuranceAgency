@@ -200,7 +200,7 @@ export default function CommissionExceptions({
         onAccessDenied(e);
       }}
     >
-      <section className="payroll-workspace" aria-label="Commission exceptions">
+      <section className="payroll-workspace card" aria-label="Commission exceptions">
         <div className="payroll-heading">
           <div>
             <h2>Shared commissions & employee changes</h2>
@@ -225,7 +225,8 @@ export default function CommissionExceptions({
         {!data && !resource.error && <p>Loading commission cases…</p>}
         {data && (
           <>
-            <div className="commission-action-bar"><Button variant="secondary" onClick={()=>navigate({tab:'queue'})}>Back to work queue</Button>{(target.policyId||target.producerId||target.adjustmentId||target.departureId) && <Button variant="secondary" onClick={()=>navigate({tab:'exceptions'})}>Show all reviews</Button>}</div>
+            {(target.policyId||target.producerId||target.adjustmentId||target.departureId||target.earningId)&&
+              <div className="commission-action-bar"><Button onClick={()=>navigate({tab:'exceptions'})}>Show all reviews</Button></div>}
             <Panel title="Shared-production split (optional)">
               <AllocationForm data={data} refresh={refresh} />
             </Panel>

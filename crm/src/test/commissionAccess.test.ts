@@ -11,6 +11,7 @@ function access(role: string) {
       commissionPct: 12,
       commissionSnapshotId: 'p',
     },
+    'Policy:pending': { id: 'pending', accountId: 'a', quoteId: 'q', policyNumber: 'A-01', commissionSetupPending: true },
     'Policy:legacy': { id: 'legacy', accountId: 'a' },
     'Quote:q': { id: 'q', accountId: 'a', status: 'QUOTED' },
     'Quote:bound': { id: 'bound', accountId: 'a', status: 'BOUND' },
@@ -92,6 +93,22 @@ it.each(['OWNER', 'ADMIN', 'PRODUCER', 'STAFF'])(
     ).rejects.toThrow(/Commissions/);
   },
 );
+it.each(['OWNER', 'ADMIN', 'PRODUCER', 'STAFF'])(
+  'prevents %s from bypassing a pending bind reservation or clearing its protection',
+  async role => {
+    const a = access(role);
+    // A repeated value can be stale by the time the ordinary update lands.
+    for (const policyNumber of ['A-01', 'B-02', null]) {
+      await expect(a.write('Policy','update',{id:'pending',policyNumber})).rejects.toThrow(/Commissions/);
+    }
+    await expect(a.write('Policy','update',{id:'pending',commissionSetupPending:true})).rejects.toThrow(/server-owned/);
+    await expect(a.write('Policy','update',{id:'pending',commissionSetupPending:false})).rejects.toThrow(/server-owned/);
+    await expect(a.write('Policy','update',{id:'legacy',commissionSetupPending:true})).rejects.toThrow(/server-owned/);
+  },
+);
+it('keeps servicing edits available for a pending policy', async () => {
+  await expect(access('OWNER').write('Policy','update',{id:'pending',notes:'Waiting for carrier'})).resolves.toBeUndefined();
+});
 it('allows legacy policy number entry before commission adoption', async () => {
   await expect(
     access('OWNER').write('Policy', 'update', { id: 'legacy', policyNumber: 'OLD-1' }),
