@@ -1,0 +1,138 @@
+<section
+  id="session-consent"
+  class="session-consent"
+  data-session-consent
+  aria-labelledby="session-consent-title"
+  aria-describedby="session-consent-description"
+  tabindex="-1"
+  hidden
+>
+  <h2 id="session-consent-title">Allow session replay?</h2>
+  <button type="button" class="session-close" data-session-close aria-label="Close analytics preferences">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M5 5l14 14M19 5 5 19" />
+    </svg>
+  </button>
+  <p id="session-consent-description">
+    Allow us and Microsoft Clarity to collect clicks and scrolling to improve this site? We mask text and stop replay when you enter a form.{" "}<a href="/privacy/">Privacy policy</a>
+  </p>
+  <div class="session-actions">
+    <button type="button" data-session-allow>Allow</button>
+    <button type="button" data-session-decline>Decline</button>
+  </div>
+</section>
+
+<style>
+  .session-consent {
+    --inset: clamp(12px, 2vw, 24px);
+    position: fixed;
+    z-index: 9900;
+    inset-inline: max(var(--inset), env(safe-area-inset-left)) max(var(--inset), env(safe-area-inset-right));
+    bottom: max(var(--inset), env(safe-area-inset-bottom));
+    max-width: 28rem;
+    max-height: calc(100vh - var(--nav-height) - 3 * var(--inset));
+    max-height: calc(100dvh - var(--nav-height) - 3 * var(--inset) - env(safe-area-inset-bottom));
+    overflow: auto;
+    padding: clamp(16px, 3vw, 22px);
+    color: var(--color-navy);
+    background: var(--color-white);
+    border: 1px solid var(--color-gray-200);
+    border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(19, 42, 74, 0.2);
+  }
+
+  .session-consent h2 {
+    padding-inline-start: 12px;
+    padding-inline-end: 28px;
+    border-inline-start: 3px solid var(--color-gold);
+    font: 600 1.25rem/1.2 var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  .session-consent p {
+    margin: 10px 0 16px;
+    color: var(--color-gray-600);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  .session-consent a {
+    color: var(--color-blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    font-weight: 600;
+  }
+
+  .session-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .session-actions button {
+    min-height: 44px;
+    padding: 10px 6px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-white);
+    background: var(--color-navy);
+    border: 1px solid var(--color-navy);
+    border-radius: 8px;
+  }
+
+  .session-actions button:hover {
+    background: var(--color-navy-dark);
+  }
+
+  .session-close {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-end: 6px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--color-navy);
+  }
+
+  .session-close svg { display: block; margin: auto; }
+  .session-close:hover { background: var(--color-gray-50); }
+
+  .session-consent:focus-visible,
+  .session-consent :focus-visible {
+    outline: 3px solid var(--color-blue);
+    outline-offset: 3px;
+  }
+
+  @media (max-height: 680px) {
+    .session-consent {
+      padding: 12px 14px;
+      max-width: 40rem;
+    }
+
+    .session-consent p {
+      font-size: 0.8125rem;
+      margin: 6px 0 10px;
+      line-height: 1.35;
+    }
+  }
+
+  @media (max-height: 460px) and (min-width: 700px) {
+    .session-consent {
+      display: grid;
+      max-width: none;
+      grid-template-columns: 1fr 13rem;
+      gap: 2px 14px;
+      padding-right: 44px;
+    }
+    .session-consent p { margin: 0; }
+    .session-actions { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+  }
+
+  .session-consent[hidden] { display: none; }
+
+  @media print {
+    .session-consent { display: none; }
+  }
+</style>

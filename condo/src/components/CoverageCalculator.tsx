@@ -129,7 +129,7 @@ export function CoverageCalculator() {
   }
 
   return (
-    <section className="section calc-section" id="calculator" aria-labelledby="calc-title">
+    <section data-clarity-mask="true" className="section calc-section" id="calculator" aria-labelledby="calc-title">
       <div className="container">
         <div className="calc-header">
           <span className="calc-badge">Interactive tool</span>

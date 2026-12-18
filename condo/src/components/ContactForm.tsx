@@ -124,7 +124,7 @@ export function ContactForm({
   );
 
   const formEl = (
-        <form className="contact-form" onSubmit={handleSubmit}>
+        <form data-clarity-mask="true" className="contact-form" onSubmit={handleSubmit}>
           {status === "sent" ? (
             <div className="contact-success" role="status">
               <svg width="48" height="48" viewBox="0 0 48 48" fill="none">

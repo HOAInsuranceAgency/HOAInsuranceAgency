@@ -42,6 +42,9 @@ import { CALIFORNIA_DBA_LINE } from "../data/california";
     <a href="/blog/">Articles</a>
     <span class="site-footer__dot">&middot;</span>
     <a href="/privacy/">Privacy Policy</a>
+    <button type="button" class="site-footer__preferences" data-session-preferences aria-controls="session-consent" hidden>
+      Analytics preferences
+    </button>
     <span class="site-footer__dot">&middot;</span>
     <a href="/terms/">Terms of Service</a>
     <span class="site-footer__dot">&middot;</span>
@@ -180,6 +183,27 @@ import { CALIFORNIA_DBA_LINE } from "../data/california";
 
   .site-footer__bottom a:hover {
     color: rgba(255, 255, 255, 0.7);
+  }
+
+  .site-footer__preferences {
+    padding: 6px 12px;
+    min-height: 36px;
+    font: inherit;
+    font-weight: 500;
+    color: var(--color-white);
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 8px;
+  }
+
+  .site-footer__preferences:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: var(--color-white);
+  }
+
+  .site-footer__preferences:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 4px;
   }
 
   .site-footer__mark {

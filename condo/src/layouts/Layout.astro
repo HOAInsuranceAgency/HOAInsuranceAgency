@@ -1,4 +1,6 @@
 ---
+import SessionConsent from "../components/SessionConsent.astro";
+import { publicPage } from "../lib/sessionInsights";
 import Navbar from "../components/Navbar.astro";
 import Footer from "../components/Footer.astro";
 import "../styles/global.css";
@@ -26,6 +28,8 @@ const {
   ogImageAlt, ogImageWidth, ogImageHeight, ogType = "website", publishedAt, modifiedAt,
   canonicalPath = Astro.url.pathname, jsonLd = [], noindex = false, solidNav = false,
 } = Astro.props;
+const insights = import.meta.env.PUBLIC_PMC_CLARITY === "true" && import.meta.env.PUBLIC_ALLOW_INDEXING === "true";
+const sessionPage = insights && publicPage(Astro.url.pathname) ? Astro.url.pathname : undefined;
 const preventIndexing = noindex || import.meta.env.PUBLIC_ALLOW_INDEXING !== "true";
 const canonical = canonicalUrl(canonicalPath);
 const ogImageUrl = absoluteUrl(ogImage);
@@ -66,12 +70,19 @@ const graph = siteGraph({canonical, title, description, extra: jsonLd});
     <script is:inline type="application/ld+json" set:html={JSON.stringify(graph).replace(/</g, "\\u003c")} />
 
   </head>
-  <body>
+  <body data-session-page={sessionPage} data-clarity-mask={sessionPage ? "true" : undefined}>
     <Navbar currentPath={Astro.url.pathname} solid={solidNav} />
     <main>
       <slot />
     </main>
     <Footer />
+    {insights && <SessionConsent />}
+
+    <script>
+      if (import.meta.env.PUBLIC_PMC_CLARITY === "true" && import.meta.env.PUBLIC_ALLOW_INDEXING === "true") {
+        import("../lib/sessionInsights").then(({ setupInsights }) => setupInsights());
+      }
+    </script>
 
     <script>
       import { captureLeadAttribution } from "../lib/webLead";

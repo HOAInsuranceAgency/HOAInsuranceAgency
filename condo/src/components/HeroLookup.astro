@@ -15,7 +15,7 @@ const {
 } = Astro.props;
 ---
 
-<form class="hero-lookup" action={QUOTE_URL} method="get">
+<form data-clarity-mask="true" class="hero-lookup" action={QUOTE_URL} method="get">
   {/* No visible field label by request, so the accessible name is carried by a
       screen-reader-only label — which also keeps click-to-focus working. */}
   <label class="sr-only" for="hero-address">{placeholder}</label>
