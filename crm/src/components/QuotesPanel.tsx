@@ -559,7 +559,7 @@ function BindForm({
   async function bind() {
     // Belt and braces: the button is disabled without one, but `bind` is the
     // thing that writes the row and an unset bill type must never reach it.
-    if (invalidNumber || !billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
+    if (!billType || invalidNumber || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
     bindLock.current = true;
     let policyCreated = false;
     setSaving(true);
@@ -787,7 +787,7 @@ function BindForm({
           <div className="form-actions quote-flow-actions">
             <Button variant="primary"
 
-              disabled={saving || invalidNumber || !billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || (quote.commissionPct != null && !agencyRate)}
+              disabled={saving || !billType || invalidNumber || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || (quote.commissionPct != null && !agencyRate)}
               onClick={bind}
             >
               {saving ? "Binding…" : "Confirm bind"}
