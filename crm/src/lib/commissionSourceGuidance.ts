@@ -28,6 +28,9 @@ export function suggestImportMapping(headers: string[], template?: CarrierImport
   if (template) {
     // Never preselect an old account-name mapping as a transaction ID.
     if (columns.insured.includes(mapping.reference)) mapping.reference = noLineId ? INDIVIDUAL_REFERENCE : -1;
+    // In this remittance layout the unlabeled date belongs to the invoice.
+    if (normalized[mapping.effective] === "date" && has("invoice no. & description","payment amount","policy number","insured name"))
+      mapping.effective = -1;
     return mapping;
   }
   for (const key of Object.keys(mapping) as (keyof StatementImportMapping)[]) {
@@ -126,7 +129,10 @@ export function prepareSavedStatementFormat(tables:{rows:string[][]}[],saved:Car
   const template=matchingLayout(formats,carrierId,headers);
   if(!template)return undefined;
   const mapping = suggestImportMapping(headers,template);
-  if (mapping.reference < 0 || headers[mapping.reference]?.trim().toLowerCase()==='account number') return undefined;
+  // A saved reference containing a description or a recurring account number
+  // must still go through document-specific review.
+  if (mapping.reference < 0 || ['account number','invoice no. & description'].includes(
+    headers[mapping.reference]?.trim().toLowerCase().replace(/\s+/g,' '))) return undefined;
   // Old templates may conflate a name with a reference or use an invoice date for a term.
   try {
     const columns = checkStatementColumns(headers, mapping);

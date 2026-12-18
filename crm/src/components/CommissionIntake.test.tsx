@@ -191,6 +191,31 @@ it("loads the saved spreadsheet automatically without approving or importing it"
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(h.action.mock.calls.some(([op])=>["saveIntakeRows","postIntakeSettlement"].includes(op))).toBe(false);
 });
+it('reviews an old invoice and description format without copying the invoice date to the policy',async()=>{
+  const source={...intake,carrierName:'Ryan Specialty Group',rowCount:0,rowTotalCents:0};
+  const headers=['Date','Invoice No. & Description','Policy Number','Insured Name','Payment Amount'];
+  const template={carrierId:'c',headers,version:1,mapping:{policy:2,reference:1,amount:4,effective:0,transaction:-1}};
+  const tables=[{name:'Statement',rows:[headers,['10/19/26','INV12345 New','POL-1','Oak','100']]}];
+  h.action.mockImplementation(async op=>{
+    if(op==='intakeWorkspace')return {intakes:[source],settlements:[],templates:[template]};
+    if(op==='getStatementIntake')return {...detail,intake:source,rows:[]};
+    if(op==='extractIntakeDocument')return {status:'SUCCEEDED',tables,text:''};
+    return {draft:null};
+  });
+  renderInbox();
+  fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  expect(await screen.findByLabelText('Policy effective date')).toHaveValue('-1');
+  const suggestion=screen.getByRole('checkbox',{name:'Use invoice numbers without descriptions'});
+  expect(suggestion).not.toBeChecked();
+  fireEvent.click(suggestion);
+  expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'Prepare pending rows without saving format'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    confirmed:false, rows:[expect.objectContaining({lineRef:'INV12345',effectiveDate:'',reviewStatus:'PENDING',
+      raw:expect.arrayContaining(['INV12345 New'])})]
+  })));
+  expect(h.action.mock.calls.some(([op])=>op==='saveCarrierImportTemplate')).toBe(false);
+});
 it("polls extraction automatically and cancels polling when the statement is closed",async()=>{
   const source={...intake,rowCount:0,extractionJobId:"existing-job"};
   h.action.mockImplementation(async(op)=>op==="intakeWorkspace"?{intakes:[source],settlements:[],templates:[]}:op==="getStatementIntake"?{...detail,intake:source,rows:[]}:op==="extractIntakeDocument"?{status:"PROCESSING"}:{draft:null});

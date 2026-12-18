@@ -1105,8 +1105,10 @@ function IntakeImport({
     transactionReferences(r).some(ref=>duplicateKeys.has(ref.toLowerCase()))).length;
   const mappedTotal = sum(preview.map(r=>r.agencyCents ?? 0));
   const individualReferences = mapping.reference === INDIVIDUAL_REFERENCE;
-  const accountReference = table?.[0]?.[mapping.reference]?.trim().toLowerCase() === 'account number';
-  const canSaveFormat = !accountReference && !proposal && !individualReferences && !duplicates.length && !useInvoiceLines && !preview.some(r=>!r.summaryLabel&&!r.lineRef);
+  const referenceHeading = table?.[0]?.[mapping.reference]?.trim().toLowerCase().replace(/\s+/g,' ');
+  const accountReference = referenceHeading === 'account number';
+  const describedInvoice = referenceHeading === 'invoice no. & description';
+  const canSaveFormat = !accountReference && !describedInvoice && !proposal && !individualReferences && !duplicates.length && !useInvoiceLines && !preview.some(r=>!r.summaryLabel&&!r.lineRef);
   const template=matchingLayout(templates,intake.carrierId,table?.[0]);
   const changedLayout=!!templates.length && !!table && !template;
   const hasSourceDates = preview.some(r=>r.sourceDetails?.invoiceDate || r.sourceDetails?.paymentDate);
@@ -1363,6 +1365,7 @@ function IntakeImport({
           </div>
           {issue && <p className="commission-notice" role="alert">{issue}</p>}
           {accountReference && <p className="commission-notice" role="status">An account number can repeat across statements. Verify it identifies this transaction or choose individual references. This mapping will apply to this file only.</p>}
+          {describedInvoice && !proposal && <p className="commission-notice" role="status">This column combines invoice numbers with descriptions. Check each invoice number in row details. Only use a policy effective date if the statement supplies it separately.</p>}
           {proposal && <section className="intake-invoice-review" aria-label="Suggested transaction references">
             <strong>Check transaction references</strong>
             <p>{individualReferences ? 'This statement has no transaction ID column. Check the agent, statement month and policy against the original.' :
