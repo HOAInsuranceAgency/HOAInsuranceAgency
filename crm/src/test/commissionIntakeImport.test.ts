@@ -7,6 +7,18 @@ import {
   intakeSummary, importedPolicyDate, statementSummaryLabel, validateIntakeRow,
 } from "../../../shared/commissionIntake";
 import { commissionPolicy } from "./commissionFixtures";
+import {suggestedTerm} from "../../../shared/commissionLinking";
+it('presents one abbreviated Travelers address for review without silently matching a near neighbor',()=>{
+  const p={...commissionPolicy(),carrierName:'Travelers',accountName:'42 Oak Street Condominium Association',policyNumber:'BIP-T1234567-26-42'};
+  const near={...p,id:'other',accountId:'other',accountName:'Other Trust',policyNumber:'BIP-T1234576-26-42'};
+  const row={policyNumber:'T1234567 BIP',effectiveDate:p.effectiveDate,sourceDetails:{insured:'42 OAK STREET'}};
+  expect(exactPolicyMatches(row,'c',[near,p])).toEqual([]);
+  expect(suggestedTerm(row,'c',[near,p])?.policy.id).toBe(p.id);
+  expect(suggestedTerm(row,'c',[p,{...near,accountName:'42 Oak Street Condominium Trust'}])).toBeUndefined();
+  expect(suggestedTerm(row,'c',[p,{...near,policyNumber:'BIP-T1234567-26-45'}])).toBeUndefined();
+  expect(suggestedTerm({...row,effectiveDate:''},'c',[p])).toBeUndefined();
+  expect(suggestedTerm({...row,sourceDetails:{insured:'43 OAK STREET'}},'c',[p])).toBeUndefined();
+});
 const h = vi.hoisted(() => ({ send: vi.fn(), commit: vi.fn() }));
 vi.mock("@aws-sdk/client-textract", async (original) => ({
   ...(await original<typeof import("@aws-sdk/client-textract")>()),

@@ -510,7 +510,16 @@ export function isDatedSummaryReference(label: string, value: string) {
 }
 
 /** Recognize narrowly named financial summaries without guessing from a missing policy alone. */
-export function statementSummaryLabel(source: string[], mapping: StatementImportMapping): string | undefined {
+export function statementSummaryLabel(source: string[], mapping: StatementImportMapping, insured?:string): string | undefined {
+  // Some remittances put the coverage in the policy field and TOTALS under the
+  // insured. A wrapped direct-bill footer can contain two amounts in one cell.
+  const name=insured?.trim().replace(/\s+/g,' ');
+  if (!source[mapping.reference]?.trim() && !source[mapping.effective]?.trim() && !source[mapping.transaction]?.trim()) {
+    if (/^GEN\.? LIABILITY$/i.test(source[mapping.policy]?.trim()) && /^TOTALS$/i.test(name??''))
+      return 'Gen. Liability totals';
+    if (!source[mapping.policy]?.trim() && /^TOTAL COMMISSION ACTIVITY DIRECT BILL YEAR TO DATE COMMISSION$/i.test(name??''))
+      return name;
+  }
   const summary = /^(?:(?:for\s+)?information(?:al)?\s+only|non[ -]transaction(?:\s+row)?|page\s+\d+\s+of\s+\d+|statement\s+footer|prior\s+balance|balance\s+forward|(?:agent|report)\s+totals?|(?:grand\s+)?total(?:\s+comm(?:ission)?\.?\s+activity(?:\s+direct\s+bill)?|\s+commission(?:\s+due)?)?|sub[ -]?total|(?:year\s+to\s+date|ytd)\s+comm(?:ission)?\.?|(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+)?commission\s+payable)\s*:?$/i;
   const label = source.map(cell => cell.trim().replace(/\s+/g, ' ')).find(cell => summary.test(cell));
   if (!label || source[mapping.transaction]?.trim() && !summary.test(source[mapping.transaction].trim())) return;
@@ -558,13 +567,15 @@ export function prepareIntakeRows(
     if (!source.some((c) => c.trim())) return [];
     const cell = (key: keyof StatementImportMapping) =>
       mapping[key] >= 0 ? source[mapping[key]]?.trim() ?? "" : "";
+    const details = readSourceDetails(columns, source);
+    const summaryLabel = statementSummaryLabel(source, mapping, details.sourceDetails?.insured);
     const row: IntakeRow = {
       id: "import-" + sheet + "-" + (index + 2),
       version: 0,
       intakeId,
       // Keep the import ID stable for remapping. Display the original worksheet row.
       sourceRow: headerOffset + index + 2,
-      ...readSourceDetails(columns, source),
+      ...details,
       policyNumber: cell("policy"),
       effectiveDate: "",
       lineRef: cell("reference"),
@@ -573,7 +584,7 @@ export function prepareIntakeRows(
       reviewStatus: "PENDING",
       note: "",
       postedCents: 0,
-      ...(statementSummaryLabel(source, mapping) ? { summaryLabel: statementSummaryLabel(source, mapping) } : {}),
+      ...(summaryLabel ? {summaryLabel} : {}),
       raw: [
         cell("policy"),
         cell("reference"),

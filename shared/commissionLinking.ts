@@ -1,6 +1,6 @@
 import type { IntakeRow } from './commissionIntake';
 import type { CommissionPolicy } from './commissions';
-import { accountKey } from './commissionSource';
+import { accountKey, travelersEvidence } from './commissionSource';
 
 type Source = Pick<IntakeRow,'policyNumber'|'effectiveDate'|'sourceDetails'>;
 const pending = (n:string,id?:string)=>!n.trim() || /^bound-|^policy number pending$/i.test(n.trim()) || n===id;
@@ -26,6 +26,13 @@ export function formattedPolicy(row:Source,carrierId:string,policies:CommissionP
 
 /** Weaker evidence can only propose a term for a human to check. */
 export function suggestedTerm(row:Source,carrierId:string,policies:CommissionPolicy[]) {
+  const travelers=travelersEvidence(row,carrierId,policies);
+  if(travelers?.comparison) {
+    const policy=travelers.comparison;
+    return {policy,reason:'Travelers lists '+row.policyNumber+' for '+row.sourceDetails?.insured+
+      '. The BIP identifier and start date agree. Verify the shortened insured name and explain the number difference.'};
+  }
+  if(travelers && !travelers.match) return;
   const terms=insuredTerms(row,carrierId,policies);
   if(terms.length!==1) return;
   const policy=terms[0], key=compact(row.policyNumber);

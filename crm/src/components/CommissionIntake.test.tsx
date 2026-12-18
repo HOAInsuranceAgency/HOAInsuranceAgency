@@ -614,6 +614,14 @@ it('shows both term dates and blocks a reference in the policy field even with a
   expect(await screen.findByRole('alert')).toHaveTextContent('transaction reference');
   expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
 });
+it('makes a saved statement search visible and lets the reviewer clear the filter',async()=>{
+  renderInbox();
+  fireEvent.change(await screen.findByLabelText('Find a statement'),{target:{value:'absent-carrier-777'}});
+  expect(screen.getByText('Showing 0 of 1 loaded statements')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
+  expect(screen.getByLabelText('Find a statement')).toHaveValue('');
+  expect(screen.getByRole('button',{name:'Open'})).toBeVisible();
+});
 it('keeps owner-written receipts in the agency control total and saves a receipt-only decision',async()=>{
   renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
   fireEvent.change(await screen.findByLabelText('Review decision r1'),{target:{value:'OWNER_ONLY'}});
@@ -625,6 +633,38 @@ it('keeps owner-written receipts in the agency control total and saves a receipt
   })));
 });
 
+it('keeps the owner decision and zero earnings when the reviewer replaces or clears the supplemental note',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  const decision=screen.getByLabelText('Review decision r1');
+  fireEvent.change(decision,{target:{value:'OWNER_ONLY'}});
+  for(const value of ['First note','','Confirmed against the original']) {
+    fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value}});
+    expect(decision).toHaveValue('OWNER_ONLY');
+    expect(screen.getByLabelText('Review notes r1')).toHaveValue(value);
+    expect(screen.getByRole('table',{name:'Source row review'})).toHaveTextContent('Agency only · $0.00 employee earnings');
+  }
+  fireEvent.click(screen.getByLabelText(/I checked changed source/));
+  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
+    rows:[expect.objectContaining({reviewStatus:'INELIGIBLE',note:'Owner-written business. No employee commission. Confirmed against the original'})]
+  })));
+});
+it('reflects draft amounts before saving and never shows a missing amount as reconciled',async()=>{
+  renderInbox();fireEvent.click(await screen.findByRole('button',{name:'Open'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit details T1'}));
+  const amount=screen.getByLabelText('Agency amount r1');
+  fireEvent.change(amount,{target:{value:'110'}});
+  expect(screen.getByText('$10.00 over')).toBeVisible();
+  fireEvent.change(amount,{target:{value:''}});
+  expect(screen.getByText('Check row amounts')).toBeVisible();
+  fireEvent.change(amount,{target:{value:'100'}});
+  expect(screen.getByText('Balanced · unsaved')).toBeVisible();
+  expect(screen.queryByText(/difference to resolve/)).toBeNull();
+  expect(screen.getByRole('button',{name:'Save source rows'})).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Review decision r1'),{target:{value:'OWNER_ONLY'}});
+  expect(screen.getByRole('button',{name:'Save review & continue'})).toBeVisible();
+});
 it('can repair the mapped references in place without reimporting amounts, matches or exclusions',async()=>{
   const original={...row,id:'import-0-2',sourceRow:2,lineRef:'shared invoice',reviewStatus:'ELIGIBLE',raw:['POL-1','shared invoice','100.00']};
   const existing={...detail,intake:{...intake,filename:'review.csv'},rows:[original]};
@@ -761,8 +801,10 @@ it('previews single-row exclusions, allows undo and preserves the review note',a
   fireEvent.change(screen.getByLabelText('Review notes r1'),{target:{value:'Verified against original page'}});
   open();
   expect(h.action.mock.calls.some(([op])=>op==='saveIntakeRows')).toBe(false);
+  expect(screen.getByText('$100.00 short')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Save review & continue'})).toBeNull();
   fireEvent.click(screen.getByLabelText(/I checked changed source/));
-  fireEvent.click(screen.getByRole('button',{name:'Save review & continue'}));
+  fireEvent.click(screen.getByRole('button',{name:'Save source rows'}));
   await waitFor(()=>expect(h.action).toHaveBeenCalledWith('saveIntakeRows',expect.objectContaining({
     confirmed:true,rows:[expect.objectContaining({deleted:true,exclusion:{code:'total',label:'Total or subtotal'},note:'Verified against original page'})]
   })));

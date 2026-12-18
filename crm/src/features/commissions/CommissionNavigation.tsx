@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '../../components/ui/Button';
+import '../../components/ui/Tabs.css';
+import '../../components/LeadWorkspaceHeader.css';
 import { useCommissionWorkflow, type CommissionDestination } from '../../lib/commissionWorkflow';
 
 const sections = [
@@ -37,12 +39,12 @@ export function CommissionNavigation({ current, go, history, busy, historyDisabl
   const viewingDetail = (current==='statements' && !!(target.intakeId || target.statementId || target.depositId)) ||
     ((current==='ledger' || current==='ipfs') && !!target.policyId);
   const item=(key:string,label:string,select:()=>void,disabled=false) =>
-    <Button key={key} id={'commission-'+key+'-link'} type="button" variant="link"
+    <Button key={key} id={'commission-'+key+'-link'} className="ui-tabs__tab" type="button" variant="plain"
       aria-current={key===current || (key==='statements'&&current==='statement')?'page':undefined} disabled={busy||disabled} onClick={()=>{
         if (current!==key || viewingDetail || (key==='history'&&reviewingHistory)) select();
         else document.getElementById('commission-page-heading')?.focus();
       }}>{label}</Button>;
-  return <nav className="commission-module-nav" aria-label="Commission workspace">
+  return <nav className="ui-tabs commission-module-nav" data-variant="workspace" aria-label="Commission workspace">
     {item('run',current==='run'?'Current payroll':backToPayroll?'Back to payroll':backToStatement?'Back to statement':'Back to current payroll',()=>go({tab:'run'}))}
     {sections.map(([tab,label])=>item(tab,label,()=>go(tab==='statements'?{tab,intakeId:''}:{tab})))}
     {item('history',reviewingHistory?'Back to history':'History',history,historyDisabled)}
@@ -50,8 +52,8 @@ export function CommissionNavigation({ current, go, history, busy, historyDisabl
   </nav>;
 }
 
-export function CommissionSectionHeader({owner,backToStatement,children}:{
-  owner:boolean; backToStatement:boolean; children?:ReactNode;
+export function CommissionSectionHeader({owner,children}:{
+  owner:boolean; children?:ReactNode;
 }) {
   const {target,navigate}=useCommissionWorkflow();
   const [heading,description]=owner?headings[target.tab]??headings.ledger:
@@ -65,8 +67,6 @@ export function CommissionSectionHeader({owner,backToStatement,children}:{
     title.current?.closest('header')?.scrollIntoView?.({block:'start'});
   },[target.tab]);
   return <header className="lead-workspace-header commission-section-header">
-    {owner&&<CommissionNavigation current={target.tab==='payroll'?'history':target.tab}
-      go={navigate} history={()=>navigate({tab:'run',openHistory:true})} backToStatement={backToStatement}/>}
     <div className="lead-workspace-title crm-payroll-title">
       <div><p className="lead-workspace-eyebrow">{owner?'Commission workspace':'Employee workspace'}</p>
         <h1 ref={title} id="commission-page-heading" tabIndex={-1}>{heading}</h1>

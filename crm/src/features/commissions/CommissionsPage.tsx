@@ -1,4 +1,4 @@
-import { CommissionSectionHeader } from './CommissionNavigation';
+import { CommissionNavigation, CommissionSectionHeader } from './CommissionNavigation';
 import CrmCommissionWorkspace from './CrmCommissionWorkspace';
 import { getCommissionStorageKey } from '../../lib/commissionSession';
 import { useEffect,useRef,useState } from 'react';
@@ -120,7 +120,7 @@ function CommissionSession({ owner, freshAccount, restart }: { owner:boolean; fr
   const snapshot = resource.data;
   return (
     <FinancialStale.Provider value={!!resource.refreshError || !!resource.error}><ReportContext.Provider value={{ disabled: resource.loading || !!resource.refreshing || !!resource.refreshError || !!resource.error, asOf: resource.updatedAt ? new Date(resource.updatedAt) : null }}><CommissionAccessContext.Provider value={resource.invalidate}><CommissionWorkflowContext.Provider value={{ target, navigate, storageKey, remember }}><div className={"commissions "+(owner&&tab==='run'?"commissions-run-page":"commissions-section-page")} data-commission-page={tab}>
-      {!(owner&&tab==='run') && <CommissionSectionHeader owner={owner} backToStatement={!!returnRun.current?.intakeId}>
+      {!(owner&&tab==='run') && <CommissionSectionHeader owner={owner}>
         {tab==='ledger'&&target.settingsSection&&<Button onClick={()=>navigate({tab:'settings',settingsSection:target.settingsSection})}>Back to policy tracking</Button>}
       </CommissionSectionHeader>}
       <LiveStatus resource={resource} />
@@ -131,6 +131,9 @@ function CommissionSession({ owner, freshAccount, restart }: { owner:boolean; fr
         {sessionError && <p>{sessionError}</p>}
         <Button disabled={checking||resource.loading} onClick={()=>void retryAccess()}>{checking?'Checking access…':'Retry commission access'}</Button>
       </div>}
+      <div className={owner&&tab!=='run'?'commission-workspace-frame':undefined}>
+      {owner&&tab!=='run'&&<CommissionNavigation current={tab==='payroll'?'history':tab}
+        go={navigate} history={()=>navigate({tab:'run',openHistory:true})} backToStatement={!!returnRun.current?.intakeId}/>}
       <fieldset id={owner ? "commissions-panel" : undefined} aria-label="Commission workspace content" className="commission-workspace" disabled={!!resource.refreshError || !!resource.error}>
       {!snapshot ? (
         !resource.error && <p>Loading commissions…</p>
@@ -154,6 +157,6 @@ function CommissionSession({ owner, freshAccount, restart }: { owner:boolean; fr
           {!owner && <BatchList batches={snapshot.batches} />}
         </>
       )}
-    </fieldset></div></CommissionWorkflowContext.Provider></CommissionAccessContext.Provider></ReportContext.Provider></FinancialStale.Provider>
+    </fieldset></div></div></CommissionWorkflowContext.Provider></CommissionAccessContext.Provider></ReportContext.Provider></FinancialStale.Provider>
   );
 }

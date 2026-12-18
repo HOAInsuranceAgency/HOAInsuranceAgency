@@ -64,12 +64,12 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.ui-tabs[data-variant="workspace"] > .ui-tabs__tab:hover:not(:disabled):not([aria-selected='true']) {
+.ui-tabs[data-variant="workspace"] > .ui-tabs__tab:hover:not(:disabled):not([aria-selected='true'],[aria-current='page']) {
   color: var(--navy);
   background: #eaf0f7;
 }
 
-.ui-tabs[data-variant="workspace"] > .ui-tabs__tab[aria-selected='true'] {
+.ui-tabs[data-variant="workspace"] > .ui-tabs__tab:is([aria-selected='true'],[aria-current='page']) {
   color: var(--navy);
   background: var(--panel, #fff);
   border-color: var(--border);

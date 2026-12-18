@@ -11,13 +11,24 @@ export function summaryReason(row:IntakeRow) {
 
 function canExclude(row:IntakeRow) {
   const label=row.summaryLabel?.trim();
-  if(!label || !row.raw || row.policyId || row.effectiveDate || row.raw[3]?.trim() ||
+  if(!label || !row.raw || row.policyId || row.effectiveDate ||
     row.transactionType!=='RECEIPT' || row.originalId || row.sourceDetails?.invoiceLine) return false;
+  const insured=row.sourceDetails?.insured?.trim().replace(/\s+/g,' ') || '';
+  const periodLabel=/^for month ending$/i.test(row.raw[3]?.trim() || '') && isDatedSummaryReference(label,insured);
+  if(row.raw[3]?.trim() && !periodLabel) return false;
   // The import also copies a mapped invoice or transaction ID into source evidence.
   // Only the unchanged date on an agent/report total can serve both roles.
   const date=row.raw[1]?.trim() || '';
   const dated=isDatedSummaryReference(label,date) && row.lineRef.trim()===date;
-  if([row.sourceDetails?.transactionId,row.sourceDetails?.invoice].some(value=>value && (!dated || value.trim()!==date))) return false;
+  const invoiceTotal=/^total$/i.test(label) && row.sourceDetails?.invoice===label && row.lineRef===label &&
+    date===label && !row.policyNumber && !row.raw[0] && !row.sourceDetails?.transactionId;
+  if(!invoiceTotal && [row.sourceDetails?.transactionId,row.sourceDetails?.invoice].some(value=>value && (!dated || value.trim()!==date))) return false;
+  if(label==='Gen. Liability totals') return /^gen\.? liability$/i.test(row.policyNumber) && /^totals$/i.test(insured) &&
+    row.raw[0]===row.policyNumber && !row.lineRef && !date && !row.raw[4] && row.agencyCents!==undefined;
+  if(/^TOTAL COMMISSION ACTIVITY DIRECT BILL YEAR TO DATE COMMISSION$/i.test(label))
+    return insured===label && row.agencyCents===undefined && !row.policyNumber && !row.raw[0] &&
+      !row.lineRef && !date && !row.raw[4] && !row.raw[3] &&
+      /^\$?[\d,]+\.\d{2}\s+\$?[\d,]+\.\d{2}$/.test(row.raw[2]);
   const named=(s:string)=>!s.trim() || s.trim().replace(/\s+/g,' ')===label;
   const reference=(s:string)=>named(s) || (dated && s.trim()===date);
   return named(row.policyNumber) && reference(row.lineRef) && named(row.raw[0]||'') && reference(row.raw[1]||'') &&
