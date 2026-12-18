@@ -23,6 +23,18 @@ it('does not escalate tasks whose prerequisites are still outstanding',async()=>
   expect(result.handoffs[0].escalations.policyReview).toBe('NONE');expect(result.handoffs[0].escalations.policyDelivery).toBe('NONE');
   expect(result.handoffs[0].escalations.policyCollection).not.toBe('NONE');
 });
+
+it.each([' Policy  number pending ', 'BOUND-1234', 'p'])('refuses a display value or internal key (%s) as a final number',async policyNumber=>{
+  const row=await seed();
+  await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'PROPOSE_POLICY_NUMBER',policyNumber,evidence:'Page 1'},'rep',false)).rejects.toThrow('final policy number');
+  h.policy.mockResolvedValue({data:{id:'p',accountId:'a',updatedAt:'original',policyNumber}});
+  row.data.tasks.find((t:any)=>t.id==='policyCollection').status='DONE';
+  const view=await policyHandoffOperation('policyHandoffs',{accountId:'a'},'rep',false);
+  expect(view).toMatchObject({handoffs:[{missingPolicyNumber:true}]});
+  expect(row.data).not.toHaveProperty('missingPolicyNumber');
+  await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'policyReview',status:'DONE'},'rep',false)).rejects.toThrow('final policy number');
+  expect(h.commit).not.toHaveBeenCalled();
+});
 it('reopens downstream review and delivery when the policy collection is reopened',async()=>{
   const handoff=await seed();for(const t of handoff.data.tasks.filter((t:any)=>['policyCollection','policyReview','policyDelivery'].includes(t.id))){t.status='DONE';t.completedAt='2027-01-15T15:00:00Z';t.evidence='Original reference';}
   await policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'policyCollection',status:'OPEN'},'rep',false);

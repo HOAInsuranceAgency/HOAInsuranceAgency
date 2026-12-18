@@ -1,5 +1,6 @@
 import type { LeadSnooze } from "../../../shared/leadSnooze";
 import SuggestedCarriers from '../components/SuggestedCarriers';
+import ClientHandoffSummary from "../components/ClientHandoffSummary";
 import LeadRecordBrief from "../components/LeadRecordBrief";
 import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
 import LeadProgressSelect from "../components/LeadProgressSelect";
@@ -247,6 +248,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         <div className="account-overview">
           <div className="account-workspace-sections">
             <div className="account-work-main">
+              {account.stage === "CLIENT" && <ClientHandoffSummary key={account.id} accountId={account.id} onOpen={() => selectTab("policies")} />}
               {account.stage === "LEAD" && <LeadRecordBrief key={account.id} accountId={account.id} onNavigate={selectTab} />}
               {account.stage === "LEAD" && <SuggestedCarriers account={account} compact onOpen={() => selectTab("quotes")} />}
               <details className="account-section" open>
