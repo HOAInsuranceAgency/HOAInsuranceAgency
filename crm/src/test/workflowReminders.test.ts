@@ -13,12 +13,12 @@ it('uses the saved 8:15 digest and excludes dependent tasks',()=>{
 it('queues holidays, weekends and early-closure afternoons without moving exact promises',()=>{
  for(const at of ['2027-01-01T15:00:00Z','2027-01-02T15:00:00Z','2027-11-24T17:01:00Z']){const plan=workflowReminderPlan(at,settings(),[handoff()],[]);expect(plan.routine).toBe(false);expect(plan.staffed).toBe(false);}
  const h=handoff();h.tasks[0].status='WAITING';h.tasks[0].nextFollowUpAt='2027-01-12T22:00:00Z';h.tasks[0].carrierPromisedAt='2027-01-09T17:00:00Z';
- const plan=workflowReminderPlan('2027-01-11T15:00:00Z',settings(),[h],[]);expect(plan.items[0]).toMatchObject({dueAt:'2027-01-09T17:00:00Z',urgency:'URGENT'});expect(plan.items.some(i=>i.candidates[0]==='manager')).toBe(true);
+ const plan=workflowReminderPlan('2027-01-11T15:00:00Z',settings(),[h],[]);expect(plan.items[0]).toMatchObject({dueAt:'2027-01-06T22:00:00Z',urgency:'URGENT'});expect(plan.items.some(i=>i.candidates[0]==='manager')).toBe(true);
 });
 it('respects business-day payroll alerts and never proposes payroll approval',()=>{
  const cycle={id:'2027-01',revision:1,status:'OPEN',cutoff:'2027-01-20',hrDueOn:'2027-01-25'};
  // Monday is a saved holiday: Friday is two business days before Wednesday.
- const plan=workflowReminderPlan('2027-01-15T15:00:00Z',settings(),[],[],[cycle]);expect(plan.items.find(i=>i.kind==='PAYROLL')).toMatchObject({candidates:['hr'],path:'/commissions'});
+ const plan=workflowReminderPlan('2027-01-15T15:00:00Z',settings(),[],[],[cycle]);expect(plan.items.find(i=>i.kind==='PAYROLL')).toMatchObject({candidates:['hr','admin'],path:'/commissions'});
  expect(workflowReminderPlan('2027-01-14T15:00:00Z',settings(),[],[],[cycle]).items.some(i=>i.kind==='PAYROLL')).toBe(false);
  expect(workflowReminderPlan('2027-01-21T15:00:00Z',settings(),[],[],[{...cycle,status:'APPROVED'}]).items.some(i=>i.kind==='PAYROLL')).toBe(false);
 });
@@ -45,4 +45,30 @@ it('routes immediate discrepancy review to the configured administrator backup w
  h.tasks[0].id='discrepancyTriage';
  expect(handoffView(h,1,at,s).escalationTargets).toEqual({discrepancyTriage:'acting'});
  expect(workflowReminderPlan(at,s,[h],[]).items.find(i=>i.key.includes('MANAGER'))?.candidates).toEqual(['acting']);
+});
+
+it('escalates unanswered binds on owner, manager and administrator days and stops after confirmation',()=>{
+  const s=settings();
+  const b={state:'REQUESTED',accountId:'a',requestedBy:'rep',quoteId:'q',followUpAt:'2027-01-04T22:00:00Z',requestedAt:'2026-12-30T15:00:00Z'} as import('../../../shared/bindingWorkflow').BindingRecord;
+  for(const [date,level,target] of [['05','OWNER','rep'],['06','MANAGER','manager'],['11','ADMINISTRATOR','admin']]){
+    const plan=workflowReminderPlan('2027-01-'+date+'T22:00:00Z',s,[],[b]);
+    expect(plan.items.at(-1)).toMatchObject({level,candidates:expect.arrayContaining([target])});
+  }
+  expect(workflowReminderPlan('2027-01-06T22:00:00Z',s,[],[{...b,state:'CONFIRMED'}]).items).toEqual([]);
+});
+it('ignores receipt and preparation clocks until ready and uses the actual payment date after issue',()=>{
+  const s=settings(),h=handoff(),t=h.tasks[0];
+  Object.assign(t,{id:'invoicePreparation',awaitingStart:'BILLING_INPUTS'});
+  const plan=()=>workflowReminderPlan('2027-01-11T13:20:00Z',s,[h],[]);
+  expect(plan().items).toEqual([]);
+  delete t.awaitingStart;t.payment={dueOn:'2027-01-25',needsAttention:false};
+  expect(plan().items).toEqual([]);
+  t.payment.dueOn='2027-01-12';
+  expect(plan().items).toMatchObject([{dueAt:'2027-01-13T04:59:00.000Z'}]);
+});
+
+it('shows the manager of the eligible acting owner when the primary has lost access',()=>{
+  const s=settings();s.managers.push({userId:'backup',managerId:'acting-manager'});
+  const view=handoffView(handoff(),1,'2027-01-11T15:00:00Z',s,new Set(['backup','acting-manager','admin']));
+  expect(view.escalationTargets?.policyCollection).toBe('acting-manager');
 });

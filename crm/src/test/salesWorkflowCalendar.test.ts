@@ -39,7 +39,7 @@ describe('approved operational calendar', () => {
   });
   it('rejects invalid dates, unsafe cutoffs, duplicate holidays and self escalation', () => {
     for (const patch of [
-      { calendarThrough: '2027-02-30' }, { earlyClosureCutoff: '12:00' }, { bindingCutoff: '18:00' },
+      { calendarThrough: '2027-02-30' }, { earlyClosureCutoff: '12:00' }, { bindingCutoff: '18:00' }, { digestAt: '18:00' }, { digestAt: '12:00' },
       { closures: [...defaults.closures, defaults.closures[0]] }, { managers: [{ userId: 'rep', managerId: 'rep' }] }, { afterHours: 'STAFFED' },
     ]) expect(() => parseSalesWorkflowSettings({ ...defaults, ...patch })).toThrow();
   });

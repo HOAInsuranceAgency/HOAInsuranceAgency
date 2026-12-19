@@ -8,7 +8,7 @@ export type PolicyKey = { id:string; accountId?:string|null; quoteId?:string|nul
 export type BillingRow = {
   id:string; accountId?:string|null; policyId?:string|null; quoteId?:string|null;
   groupedPolicyIds?:readonly (string|null)[]|null; number?:string|null;
-  status?:string|null; stripePaymentIntentId?:string|null;
+  dueAt?:string|null; status?:string|null; stripePaymentIntentId?:string|null;
 };
 export type LineLink = {accountId?:string|null; invoiceId?:string|null; policyId?:string|null};
 
@@ -56,15 +56,30 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
   const billingComplete = financed ? externalConfirmed && (!active.length || settled) : settled || direct;
   const setup = !!valid?.commissionSnapshotId?.trim();
   return {...handoff,tasks:handoff.tasks.map(t=>{
-    if(!automaticTask(t.id))return t;
+    // Older handoffs used binding as a stand-in for receipt/readiness. Keep
+    // that historical value in storage, but do not escalate a guessed start.
+    if (t.id === 'binderDelivery' && !t.startedAt && t.status === 'OPEN')
+      return {...t,awaitingStart:'BINDER_RECEIPT'};
+    if (!automaticTask(t.id)) return t;
+    const {payment: _payment, ...original} = t;
+    if (t.id === 'invoicePreparation' && active.length && !settled && (!financed || externalConfirmed) &&
+        active.every(i => ['PAID','SENT','PROCESSING','PAYMENT_FAILED','PARTIALLY_PAID','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)))) {
+      const open = active.filter(i => invoiceDisplayStatus(i) !== 'PAID');
+      const dueOn = open.flatMap(i => i.dueAt ? [i.dueAt] : []).sort()[0];
+      const needsAttention = open.some(i => ['PAYMENT_FAILED','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)));
+      return {...original, label: needsAttention ? 'Review payment issue' : 'Track invoice payment', status:'OPEN',
+        payment:{dueOn,needsAttention}, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
+        evidence:'Preparation complete · ' + open.map(i => (i.number || i.id) + ' · ' + invoiceDisplayStatus(i).toLowerCase().replace(/_/g,' ')).join(', ')};
+    }
     const billing=t.id==='invoicePreparation';
     const complete=billing?billingComplete:setup;
     const evidence=billing
       ? financed ? !externalConfirmed ? 'Waiting for IPFS agreement and down payment confirmation.'
         : billingComplete ? 'IPFS agreement and down payment confirmed at binding.' : 'Review outstanding agency charges on this IPFS policy.'
       : direct ? 'Client pays the carrier directly. No agency invoice due.' : settled ? 'Paid · '+active.map(i=>i.number||i.id).join(', ')
-        : active.length ? 'Waiting for payment on all linked invoices.' : 'Waiting for a linked invoice.'
+        : active.some(i=>i.status==='DRAFT') ? 'Finish and issue the remaining draft invoices.' : active.length ? 'Waiting for payment on all linked invoices.' : 'Waiting for a linked invoice.'
       : setup ? 'Reviewed commission setup linked to this policy.' : 'Waiting for HR to finish commission setup.';
-    return {...t,status:complete?'DONE':'OPEN',evidence,nextFollowUpAt:undefined,completedAt:undefined,completedBy:undefined};
+    return {...original, awaitingStart:billing && !complete && !t.startedAt ? 'BILLING_INPUTS' : undefined,
+      label:billing && t.payment ? 'Review billing and invoice needs' : t.label,status:complete?'DONE':'OPEN',evidence,nextFollowUpAt:undefined,completedAt:undefined,completedBy:undefined};
   })};
 }

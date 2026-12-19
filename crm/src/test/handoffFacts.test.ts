@@ -46,3 +46,19 @@ it('clears IPFS billing only on confirmed external collection and keeps conflict
   expect(get(currentHandoff(complete,financed,[{...paid,status:'SENT'}],[]))[0]).toBe('OPEN');
   expect(get(currentHandoff(complete,financed,[{...paid,status:'VOID'}],[]))[0]).toBe('DONE');
 });
+
+it('keeps collections under the original invoice terms, including a payment failure and a reopened draft',()=>{
+  const invoice={...paid,status:'SENT',dueAt:'2027-01-18',stripePaymentIntentId:'failed'};
+  const issued=currentHandoff(base,policy,[paid,invoice],[]);
+  expect(issued.tasks[0]).toMatchObject({payment:{dueOn:'2027-01-18',needsAttention:true},status:'OPEN',label:'Review payment issue'});
+  expect(issued.tasks[0].evidence).toContain('Preparation complete');
+  expect(currentHandoff(base,policy,[invoice,{...paid,status:'DRAFT'}],[]).tasks[0].payment).toBeUndefined();
+  expect(currentHandoff(base,policy,[paid],[]).tasks[0].status).toBe('DONE');
+});
+
+it('does not escalate legacy guessed dates before receipt and complete billing inputs',()=>{
+  const input:PolicyHandoff={...base,tasks:[{...base.tasks[0],id:'binderDelivery'},base.tasks[0]]};
+  const read=currentHandoff(input,policy,[],[]);
+  expect(read.tasks.map(t=>t.awaitingStart)).toEqual(['BINDER_RECEIPT','BILLING_INPUTS']);
+  expect(input.tasks.some(t=>t.awaitingStart)).toBe(false);
+});
