@@ -79,8 +79,11 @@ export interface CertificateReview {
   applied: AiFilledField[];
   selected: Policy[];
   issuer: string;
-  /** Reuse this id and number after an interrupted create response. */
-  reservation?: { id: string; certificateNumber: string };
+}
+
+export interface CertificateReservation {
+  id: string;
+  certificateNumber: string;
 }
 
 function reviewNumberField(pdf: PDFDocument, candidates: string[]) {
@@ -124,7 +127,13 @@ export class ReviewExpired extends Error {}
 /** Only substitute the ACORD number field. Never regenerate the reviewed content or call AI twice. */
 export async function recordCertificate(
   accountId: string, profile: UserProfile, draft: CertificateDraft, review: CertificateReview,
-  options: { resume?: Certificate; replaces?: Certificate; sourceCommunicationId?: string },
+  options: {
+    resume?: Certificate;
+    replaces?: Certificate;
+    sourceCommunicationId?: string;
+    reservation?: CertificateReservation;
+    onReserved: (reservation: CertificateReservation) => void;
+  },
 ) {
   const { replaces, resume, sourceCommunicationId } = options;
   if (replaces && !draft.reason.trim()) throw new Error("Add the reason for this replacement.");
@@ -140,9 +149,11 @@ export async function recordCertificate(
   const number = reviewNumberField(pdf, input.numberFields);
   if (resume && (!resume.certificateNumber || resume.s3Key || resume.accountId !== accountId ||
     (resume.issuedByUserId && resume.issuedByUserId !== profile.userId))) throw new Error("Check this unfinished record before continuing.");
-  const previous = review.reservation;
+  // The reservation belongs to the draft. Replacing the signed preview must not
+  // lose the ID of a create that may already have succeeded on the server.
+  const previous = options.reservation;
   const reservation = resume ? { id: resume.id, certificateNumber: resume.certificateNumber! } : previous ?? await reserve();
-  review.reservation = reservation;
+  if (!resume && !previous) options.onReserved(reservation);
   number.setText(reservation.certificateNumber);
   const bytes = await savePdf(pdf);
   if (resume?.issuedByUserId) {
@@ -152,10 +163,25 @@ export async function recordCertificate(
   if (previous && !resume) {
     const check = await client.models.Certificate.get({ id: previous.id });
     if (check.errors?.length) throw new Error(check.errors[0].message);
-    if (check.data) {
-      if (check.data.accountId !== accountId || check.data.issuedByUserId !== profile.userId ||
-          check.data.certificateNumber !== previous.certificateNumber) throw new Error("Refresh certificate history before retrying.");
-      return { record: check.data, bytes };
+    const saved = check.data;
+    if (saved) {
+      if (saved.id !== previous.id || saved.accountId !== accountId || saved.issuedByUserId !== profile.userId ||
+          saved.issuedByProfileId !== profile.id || saved.certificateNumber !== previous.certificateNumber) {
+        throw new Error("Refresh certificate history before retrying.");
+      }
+      // A retry can come from a fresh preview with edits. Never attach those
+      // bytes to an earlier, immutable record for a different holder or policy.
+      const details = input.details;
+      if (saved.holderName !== details.holderName || (saved.holderAddress ?? "") !== (details.holderAddress ?? "") ||
+          (saved.descriptionOfOperations ?? "") !== (details.descriptionOfOperations ?? "") ||
+          JSON.stringify(saved.policyIds) !== JSON.stringify(details.policyIds) ||
+          saved.issuedBy !== details.issuedBy || saved.formType !== details.formType ||
+          (saved.sourceCommunicationId ?? undefined) !== sourceCommunicationId ||
+          (saved.replacesCertificateId ?? undefined) !== replaces?.id ||
+          (saved.replacementReason ?? "") !== (replaces ? draft.reason.trim() : "")) {
+        throw new ReviewExpired(`${previous.certificateNumber} was saved with different details. Cancel this draft and check the original in certificate history.`);
+      }
+      return { record: saved, bytes };
     }
   }
   const { data, errors } = resume

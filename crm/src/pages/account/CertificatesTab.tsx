@@ -7,7 +7,7 @@ import BusinessDraftButton from "../../components/BusinessDraftButton";
 import { client, fmtDate, friendlyError, listAllPages, type Account, type Certificate, type UserProfile } from "../../lib/client";
 import {
   attachCertificate, draftFrom, loadInsurers, policiesFor,
-  recordCertificate, resumeCertificate, reviewCertificate, ReviewExpired, type CertificateReview,
+  recordCertificate, resumeCertificate, reviewCertificate, ReviewExpired, type CertificateReservation, type CertificateReview,
 } from "../../lib/certificateIssuance";
 import { acord25CoverageRows } from "../../lib/acord25Coverage";
 import { downloadFile } from "../../lib/storage";
@@ -30,7 +30,7 @@ export function CertificatesTab(props: Props) {
   return <CertificatesTabContent key={JSON.stringify([props.account.id, props.profile.id, props.sourceCommunicationId])} {...props} />;
 }
 
-type Editor = { replaces?: Certificate; resume?: Certificate; reused?: Certificate };
+type Editor = { replaces?: Certificate; resume?: Certificate; reused?: Certificate; reservation?: CertificateReservation };
 const settings = <a href="/settings?tab=signature" target="_blank" rel="noopener noreferrer">My signature ↗</a>;
 
 function CertificatesTabContent({ account, profile, sourceCommunicationId }: Props) {
@@ -61,7 +61,7 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
   const [busy, setBusy] = useState("");
   const running = useRef(false);
   const workspace = useRef<HTMLDivElement>(null);
-  useLiveUpdateBlock(!!editor && (dirty || !!review), "edit");
+  useLiveUpdateBlock(!!editor && (dirty || !!review || !!editor.reservation), "edit");
   useLiveUpdateBlock(!!busy, "write");
   useEffect(() => () => { if (review) URL.revokeObjectURL(review.url); }, [review]);
   useEffect(() => {
@@ -70,6 +70,7 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
 
   function start(next: Editor | null) {
     if (running.current) return;
+    if (!next && editor?.reservation) void history.refetch();
     setEditor(next);
     setReview(null);
     setConfirmed(false);
@@ -151,7 +152,10 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
   function issue() {
     if (!editor || !confirmed || !review || !ready) return;
     void run("Issuing", async () => {
-      const { record, bytes } = await recordCertificate(account.id, profile, form, review, { ...editor, sourceCommunicationId });
+      const { record, bytes } = await recordCertificate(account.id, profile, form, review, {
+        ...editor, sourceCommunicationId,
+        onReserved: reservation => setEditor({ ...editor, reservation }),
+      });
       remember(record);
       setEditor(null);
       setReview(null);
@@ -265,7 +269,8 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
             {notice}
             <div className="coi-actions">
               <span aria-live="polite">{!ready ? "Waiting for current records" : requirements.join(" · ") ||
-                (editor.resume ? "Review to finish using the existing number." : "Review the signed PDF before a number is reserved.")}</span>
+                (editor.reservation ? `Review again to continue with ${editor.reservation.certificateNumber}.` :
+                  editor.resume ? "Review to finish using the existing number." : "Review the signed PDF before a number is reserved.")}</span>
               <button className="primary" disabled={!!busy || !ready || !!requirements.length || !!coverageError} onClick={prepare}>
                 {busy ? `${busy}…` : "Review signed PDF"}
               </button>

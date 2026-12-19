@@ -138,6 +138,92 @@ describe("certificate reliability", () => {
     expect(screen.getByRole("button", { name: "Issue reviewed certificate" })).toBeEnabled();
     expect(screen.getByRole("heading", { name: "Holder" })).toBeVisible();
   });
+  async function loseCreateResponse() {
+    api.models.Certificate.create.mockRejectedValueOnce(new Error("Save response lost"));
+    await form();
+    await review();
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save response lost");
+    const [record] = api.models.Certificate.create.mock.calls[0];
+    api.models.Certificate.get.mockResolvedValue({ data: { ...record, holderAddress: null } });
+    api.models.Certificate.list.mockResolvedValue({ data: [record] });
+    api.models.Certificate.update.mockImplementation(async changes => ({ data: { ...record, ...changes } }));
+    return record;
+  }
+  it.each(["Edit details", "changed signature"])("keeps the saved reservation across a fresh review after %s", async path => {
+    const record = await loseCreateResponse();
+    if (path === "Edit details") {
+      await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    } else {
+      api.signature.mockResolvedValue({ key: "signatures/u1.png", name: "Test Agent", fingerprint: "new-mark" });
+      await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Your signature changed");
+    }
+    await review();
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    await screen.findByRole("button", { name: "Preview" });
+    expect(api.models.Certificate.get).toHaveBeenCalledWith({ id: record.id });
+    expect(api.mutations.reserveCertificateNumber).toHaveBeenCalledTimes(1);
+    expect(api.models.Certificate.create).toHaveBeenCalledTimes(1);
+    expect(api.upload).toHaveBeenCalledTimes(1);
+    const [upload] = api.upload.mock.calls[0];
+    expect(upload.path).toBe(`certificates/a1/${record.id}.pdf`);
+    const pdf = await PDFDocument.load(await upload.data.arrayBuffer());
+    expect(pdf.getForm().getTextField("Certificate_Number_A").getText()).toBe(record.certificateNumber);
+  });
+  it("does not attach an edited PDF to the saved holder after an interrupted response", async () => {
+    await loseCreateResponse();
+    await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    await userEvent.type(screen.getByRole("textbox", { name: /Certificate holder/ }), " changed");
+    await review();
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/C-1.*different details/);
+    expect(api.mutations.reserveCertificateNumber).toHaveBeenCalledTimes(1);
+    expect(api.models.Certificate.create).toHaveBeenCalledTimes(1);
+    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.models.Certificate.update).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeEnabled();
+  });
+  it("retries an unsaved edit with the original ID and number only after confirming no record exists", async () => {
+    const record = await loseCreateResponse();
+    api.models.Certificate.get.mockResolvedValueOnce({ data: null, errors: [{ message: "Lookup failed" }] })
+      .mockResolvedValueOnce({ data: null });
+    await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    await userEvent.type(screen.getByRole("textbox", { name: /Certificate holder/ }), " updated");
+    await review();
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Lookup failed");
+    expect(api.models.Certificate.create).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    await screen.findByRole("button", { name: "Preview" });
+    expect(api.mutations.reserveCertificateNumber).toHaveBeenCalledTimes(1);
+    expect(api.models.Certificate.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: record.id, certificateNumber: record.certificateNumber, holderName: "Holder updated",
+    }));
+  });
+  it("shows a recovered record after cancellation and starts the next draft with a new reservation", async () => {
+    const first = await loseCreateResponse();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeEnabled();
+    expect(api.upload).not.toHaveBeenCalled();
+    api.mutations.reserveCertificateNumber.mockResolvedValueOnce({ data: { certificateNumber: "C-2" } });
+    api.models.Certificate.create.mockImplementationOnce(async record => ({ data: record }));
+    api.models.Certificate.update.mockImplementationOnce(async changes => ({
+      data: { ...api.models.Certificate.create.mock.calls[1][0], ...changes },
+    }));
+    await userEvent.click(screen.getByRole("button", { name: "+ New certificate" }));
+    await userEvent.type(screen.getByRole("textbox", { name: /Certificate holder/ }), "Second holder");
+    await userEvent.click(screen.getByRole("checkbox", { name: /POL-1/ }));
+    await review();
+    await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+    await screen.findByRole("button", { name: "Preview" });
+    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+    expect(api.mutations.reserveCertificateNumber).toHaveBeenCalledTimes(2);
+    expect(api.models.Certificate.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: expect.not.stringMatching(first.id), certificateNumber: "C-2", holderName: "Second holder",
+    }));
+  });
   it("blocks issuance until failed carrier pages can be retried successfully", async () => {
     api.models.Carrier.list.mockResolvedValueOnce({ data: [], errors: [{ message: "Carriers unavailable" }] });
     await form();
