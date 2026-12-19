@@ -6,11 +6,12 @@ const file=new URL('./fixtures.ts',import.meta.url);
 // The shared resolver also rejects any attempt to import a provider SDK.
 const config=createPreviewConfig(import.meta.url,{
   port:18538,modules:['communications','client','commissions'],
-  replacements:Object.fromEntries([
+  // Route the toolbar and the mock services through one module ID, including on Windows.
+  replacements:{'scripts/workflow-preview/fixtures':file,...Object.fromEntries([
     'communications/completeReads','communications/workflowAccess','communications/workflow','communications/data','communications/store',
     'crm-access/user-status','communications/handoffFacts','communications/businessDeliverySources',
     'sales-workflow-reminders/routes',
-  ].map(key=>['amplify/functions/'+key,file])),
+  ].map(key=>['amplify/functions/'+key,file]))},
 });
 export default {
   ...config,resolve:{alias:{'node:crypto':fileURLToPath(file)}},
