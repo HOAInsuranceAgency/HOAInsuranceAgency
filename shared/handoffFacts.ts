@@ -43,6 +43,22 @@ function confirmedIpfs(policy:PolicyKey):boolean {
   try { return ipfsFinancedCents(policy.ipfsAmountFinanced)>0; } catch { return false; }
 }
 
+function paymentIssue(invoice: BillingRow) {
+  return ['PAYMENT_FAILED','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(invoice));
+}
+
+function paymentFollowUp(open: BillingRow[]) {
+  const dueOn = open.flatMap(i=>i.dueAt?[i.dueAt]:[]).sort()[0];
+  // Only actual issue evidence starts follow-up on due-upon-receipt work.
+  const issuedAt = open.flatMap(i=>!i.dueAt && i.sentAt && Number.isFinite(Date.parse(i.sentAt))
+    ? [new Date(i.sentAt).toISOString()] : []).sort()[0];
+  return {dueOn,issuedAt,needsAttention:open.some(paymentIssue)};
+}
+
+function paymentEvidence(open: BillingRow[]) {
+  return open.map(i=>(i.number || i.id)+' · '+invoiceDisplayStatus(i).toLowerCase().replace(/_/g,' ')).join(', ');
+}
+
 // Compute from the current records on every read. Do not overwrite the original task audit,
 // including on reversals, new invoices or a temporarily missing policy.
 export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:PolicyKey|undefined, invoices:BillingRow[], lines:LineLink[]):T {
@@ -61,21 +77,19 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
     if (t.id === 'binderDelivery' && !t.startedAt && t.status !== 'DONE')
       return {...t,awaitingStart:'BINDER_RECEIPT'};
     if (!automaticTask(t.id)) return t;
-    const {payment: _payment, ...original} = t;
+    const {payment: _payment, concurrentPaymentIssue: _issue, ...original} = t;
     if (t.id === 'invoicePreparation' && active.length && !settled && (!financed || externalConfirmed) &&
         active.every(i => ['PAID','SENT','PROCESSING','PAYMENT_FAILED','PARTIALLY_PAID','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)))) {
       const open = active.filter(i => invoiceDisplayStatus(i) !== 'PAID');
-      const dueOn = open.flatMap(i => i.dueAt ? [i.dueAt] : []).sort()[0];
-      // Track due-upon-receipt work from actual issue evidence. Never reuse
-      // an internal preparation date or create a due date on the invoice.
-      const issuedAt = open.flatMap(i=>!i.dueAt && i.sentAt && Number.isFinite(Date.parse(i.sentAt))
-        ? [new Date(i.sentAt).toISOString()] : []).sort()[0];
-      const needsAttention = open.some(i => ['PAYMENT_FAILED','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)));
-      return {...original, label: needsAttention ? 'Review payment issue' : 'Track invoice payment', status:'OPEN',
-        payment:{dueOn,issuedAt,needsAttention}, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
-        evidence:'Preparation complete · ' + open.map(i => (i.number || i.id) + ' · ' + invoiceDisplayStatus(i).toLowerCase().replace(/_/g,' ')).join(', ')};
+      const payment=paymentFollowUp(open);
+      return {...original, label: payment.needsAttention ? 'Review payment issue' : 'Track invoice payment', status:'OPEN',
+        payment, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
+        evidence:'Preparation complete · ' + paymentEvidence(open)};
     }
     const billing=t.id==='invoicePreparation';
+    // Keep preparation editable while an already-issued charge needs attention.
+    // An unrelated draft must neither supply payment terms nor suppress the alert.
+    const exceptions=billing?active.filter(paymentIssue):[];
     const complete=billing?billingComplete:setup;
     const evidence=billing
       ? financed ? !externalConfirmed ? 'Waiting for IPFS agreement and down payment confirmation.'
@@ -84,6 +98,9 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
         : active.some(i=>i.status==='DRAFT') ? 'Finish and issue the remaining draft invoices.' : active.length ? 'Waiting for payment on all linked invoices.' : 'Waiting for a linked invoice.'
       : setup ? 'Reviewed commission setup linked to this policy.' : 'Waiting for HR to finish commission setup.';
     return {...original, awaitingStart:billing && !complete && !t.startedAt ? 'BILLING_INPUTS' : undefined,
-      label:billing && t.payment ? 'Review billing and invoice needs' : t.label,status:complete?'DONE':'OPEN',evidence,nextFollowUpAt:undefined,completedAt:undefined,completedBy:undefined};
+      ...(exceptions.length ? {concurrentPaymentIssue:paymentFollowUp(exceptions)} : {}),
+      label:billing && t.payment ? 'Review billing and invoice needs' : t.label,status:complete?'DONE':'OPEN',
+      evidence:exceptions.length?'Review payment issue · '+paymentEvidence(exceptions)+'. '+evidence:evidence,
+      nextFollowUpAt:undefined,completedAt:undefined,completedBy:undefined};
   })};
 }

@@ -85,3 +85,27 @@ it('shows the manager of the eligible acting owner when the primary has lost acc
   const view=handoffView(handoff(),1,'2027-01-11T15:00:00Z',s,new Set(['backup','acting-manager','admin']));
   expect(view.escalationTargets?.policyCollection).toBe('acting-manager');
 });
+
+it('keeps a started draft target separate from a payment alert and removes only the alert after payment',()=>{
+  const h=handoff(),s=settings(),at='2027-01-04T15:00:00Z';
+  Object.assign(h.tasks[0],{id:'invoicePreparation',label:'Prepare invoices',startedAt:at});
+  const invoice={id:'i',accountId:'a',policyId:'p',status:'SENT',stripePaymentIntentId:'failed',dueAt:'2027-01-20'};
+  const draft={id:'d',accountId:'a',policyId:'p',status:'DRAFT'};
+  const policy={id:'p',accountId:'a'};
+  const current=currentHandoff(h,policy,[invoice,draft],[]);
+  expect(current.tasks[0].evidence).toContain('draft');
+  expect(current.tasks[0].evidence).toContain('payment failed');
+  expect(handoffView(current,1,at,s).escalationTargets?.invoicePreparation).toBe('manager');
+  const plan=workflowReminderPlan(at,s,[current],[]);
+  expect(plan.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({label:'Prepare invoices',urgency:'ROUTINE',dueAt:'2027-01-06T22:00:00Z'}),
+    expect.objectContaining({label:'Review payment issue',urgency:'URGENT',dueAt:'2027-01-21T04:59:00.000Z'}),
+  ]));
+  expect(new Set(plan.items.map(item=>item.key)).size).toBe(3);
+  const paid=currentHandoff(current,policy,[{...invoice,status:'PAID'},draft],[]);
+  const preparation=plan.items.find(item=>item.label==='Prepare invoices')!;
+  const alert=plan.items.find(item=>item.label==='Review payment issue')!;
+  expect(workflowReminderPlan(at,s,[paid],[]).items).toMatchObject([{label:'Prepare invoices',key:preparation.key}]);
+  const finishedDraft=currentHandoff(current,policy,[invoice,{...draft,status:'PAID'}],[]);
+  expect(workflowReminderPlan(at,s,[finishedDraft],[]).items[0].key).toBe(alert.key);
+});

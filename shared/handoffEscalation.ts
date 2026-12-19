@@ -26,11 +26,20 @@ export function taskRouting(handoff: PolicyHandoff, task: HandoffTask, now: stri
   return { dueAt: actionAt === issuedAt ? undefined : dueAt, actionAt, urgent, level, candidates, targets };
 }
 
+// Keep the single billing task in storage. Derive an independent follow-up
+// for issued payment exceptions while other charges still need preparation.
+export function taskFollowUps(task:HandoffTask):HandoffTask[] {
+  if(!task.concurrentPaymentIssue)return [task];
+  const {concurrentPaymentIssue, ...original}=task;
+  return [task,{...original,label:'Review payment issue',payment:concurrentPaymentIssue,awaitingStart:undefined}];
+}
+
 export function handoffView(handoff: PolicyHandoff, version: number, now: string, settings: SalesWorkflowSettings, eligible?: ReadonlySet<string>): HandoffView {
   const escalations: HandoffView['escalations'] = {};
   const escalationTargets: Record<string, string> = {};
   for (const task of handoff.tasks) {
-    const route = taskRouting(handoff, task, now, settings, eligible);
+    const routes = taskFollowUps(task).map(item=>taskRouting(handoff, item, now, settings, eligible));
+    const route = routes.find(r=>r?.level==='ADMINISTRATOR') ?? routes.find(r=>r?.urgent) ?? routes[0];
     escalations[task.id] = route?.level ?? 'NONE';
     if (route && route.level !== 'NONE') escalationTargets[task.id] = route.targets[0] ?? '';
   }

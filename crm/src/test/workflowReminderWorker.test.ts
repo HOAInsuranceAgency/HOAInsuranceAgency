@@ -195,3 +195,23 @@ it.each(['PAYMENT_FAILED','REFUNDED','REVERSED'])('flags %s upon receipt without
   invoice.status='SENT';
   expect(await preview()).toEqual([]);
 });
+
+it.each(['PAYMENT_FAILED','REFUNDED','REVERSED'])('keeps %s visible alongside a separate draft without starting its clock',async status=>{
+  const task=h.rows.get('handoff:p').data.tasks[0];
+  Object.assign(task,{id:'invoicePreparation',label:'Prepare invoices',awaitingStart:'BILLING_INPUTS',dueAt:''});
+  const invoice={id:'i',accountId:'a',policyId:'p',status};
+  const draft={...invoice,id:'draft',status:'DRAFT',dueAt:'2027-02-01'};
+  h.read.mockImplementation(async({input}:any)=>input.Key ? {Item:{id:'p',accountId:'a'}} :
+    {Items:input.ExpressionAttributeNames?[draft,invoice]:[]});
+  const preview=async()=> (await reminderPreview(true,{version:1})).rows;
+  const rows=await preview();
+  expect(rows).toMatchObject([{label:'Review payment issue',userId:'rep',state:'READY'},
+    {userId:'admin',state:'READY',label:'Manager follow-up: Review payment issue'}]);
+  expect(rows.every(row=>!row.dueAt)).toBe(true);
+  expect(task.awaitingStart).toBe('BILLING_INPUTS');
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await handler(event())).toEqual({sent:2});
+  expect(await handler(event())).toEqual({sent:0});
+  invoice.status='PAID';
+  expect(await preview()).toEqual([]);
+});

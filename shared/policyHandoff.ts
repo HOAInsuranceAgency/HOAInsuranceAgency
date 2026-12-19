@@ -1,11 +1,14 @@
 import type {DeadlineKind} from './salesWorkflowSettings';
 export interface DeadlineChange { id: DeadlineKind; previous: string; proposed: string; from: string; days: number }
+export interface PaymentFollowUp { dueOn?: string; issuedAt?: string; needsAttention: boolean }
 export interface HandoffTask {
   startedAt?: string;
   targetDays?: number;
   internalDueAt?: string;
   awaitingStart?: 'BINDER_RECEIPT' | 'BILLING_INPUTS';
-  payment?: { dueOn?: string; issuedAt?: string; needsAttention: boolean };
+  payment?: PaymentFollowUp;
+  // A live payment alert can coexist with unfinished preparation on another invoice.
+  concurrentPaymentIssue?: PaymentFollowUp;
   id:DeadlineKind;label:string;ownerId:string;backupIds:string[];requestedOwnerId?:string;acceptedAt?:string;dueAt:string;carrierPromisedAt?:string;provisional:boolean;status:'OPEN'|'WAITING'|'DONE';evidence?:string;nextFollowUpAt?:string;completedAt?:string;completedBy?:string;}
 export interface PolicyNumberChange {
  id:string; previousNumber:string; proposedNumber:string; policyVersion:string;
