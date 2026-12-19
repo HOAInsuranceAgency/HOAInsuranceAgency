@@ -5,7 +5,7 @@ vi.mock('../../amplify/functions/communications/store',async original=>({...awai
 vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:async({id}:{id:string})=>({data:{id,invoices:async()=>({data:[]})}})},Policy:{get:h.policy,list:async()=>({data:[(await h.policy()).data]})},Invoice:{list:async()=>({data:[]})},InvoiceLine:{list:async()=>({data:[]})}}})}));
 vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async()=>[...h.rows.values()].filter(r=>r.kind==='POLICY_HANDOFF')}));
 vi.mock('../../amplify/functions/communications/workflowAccess',()=>({workflowAccess:async()=>({
-  accountIds:new Set(['rep','service','backup','finance','hr','owner','manager','admin']),
+  eligibility:h.rows,accountIds:new Set(['rep','service','backup','finance','hr','owner','manager','admin']),
   globalIds:new Set(['service','backup','finance','hr','owner']),
 })}));
 vi.mock('../../amplify/functions/crm-access/user-status',()=>({activeTeamUserCheck:(id:string)=>({ConditionCheck:{Key:{userId:id}}})}));
@@ -19,6 +19,16 @@ it('routes servicing to the rep and flags unassigned HR without inventing an own
 it('uses configured finance and HR owners with backups',async()=>{const settings=structuredClone(DEFAULT_SALES_WORKFLOW_SETTINGS);settings.owners.billing={primaryUserId:'finance',backupUserIds:['backup']};settings.owners.commission={primaryUserId:'hr',backupUserIds:['owner']};h.rows.set(SALES_WORKFLOW_SETTINGS_KEY,row('SALES_WORKFLOW_SETTINGS',SALES_WORKFLOW_SETTINGS_KEY,{settings,updatedBy:'admin'}));const handoff=await seed();expect(handoff.data.tasks.find((t:any)=>t.id==='invoicePreparation')).toMatchObject({ownerId:'finance',backupIds:['backup']});expect(handoff.data.tasks.find((t:any)=>t.id==='commissionSetup').ownerId).toBe('hr');});
 it('requires a future date and keeps optional evidence for waiting tasks',async()=>{await seed();const input={accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'policyCollection',status:'WAITING',evidence:'Carrier expects delivery'};await expect(policyHandoffOperation('updatePolicyHandoff',{...input,nextFollowUpAt:'2027-01-01T15:00:00Z'},'rep',false)).rejects.toThrow('future');await policyHandoffOperation('updatePolicyHandoff',{...input,nextFollowUpAt:'2027-01-20T15:00:00Z'},'rep',false);expect(h.rows.get('handoff:p').data.tasks.find((t:any)=>t.id==='policyCollection')).toMatchObject({status:'WAITING',nextFollowUpAt:'2027-01-20T15:00:00.000Z'});});
 it.each(['policyReview','policyDelivery','commissionSetup'])('cannot prematurely complete %s',async(taskId)=>{await seed();await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'TASK',taskId,status:'DONE',evidence:'Reviewed'},'rep',false)).rejects.toThrow();expect(h.commit).not.toHaveBeenCalled();});
+it('requires actual receipt before a legacy waiting binder can be delivered',async()=>{
+  await seed();
+  const binder=h.rows.get('handoff:p').data.tasks.find((t:any)=>t.id==='binderDelivery');
+  delete binder.awaitingStart;
+  Object.assign(binder,{status:'WAITING',dueAt:'2026-12-31T14:00:00Z'});
+  const input={accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'binderDelivery',status:'DONE',evidence:'Sent binder'};
+  await expect(policyHandoffOperation('updatePolicyHandoff',input,'rep',false)).rejects.toThrow('Record binder receipt');
+  expect(h.commit).not.toHaveBeenCalled();
+});
+
 it('rejects stale and unrelated task updates',async()=>{await seed();const input={accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'binderDelivery',status:'DONE',evidence:'Sent binder'};await expect(policyHandoffOperation('updatePolicyHandoff',input,'unrelated',false)).rejects.toThrow('Only');await expect(policyHandoffOperation('updatePolicyHandoff',{...input,version:0},'rep',false)).rejects.toThrow('Refresh');});
 it('keeps the existing owner until the requested teammate accepts',async()=>{await seed();h.rows.set('eligibility:service',row('ELIGIBILITY','eligibility:service',{userId:'service',enabled:true}));const input={accountId:'a',policyId:'p',version:1,action:'REQUEST_OWNER',userId:'service'};await policyHandoffOperation('updatePolicyHandoff',input,'rep',false);expect(h.rows.get('handoff:p').data.ownerId).toBe('rep');await expect(policyHandoffOperation('updatePolicyHandoff',{...input,version:2,action:'ACCEPT_OWNER'},'rep',false)).rejects.toThrow('requested teammate');await policyHandoffOperation('updatePolicyHandoff',{...input,version:2,action:'ACCEPT_OWNER'},'service',false);expect(h.rows.get('handoff:p').data.ownerId).toBe('service');});
 

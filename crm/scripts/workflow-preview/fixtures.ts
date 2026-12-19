@@ -18,7 +18,7 @@ export const team=[
 ];
 const globalIds=new Set(['backup','hr','manager','admin']);
 const accountIds=new Set([...globalIds,'rep']);
-export const workflowAccess=async()=>({enabled:new Set(team.map(u=>u.userId)),ownerIds:new Set(['admin','hr']),accountIds,globalIds});
+export const workflowAccess=async()=>({eligibility:db,enabled:new Set(team.map(u=>u.userId)),ownerIds:new Set(['admin','hr']),accountIds,globalIds});
 export const friendlyError=(e:Error)=>e.message;
 export const randomUUID=()=>crypto.randomUUID();
 export const deliveryId=(v:string)=>v;

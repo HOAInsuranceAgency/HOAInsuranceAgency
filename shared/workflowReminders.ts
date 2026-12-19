@@ -22,12 +22,13 @@ export function workflowReminderPlan(now:string, settings:SalesWorkflowSettings,
  for(const handoff of handoffs)for(const task of handoff.tasks){
   const route=taskRouting(handoff,task,now,settings);
   if(!route)continue;
-  const {dueAt,urgent,level,candidates,targets}=route;
-  if(Date.parse(dueAt)>Date.parse(horizon)&&!urgent)continue;
-  const base=`handoff:${handoff.policyId}:${task.id}:${dueAt}`;
+  const {dueAt,actionAt,urgent,level,candidates,targets}=route;
+  if(actionAt&&Date.parse(actionAt)>Date.parse(horizon)&&!urgent)continue;
+  const deadlineKey=actionAt??'payment-exception';
+  const base=`handoff:${handoff.policyId}:${task.id}:${deadlineKey}`;
   items.push({key:base,kind:'TASK',candidates,level,primary:task.ownerId,externalAt:task.carrierPromisedAt,accountId:handoff.accountId,label:level==='OWNER'?'Overdue · '+task.label:task.label,dueAt,path:`/accounts/${encodeURIComponent(handoff.accountId)}?tab=policies`,urgency:urgent?'URGENT':'ROUTINE'});
   if(level==='MANAGER'||level==='ADMINISTRATOR'){
-   items.push({key:`${base}:${level}:${dueAt}`,kind:'TASK',candidates:targets,level,ownerKey:base,externalAt:task.carrierPromisedAt,accountId:handoff.accountId,label:`${level==='MANAGER'?'Manager':'Administrator'} follow-up: ${task.label}`,dueAt,path:`/accounts/${encodeURIComponent(handoff.accountId)}?tab=policies`,urgency:'URGENT'});
+   items.push({key:`${base}:${level}:${deadlineKey}`,kind:'TASK',candidates:targets,level,ownerKey:base,externalAt:task.carrierPromisedAt,accountId:handoff.accountId,label:`${level==='MANAGER'?'Manager':'Administrator'} follow-up: ${task.label}`,dueAt,path:`/accounts/${encodeURIComponent(handoff.accountId)}?tab=policies`,urgency:'URGENT'});
   }
  }
  for(const binding of bindings){

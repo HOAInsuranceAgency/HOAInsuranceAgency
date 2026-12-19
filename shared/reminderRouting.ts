@@ -17,6 +17,7 @@ export interface RouteReview {
   fallback?: boolean;
 }
 export interface ReminderPreview {
+  nextToken?: string;
   asOf: string;
   timezone: string;
   nextDigestAt: string;
@@ -40,7 +41,7 @@ const historyReason:Record<DeliveryRecord['state'],string>={
 // report and scheduled worker use these decisions, including duplicate checks.
 export async function routeReminders(plan:Plan, settings:SalesWorkflowSettings, check:Check, history:History) {
   const rows:RouteReview[]=[], notices=new Map<string,Notice>();
-  const chosen=new Map<string,string>(), histories=new Map<string,Promise<DeliveryRecord|undefined>>();
+  const chosen=new Map<string,RouteReview>(), histories=new Map<string,Promise<DeliveryRecord|undefined>>();
   const read=(user:string,key:string)=>{
     const id=user+':'+key;
     if(!histories.has(id))histories.set(id,history(user,key));
@@ -52,7 +53,8 @@ export async function routeReminders(plan:Plan, settings:SalesWorkflowSettings, 
   const payrollIds=[payroll.primaryUserId,...payroll.backupUserIds].filter(Boolean);
   const digestKey='digest:'+plan.date;
   for(const item of plan.items){
-    const owner=item.ownerKey ? chosen.get(item.ownerKey) : undefined;
+    const ownerRow=item.ownerKey ? chosen.get(item.ownerKey) : undefined;
+    const owner=ownerRow?.userId;
     const manager=owner && item.level==='MANAGER' ? settings.managers.find(m=>m.userId===owner)?.managerId : undefined;
     const ids=item.ownerKey ? [manager,...administrators] : item.candidates;
     const notes=new Set<string>();
@@ -76,20 +78,22 @@ export async function routeReminders(plan:Plan, settings:SalesWorkflowSettings, 
     if(notes.size)row.fallback=true;
     const user=row.userId;
     if(!user){row.reason=[...notes,'Review ownership and permissions'].join(' · ');continue;}
-    chosen.set(item.key,user);
-    if(item.ownerKey && user===owner){
+    chosen.set(item.key,row);
+    // A routine task queued for tomorrow cannot cover an urgent escalation today.
+    if(ownerRow && user===owner && (ownerRow.state==='READY'||ownerRow.state==='SENT')){
       row.state='COVERED';row.reason='Same recipient as the task. One notice only.';
       continue;
     }
     const urgent=item.urgency==='URGENT', urgentKey='urgent:'+item.key;
     const digest=await read(user,digestKey);
-    const previous=urgent?await read(user,urgentKey):undefined;
-    const included=digest?.itemKeys?.includes(item.key);
-    const existing=included ? digest : previous;
+    // An urgent receipt deduplicates that alert, not the next daily digest.
+    const newDigest=plan.routine && !digest;
+    const existing=digest?.itemKeys?.includes(item.key) ? digest
+      : urgent && !newDigest ? await read(user,urgentKey) : undefined;
     let key='';
     if(existing){
       row.state=existing.state;notes.add(historyReason[existing.state]);
-    }else if(plan.routine && !digest){
+    }else if(newDigest){
       key=digestKey;
     }else if(urgent && plan.staffed){
       key=urgentKey;

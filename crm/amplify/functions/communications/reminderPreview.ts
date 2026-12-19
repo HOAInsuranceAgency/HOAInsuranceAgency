@@ -11,7 +11,8 @@ export async function reminderPreview(admin:boolean, input:Record<string,unknown
   if(input.version!==(saved?.version??0))throw new Error('Reload the latest workflow settings before previewing.');
   const draft=input.settings===undefined?settings:parseSalesWorkflowSettings(input.settings);
   const asOf=new Date().toISOString();
-  const {plan,rows}=await reviewRoutes(asOf,draft);
+  if(input.nextToken!==undefined && (typeof input.nextToken!=='string'||!input.nextToken))throw new Error('Refresh the reminder preview.');
+  const {plan,rows,nextToken}=await reviewRoutes(asOf,draft,{nextToken:input.nextToken});
   return {asOf,timezone:draft.timezone,saved:!!saved&&input.settings===undefined,
-    routine:plan.routine,staffed:plan.staffed,nextDigestAt:plan.nextDigestAt,rows};
+    routine:plan.routine,staffed:plan.staffed,nextDigestAt:plan.nextDigestAt,rows,nextToken};
 }

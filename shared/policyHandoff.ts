@@ -5,7 +5,7 @@ export interface HandoffTask {
   targetDays?: number;
   internalDueAt?: string;
   awaitingStart?: 'BINDER_RECEIPT' | 'BILLING_INPUTS';
-  payment?: { dueOn?: string; needsAttention: boolean };
+  payment?: { dueOn?: string; issuedAt?: string; needsAttention: boolean };
   id:DeadlineKind;label:string;ownerId:string;backupIds:string[];requestedOwnerId?:string;acceptedAt?:string;dueAt:string;carrierPromisedAt?:string;provisional:boolean;status:'OPEN'|'WAITING'|'DONE';evidence?:string;nextFollowUpAt?:string;completedAt?:string;completedBy?:string;}
 export interface PolicyNumberChange {
  id:string; previousNumber:string; proposedNumber:string; policyVersion:string;
@@ -18,7 +18,7 @@ export interface HandoffView extends PolicyHandoff {dateChanges?:DeadlineChange[
 /** Waiting on prerequisites is not overdue work. Shared by the panel and routing. */
 export function handoffTaskBlocked(handoff:PolicyHandoff,task:HandoffTask):string|undefined {
  if(task.awaitingStart)return task.awaitingStart==='BINDER_RECEIPT'?'Awaiting binder receipt':'Awaiting billing inputs';
- if(task.payment&&!task.payment.dueOn)return 'Check invoice terms';
+ if(task.payment&&!task.payment.dueOn&&!task.payment.issuedAt&&!task.payment.needsAttention)return 'Check invoice terms';
  if(!['policyReview','policyDelivery'].includes(task.id))return;
  if(handoff.policyNumberChange?.status==='PENDING')return 'Policy number review pending';
  if(handoff.discrepancy&&!handoff.discrepancy.resolvedAt)return 'Resolve the policy discrepancy';

@@ -15,11 +15,15 @@ export default function WorkflowReminderPreview({version,draft,users}:{
 }){
   const [result,setResult]=useState<ReminderPreview>();
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [exceptions,setExceptions]=useState(false);
-  async function run(){
-    setBusy(true);setResult(undefined);setError('');setExceptions(false);
+  async function run(previous?:ReminderPreview){
+    setBusy(true);setError('');
+    if(!previous){setResult(undefined);setExceptions(false);}
     try{
       const settings=draft?parseSalesWorkflowSettings(draft):undefined;
-      setResult(await communicationRequest('salesWorkflowReminderPreview',{version,...(settings?{settings}:{})}));
+      const page=await communicationRequest('salesWorkflowReminderPreview',{
+        version,...(settings?{settings}:{}),...(previous?.nextToken?{nextToken:previous.nextToken}:{}),
+      });
+      setResult(previous ? {...page,rows:[...previous.rows,...page.rows]} : page);
     }catch(e){
       setError(e instanceof Error?e.message:'Could not verify all routes. Try again.');
     }finally{setBusy(false);}
@@ -36,7 +40,7 @@ export default function WorkflowReminderPreview({version,draft,users}:{
     {error&&<p className="warning-text" role="alert">{error}</p>}
     {result&&<>
       <div className="route-summary" role="status">
-        <div><strong>{result.rows.length} {result.rows.length===1?'reminder':'reminders'} · {issues.length} {issues.length===1?'needs':'need'} review</strong>
+        <div><strong>{result.rows.length} {result.rows.length===1?'reminder':'reminders'}{result.nextToken?' so far':''} · {issues.length} {issues.length===1?'needs':'need'} review</strong>
           <p>{result.saved?'Saved settings':draft?'Unsaved draft':'Agency defaults'} · Checked {format(result.asOf)}</p></div>
         <div><strong>Next digest · {format(result.nextDigestAt)}</strong>
           <p>{result.routine?'Digest window open':'Digest window closed'} · {result.staffed?'Business hours':'No after-hours coverage'}</p></div>
@@ -52,7 +56,11 @@ export default function WorkflowReminderPreview({version,draft,users}:{
           <div><strong>{row.userId?users.find(u=>u.id===row.userId)?.name??'Check team directory':'No eligible recipient'}</strong><p>{row.route}</p></div>
           <div><strong className={needsReview(row.state)||row.fallback?'warning-text':''}>{labels[row.state]}</strong><p>{row.reason}</p></div>
         </div>)}
-      </div>:<p>No reminders in this window. Completed tasks and work awaiting prerequisites are excluded.</p>}
+      </div>:exceptions?<p>No exceptions in the reminders shown.</p>:!result.nextToken&&<p>No reminders in this window. Completed tasks and work awaiting prerequisites are excluded.</p>}
+      {result.nextToken&&<div className="route-intro">
+        <p>More records remain to be checked. Totals reflect the pages reviewed so far.</p>
+        <Button type="button" variant="secondary" disabled={busy} onClick={()=>void run(result)}>{busy?'Checking…':'Check next page'}</Button>
+      </div>}
     </>}
     <p>Existing tasks keep their recorded owners until a transfer is accepted. Payroll notices cover calendar dates only. Payroll reports have separate controls.</p>
   </section>;

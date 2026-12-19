@@ -86,7 +86,7 @@ export interface CommunicationReadContracts {
   carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork; losses: import('../../../shared/carrierWork').CarrierLossFact[] }>;
   documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: import("../../../shared/leadSnooze").LeadSnooze }>;
-  salesWorkflowReminderPreview: Operation<{version:number; settings?:SalesWorkflowSettings}, import('../../../shared/reminderRouting').ReminderPreview>;
+  salesWorkflowReminderPreview: Operation<{version:number; settings?:SalesWorkflowSettings; nextToken?:string}, import('../../../shared/reminderRouting').ReminderPreview>;
   salesWorkflowReminderStatus: Operation<{ nextToken?: string }, WorkflowReminderStatus>;
   salesWorkflowSettings: Operation<EmptyInput, { settings: SalesWorkflowSettings; version: number; globalIds?: string[]; ownerIds?: string[]; enabledIds?: string[] }>;
   accountPermissions: Operation<{ accountId: string }, { assigned: boolean; level: 'OWN' | SalespersonAccessPolicy['level']; edit: boolean; collaborate: boolean; send: boolean; invoice: boolean; bind: boolean }>;

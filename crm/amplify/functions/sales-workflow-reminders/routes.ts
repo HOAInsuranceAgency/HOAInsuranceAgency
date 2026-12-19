@@ -2,10 +2,8 @@ import {AdminListGroupsForUserCommand,CognitoIdentityProviderClient} from '@aws-
 import {GetCommand} from '@aws-sdk/lib-dynamodb';
 import {reminderHandoffs} from './handoffFacts';
 import {workflowReminderPlan,type ReminderCycle} from '../../../../shared/workflowReminders';
-import type {PolicyHandoff} from '../../../../shared/policyHandoff';
-import type {BindingRecord} from '../../../../shared/bindingWorkflow';
-import {get,query,db,hash,type Row} from '../communications/store';
-import {readCompleteRows} from '../communications/completeReads';
+import {get,db,hash,batchGet} from '../communications/store';
+import {reminderSources} from './reminderSources';
 import {enabledUser,UnavailableTeammateError} from '../communications/workflow';
 import {teamUserDisabled} from '../crm-access/user-status';
 import {AccountAccess} from '../crm-access/access';
@@ -13,15 +11,6 @@ import {list as commissionList} from '../commissions/store';
 import {validateDigestWindow, type SalesWorkflowSettings} from '../../../../shared/salesWorkflowSettings';
 import {routeReminders,type DeliveryRecord,type Channel} from '../../../../shared/reminderRouting';
 const cognito=new CognitoIdentityProviderClient();
-async function records<T>(kind:string){
- const indexed=await readCompleteRows(cursor=>query<T>('kind',kind,cursor),'account','Workflow reminders could not read all current work.');
- const current:Row<T>[]=[];
- for(let i=0;i<indexed.length;i+=10){
-  const batch=await Promise.all(indexed.slice(i,i+10).map(r=>get<T>(r.id)));
-  current.push(...batch.filter((r):r is Row<T>=>!!r&&r.kind===kind));
- }
- return current;
-}
 export async function recipient(userId:string){
  if(await teamUserDisabled(userId))return;
  const member=await get<{userId:string;enabled:boolean}>('eligibility:'+userId);
@@ -47,10 +36,20 @@ export function permitted(person:Recipient,channel:Channel){
 }
 
 // Read only. No mail client, reservation or delivery mutation in this module.
-export async function reviewRoutes(now:string,settings:SalesWorkflowSettings){
+export async function reviewRoutes(now:string,settings:SalesWorkflowSettings,preview?:{nextToken?:string}){
  validateDigestWindow(settings);
- const [handoffs,bindings,cycles]=await Promise.all([records<PolicyHandoff>('POLICY_HANDOFF'),records<BindingRecord>('BINDING_WORKFLOW'),commissionList<ReminderCycle>('PAYROLL_CYCLE')]);
+ const [{handoffs,bindings,nextToken},cycles]=await Promise.all([
+   reminderSources(preview), preview?.nextToken ? undefined : commissionList<ReminderCycle>('PAYROLL_CYCLE'),
+ ]);
  const plan=workflowReminderPlan(now,settings,await reminderHandoffs(handoffs.map(r=>r.data)),bindings.map(r=>r.data),cycles);
+  // Calendar and payroll notices are agency-wide, so include them only once.
+  if(preview?.nextToken)plan.items=plan.items.filter(item=>item.kind!=='CALENDAR' && item.kind!=='PAYROLL');
+  const ids=[...new Set(plan.items.flatMap(item=>item.accountId?['deleted-account:'+item.accountId]:[]))];
+  const deleted=new Set<string>();
+  for(let i=0;i<ids.length;i+=100){
+    const page=await batchGet(ids.slice(i,i+100));
+    for(const key of page.keys())deleted.add(key);
+  }
   const people=new Map<string,Recipient|undefined>();
   const result=await routeReminders(plan,settings,async(id,account,channel)=>{
     if(!people.has(id))people.set(id,await recipient(id));
@@ -58,10 +57,10 @@ export async function reviewRoutes(now:string,settings:SalesWorkflowSettings){
     if(!person)return 'Unavailable teammate or unverified email';
     if(!permitted(person,channel))return channel==='PAYROLL'?'Payroll requires Owner access':'Administrator access required';
     if(account){
-      if(await get('deleted-account:'+account))return 'Account removed';
+      if(deleted.has('deleted-account:'+account))return 'Account removed';
       if(!await person.access.canAccount(account))return 'No account access';
     }
     return undefined;
   },async(id,key)=>(await get<DeliveryRecord>(deliveryKey(id,key)))?.data);
-  return {...result,plan,people,handoffs,bindings};
+  return {...result,plan,people,handoffs,bindings,nextToken};
 }

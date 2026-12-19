@@ -8,7 +8,7 @@ export type PolicyKey = { id:string; accountId?:string|null; quoteId?:string|nul
 export type BillingRow = {
   id:string; accountId?:string|null; policyId?:string|null; quoteId?:string|null;
   groupedPolicyIds?:readonly (string|null)[]|null; number?:string|null;
-  dueAt?:string|null; status?:string|null; stripePaymentIntentId?:string|null;
+  dueAt?:string|null; sentAt?:string|null; status?:string|null; stripePaymentIntentId?:string|null;
 };
 export type LineLink = {accountId?:string|null; invoiceId?:string|null; policyId?:string|null};
 
@@ -58,7 +58,7 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
   return {...handoff,tasks:handoff.tasks.map(t=>{
     // Older handoffs used binding as a stand-in for receipt/readiness. Keep
     // that historical value in storage, but do not escalate a guessed start.
-    if (t.id === 'binderDelivery' && !t.startedAt && t.status === 'OPEN')
+    if (t.id === 'binderDelivery' && !t.startedAt && t.status !== 'DONE')
       return {...t,awaitingStart:'BINDER_RECEIPT'};
     if (!automaticTask(t.id)) return t;
     const {payment: _payment, ...original} = t;
@@ -66,9 +66,13 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
         active.every(i => ['PAID','SENT','PROCESSING','PAYMENT_FAILED','PARTIALLY_PAID','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)))) {
       const open = active.filter(i => invoiceDisplayStatus(i) !== 'PAID');
       const dueOn = open.flatMap(i => i.dueAt ? [i.dueAt] : []).sort()[0];
+      // Track due-upon-receipt work from actual issue evidence. Never reuse
+      // an internal preparation date or create a due date on the invoice.
+      const issuedAt = open.flatMap(i=>!i.dueAt && i.sentAt && Number.isFinite(Date.parse(i.sentAt))
+        ? [new Date(i.sentAt).toISOString()] : []).sort()[0];
       const needsAttention = open.some(i => ['PAYMENT_FAILED','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)));
       return {...original, label: needsAttention ? 'Review payment issue' : 'Track invoice payment', status:'OPEN',
-        payment:{dueOn,needsAttention}, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
+        payment:{dueOn,issuedAt,needsAttention}, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
         evidence:'Preparation complete · ' + open.map(i => (i.number || i.id) + ' · ' + invoiceDisplayStatus(i).toLowerCase().replace(/_/g,' ')).join(', ')};
     }
     const billing=t.id==='invoicePreparation';

@@ -10,8 +10,11 @@ vi.mock('../../amplify/functions/transactional-mail/client',()=>({TransactionalM
 vi.mock('../../amplify/functions/commissions/store',()=>({list:async()=>h.cycles}));
 vi.mock('../../amplify/functions/communications/salesWorkflowSettings',()=>({readWorkflowSettings:async()=>({saved:h.rows.get('settings'),settings:h.rows.get('settings').data})}));
 vi.mock('../../amplify/functions/communications/store',()=>({
- get:async(id:string)=>structuredClone(h.rows.get(id)),query:async(_index:string,kind:string)=>({items:[...h.rows.values()].filter(r=>r.kind===kind)}),
- hash:(s:string)=>encodeURIComponent(s),row:(kind:string,id:string,data:any,opts:any={})=>({kind,id,data,version:(opts.previous?.version??0)+1}),put:(next:any,old:any)=>({put:next,old}),check:(source:any)=>({check:source}),db:{send:h.read},
+ get:async(id:string)=>structuredClone(h.rows.get(id)),table:()=> 'communications',
+ batchGet:async(ids:string[])=>new Map(ids.filter(id=>h.rows.has(id)).map(id=>[id,structuredClone(h.rows.get(id))])),
+ hash:(s:string)=>encodeURIComponent(s),row:(kind:string,id:string,data:any,opts:any={})=>({kind,id,data,version:(opts.previous?.version??0)+1}),put:(next:any,old:any)=>({put:next,old}),check:(source:any)=>({check:source}),db:{send:(command:any)=>['work','kind'].includes(command.input.IndexName)
+   ? {Items:[...h.rows.values()].filter(r=>r.kind===command.input.ExpressionAttributeValues[':partition'])}
+   : h.read(command)},
  commit:async(writes:any[])=>{if(h.race){h.race=false;throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});}for(const w of writes){if(w.check&&h.rows.get(w.check.id)?.version!==w.check.version)throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});if(w.put&&(w.old?h.rows.get(w.put.id)?.version!==w.old.version:h.rows.has(w.put.id)))throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});}for(const w of writes)if(w.put)h.rows.set(w.put.id,structuredClone(w.put));}
 }));
 import {reminderPreview} from '../../amplify/functions/communications/reminderPreview';
@@ -146,4 +149,49 @@ it('flags a missing teammate record and recovers after an administrator restores
   h.rows.set('eligibility:rep',member);
   expect((await reminderPreview(true,{version:1})).rows[0]).toMatchObject({userId:'rep',state:'READY'});
   expect(h.send).not.toHaveBeenCalled();
+});
+
+it('includes an unresolved alert in the next digest without repeating the urgent notice',async()=>{
+  const task=h.rows.get('handoff:p').data.tasks[0];
+  task.ownerId='admin';
+  expect(await handler(event())).toEqual({sent:1});
+  vi.setSystemTime(new Date('2027-01-04T15:00:00Z'));
+  task.id='discrepancyTriage';
+  expect(await handler(event())).toEqual({sent:1});
+  expect(await handler(event())).toEqual({sent:0});
+  vi.setSystemTime(new Date('2027-01-05T13:15:00Z'));
+  expect((await reminderPreview(true,{version:1})).rows).toMatchObject([
+    {userId:'admin',state:'READY',reason:'Daily digest'}, {state:'COVERED'}]);
+  expect(await handler(event())).toEqual({sent:1});
+  expect(await handler(event())).toEqual({sent:0});
+  expect(h.send.mock.calls[2][1].subject).toContain('Your workflow follow-up');
+});
+
+it('keeps the urgent escalation when the same administrator’s routine reminder is queued',async()=>{
+  vi.setSystemTime(new Date('2027-01-12T15:00:00Z'));
+  Object.assign(h.rows.get('handoff:p').data.tasks[0],{ownerId:'admin',dueAt:'2027-01-04T15:00:00Z'});
+  h.rows.set('sales-reminder:'+encodeURIComponent('admin:digest:2027-01-12'),{data:{state:'SENT',itemKeys:['other']}});
+  expect((await reminderPreview(true,{version:1})).rows).toMatchObject([
+    {userId:'admin',state:'QUEUED'}, {userId:'admin',route:'Administrator',state:'READY'}]);
+  expect(await handler(event())).toEqual({sent:1});
+  expect(h.send.mock.calls[0][1].subject).toContain('Time-sensitive');
+  expect(await handler(event())).toEqual({sent:0});
+});
+
+it.each(['PAYMENT_FAILED','REFUNDED','REVERSED'])('flags %s upon receipt without using a preparation date as a payment deadline',async status=>{
+  Object.assign(h.rows.get('handoff:p').data.tasks[0],{id:'invoicePreparation',internalDueAt:'2026-12-15T15:00:00Z'});
+  const invoice={id:'i',accountId:'a',policyId:'p',status};
+  h.read.mockImplementation(async({input}:any)=>input.Key ? {Item:{id:'p',accountId:'a'}} :
+    {Items:input.ExpressionAttributeNames?[invoice]:[]});
+  const preview=async()=> (await reminderPreview(true,{version:1})).rows;
+  const rows=await preview();
+  expect(rows).toMatchObject([{label:'Review payment issue',state:'READY',userId:'rep'},
+    {userId:'admin',state:'READY',label:'Manager follow-up: Review payment issue'}]);
+  expect(rows.every(row=>!row.dueAt)).toBe(true);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await handler(event())).toEqual({sent:2});
+  vi.setSystemTime(new Date('2027-01-04T15:30:00Z'));
+  expect(await handler(event())).toEqual({sent:0});
+  invoice.status='SENT';
+  expect(await preview()).toEqual([]);
 });

@@ -56,8 +56,8 @@ it('keeps collections under the original invoice terms, including a payment fail
   expect(currentHandoff(base,policy,[paid],[]).tasks[0].status).toBe('DONE');
 });
 
-it('does not escalate legacy guessed dates before receipt and complete billing inputs',()=>{
-  const input:PolicyHandoff={...base,tasks:[{...base.tasks[0],id:'binderDelivery'},base.tasks[0]]};
+it.each(['OPEN','WAITING'] as const)('requires receipt even for a legacy %s binder with a guessed date',status=>{
+  const input:PolicyHandoff={...base,tasks:[{...base.tasks[0],id:'binderDelivery',status},base.tasks[0]]};
   const read=currentHandoff(input,policy,[],[]);
   expect(read.tasks.map(t=>t.awaitingStart)).toEqual(['BINDER_RECEIPT','BILLING_INPUTS']);
   expect(input.tasks.some(t=>t.awaitingStart)).toBe(false);

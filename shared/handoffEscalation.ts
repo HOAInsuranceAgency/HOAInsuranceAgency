@@ -4,11 +4,17 @@ import { handoffTaskActionAt, handoffTaskBlocked, type HandoffTask, type Handoff
 
 export function taskRouting(handoff: PolicyHandoff, task: HandoffTask, now: string, settings: SalesWorkflowSettings, eligible?: ReadonlySet<string>) {
   if (task.status === 'DONE' || handoffTaskBlocked(handoff, task)) return;
-  const dueAt = task.payment?.dueOn ? agencyInstant(task.payment.dueOn, '23:59', settings) : handoffTaskActionAt(task);
-  if (!dueAt) return;
+  // An exception on an invoice due upon receipt needs review now. Its old
+  // preparation deadline is never a payment deadline.
+  const dueAt = task.payment
+    ? task.payment.dueOn ? agencyInstant(task.payment.dueOn, '23:59', settings) : undefined
+    : handoffTaskActionAt(task);
+  const issuedAt = task.payment?.issuedAt;
+  const actionAt = issuedAt && (!dueAt || Date.parse(issuedAt) < Date.parse(dueAt)) ? issuedAt : dueAt;
+  if (!actionAt && !task.payment?.needsAttention) return;
   const urgent = task.payment?.needsAttention === true || task.id === 'discrepancyTriage' ||
     (!!task.carrierPromisedAt && Date.parse(task.carrierPromisedAt) <= Date.parse(now));
-  const level = escalationLevel(dueAt, now, settings, urgent);
+  const level: ReturnType<typeof escalationLevel> = actionAt ? escalationLevel(actionAt, now, settings, urgent) : 'MANAGER';
   const admin = settings.owners.administrator;
   const available = (id:string) => !!id && (!eligible || eligible.has(id));
   const administrators = [admin.primaryUserId, ...admin.backupUserIds].filter(available);
@@ -17,7 +23,7 @@ export function taskRouting(handoff: PolicyHandoff, task: HandoffTask, now: stri
   const manager = settings.managers.find(m => m.userId === candidates[0] && available(m.managerId))?.managerId;
   const targets = level === 'MANAGER' && manager ? [manager, ...administrators]
     : level === 'ADMINISTRATOR' || level === 'MANAGER' ? administrators : candidates;
-  return { dueAt, urgent, level, candidates, targets };
+  return { dueAt: actionAt === issuedAt ? undefined : dueAt, actionAt, urgent, level, candidates, targets };
 }
 
 export function handoffView(handoff: PolicyHandoff, version: number, now: string, settings: SalesWorkflowSettings, eligible?: ReadonlySet<string>): HandoffView {

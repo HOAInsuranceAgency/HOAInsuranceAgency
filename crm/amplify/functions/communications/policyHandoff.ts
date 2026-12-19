@@ -61,12 +61,13 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
   if(!policy||policy.accountId!==accountId)throw new Error('The policy could not be verified.');
   let directory:ReturnType<typeof workflowAccess>|undefined;
   async function enabledTeammate(value:unknown){
-    const userId=deliveryId(value,'task owner'),teammate=await get<{userId:string;enabled:boolean}>(`eligibility:${userId}`);
-    if(!teammate?.data.enabled||teammate.data.userId!==userId)throw new Error('Choose an enabled teammate from the agency team.');
-    const {accountIds,workflow} = await (directory ??= workflowAccess(accountId,[
+    const userId=deliveryId(value,'task owner');
+    const {accountIds,workflow,eligibility} = await (directory ??= workflowAccess(accountId,[
       actor, String(input.userId??''), ...(Array.isArray(input.backupIds)?input.backupIds.slice(0,20).map(String):[])
     ]));
-    if(!accountIds.has(userId))throw new Error('Choose a teammate with existing access to this account.');
+    const teammate=eligibility.get('eligibility:'+userId);
+    if(!teammate?.data.enabled||teammate.data.userId!==userId||!accountIds.has(userId))
+      throw new Error('Choose an enabled teammate with existing access to this account.');
     if(workflow && !ownerChecks.some(w=>w.ConditionCheck?.Key?.id===workflow.id))ownerChecks.push(check(workflow));
     if(!ownerChecks.some(w=>w.ConditionCheck?.Key?.id===teammate.id))ownerChecks.push(check(teammate),activeTeamUserCheck(userId));
     return userId;
@@ -184,7 +185,7 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
       if(!task.internalDueAt)startTarget(task,data.createdAt,settings);
       else task.dueAt=Date.parse(promised)<Date.parse(task.internalDueAt)?promised:task.internalDueAt;
     }
-    if(task.awaitingStart || task.id==='binderDelivery' && task.status==='OPEN'&&!task.startedAt)throw new Error('Record binder receipt before updating delivery.');
+    if(task.awaitingStart || task.id==='binderDelivery' && task.status!=='DONE'&&!task.startedAt)throw new Error('Record binder receipt before updating delivery.');
     if(input.status==='WAITING'){const next=externalDeadline(String(input.nextFollowUpAt)).dueAt;if(Date.parse(next)<=Date.parse(at))throw new Error('Choose a future follow-up time.');task.nextFollowUpAt=next;}
     task.status=input.status as HandoffTask['status'];task.evidence=evidence;
     if(task.id==='discrepancyTriage'&&task.status!=='DONE'&&data.discrepancy){

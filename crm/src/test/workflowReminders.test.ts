@@ -1,4 +1,5 @@
 // @vitest-environment node
+import {currentHandoff} from '../../../shared/handoffFacts';
 import {handoffView} from '../../../shared/handoffEscalation';
 import {expect,it} from 'vitest';
 import {DEFAULT_SALES_WORKFLOW_SETTINGS} from '../../../shared/salesWorkflowSettings';
@@ -65,6 +66,18 @@ it('ignores receipt and preparation clocks until ready and uses the actual payme
   expect(plan().items).toEqual([]);
   t.payment.dueOn='2027-01-12';
   expect(plan().items).toMatchObject([{dueAt:'2027-01-13T04:59:00.000Z'}]);
+});
+
+it('uses the recorded issue time for due-upon-receipt follow-up without printing a due date',()=>{
+  const h=handoff(), s=settings();
+  Object.assign(h.tasks[0],{id:'invoicePreparation',dueAt:'2026-12-01T15:00:00Z'});
+  const invoice={id:'i',accountId:'a',policyId:'p',status:'SENT',sentAt:'2027-01-04T15:00:00Z'};
+  const current=currentHandoff(h,{id:'p',accountId:'a'},[invoice],[]);
+  const plan=workflowReminderPlan('2027-01-07T16:00:00Z',s,[current],[]);
+  expect(plan.items).toMatchObject([{level:'MANAGER',urgency:'ROUTINE'},{ownerKey:plan.items[0]?.key,urgency:'URGENT'}]);
+  expect(plan.items.every(i=>!i.dueAt)).toBe(true);
+  expect(current.tasks[0].payment?.dueOn).toBeUndefined();
+  expect(h.tasks[0].dueAt).toBe('2026-12-01T15:00:00Z');
 });
 
 it('shows the manager of the eligible acting owner when the primary has lost access',()=>{

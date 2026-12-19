@@ -7,7 +7,7 @@ export async function readWorkflowSettings() {
   const saved = await get<{settings: SalesWorkflowSettings; updatedBy: string}>(SALES_WORKFLOW_SETTINGS_KEY);
   return {saved, settings: saved ? parseStoredWorkflowSettings(saved.data.settings) : structuredClone(DEFAULT_SALES_WORKFLOW_SETTINGS)};
 }
-export async function workflowSettingsOperation(operation: string, input: Record<string, unknown>, actor: string, admin: boolean, directory = workflowAccess) {
+export async function workflowSettingsOperation(operation: string, input: Record<string, unknown>, actor: string, admin: boolean, directory: () => Promise<Pick<Awaited<ReturnType<typeof workflowAccess>>, "enabled" | "globalIds" | "ownerIds">> = workflowAccess) {
   if (!admin) throw new Error('Only an administrator can manage workflow settings.');
   const previous = await get<{ settings: SalesWorkflowSettings; updatedBy: string }>(SALES_WORKFLOW_SETTINGS_KEY);
   const settings = previous ? parseStoredWorkflowSettings(previous.data.settings) : structuredClone(DEFAULT_SALES_WORKFLOW_SETTINGS);
