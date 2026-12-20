@@ -27,10 +27,6 @@ function nextStep(rows: HandoffView[], canReview: boolean) {
   }
   if (available.some(({ task }) => task.id === 'invoicePreparation')) return 'Review billing and linked invoices.';
   if (available.some(({ task }) => task.id === 'commissionSetup')) return 'Check commission setup with HR.';
-  if (rows.some(h => h.tasks.some(t => t.status !== 'DONE' && t.awaitingStart === 'BINDER_RECEIPT')))
-    return 'Record binder receipt when it arrives.';
-  if (rows.some(h => h.tasks.some(t => t.status !== 'DONE' && t.awaitingStart === 'BILLING_INPUTS')))
-    return 'Confirm when billing inputs are ready.';
   return 'Review outstanding work under Policies.';
 }
 

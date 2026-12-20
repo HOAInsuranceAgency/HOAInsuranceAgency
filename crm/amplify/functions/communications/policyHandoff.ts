@@ -1,3 +1,4 @@
+import {workflowAccess} from './workflowAccess';
 import {activityReference,automaticTask,currentHandoff} from '../../../../shared/handoffFacts';
 import {carrierPolicyNumber} from '../../../../shared/policyNumber';
 import {readHandoffBilling} from './handoffFacts';
@@ -27,16 +28,17 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
     const entries=await accountRows<PolicyHandoff>(accountId,'POLICY_HANDOFF');
     if(!entries.length)return {handoffs:[],actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
     const client=await dataClient();
-    const [policies,{invoices,lines}]=await Promise.all([
+    const [policies,{invoices,lines},{accountIds}]=await Promise.all([
       readCompleteModels(nextToken=>client.models.Policy.list({filter:{accountId:{eq:accountId}},nextToken}),'relations','Could not verify policy setup.'),
-      readHandoffBilling(accountId)
+      readHandoffBilling(accountId),
+      workflowAccess(accountId)
     ]);
     const handoffs:HandoffView[]=entries.map(r=>{
       const policy=policies.find(p=>p.id===r.data.policyId);
       const view=handoffView(currentHandoff(r.data,policy,invoices,lines),r.version,now,settings);
       return {...view, missingPolicyNumber: !carrierPolicyNumber(policy?.policyNumber,r.data.policyId)};
     });
-    return {handoffs,actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
+    return {handoffs,accountEligibleIds:[...accountIds],actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
   }
   const policyId=deliveryId(input.policyId,'policy'),previous=await get<PolicyHandoff>(`handoff:${policyId}`);
   if(!previous||previous.data.accountId!==accountId||input.version!==previous.version)throw new Error('Refresh the policy handoff before saving.');

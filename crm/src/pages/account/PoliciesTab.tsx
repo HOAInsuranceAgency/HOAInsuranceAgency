@@ -53,7 +53,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   // Identity-stable, so CoverageForm's `onSaved` no longer closes over a
   // fresh function every render.
   const refresh = policyRes.refetch;
-  usePolicyNumberRefresh(refresh);
+  usePolicyNumberRefresh(refresh, { includeCurrentTab: true });
   const currentPolicy = policies.find(p=>p.id===editing?.id);
 
   // A separate resource keeps policy refreshes from re-reading the carriers.
@@ -128,7 +128,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
         : handoffs.some(h=>h.policyNumberChange?.status==='PENDING') ? 'A final policy number is awaiting review.'
         : policies.some(p=>!carrierPolicyNumber(p.policyNumber,p.id)) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
         : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
-      <PolicyHandoffs onNumberApplied={refresh} onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,carrierPolicyNumber(p.policyNumber,p.id)]))}/>
+      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,displayPolicyNumber(p.policyNumber,p.id)]))}/>
 
       {editing && currentPolicy && (
         <CoverageForm

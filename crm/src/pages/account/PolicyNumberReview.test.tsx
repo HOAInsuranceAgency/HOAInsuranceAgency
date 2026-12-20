@@ -48,6 +48,7 @@ it('returns, corrects and approves a missing number through the real form and cl
   await click('Return for correction');
   expect(await screen.findByText('Policy number returned for correction')).toBeVisible();
   expect(screen.getByRole('cell',{name:'Policy number pending'})).toBeVisible();
+  expect(api.list).toHaveBeenCalledTimes(1);
   await click('Propose final policy number');
   expect(screen.getByLabelText('Carrier policy number')).toHaveValue('');
   fill(/Carrier policy number/,'FINAL-42');

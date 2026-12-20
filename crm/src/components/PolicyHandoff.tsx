@@ -22,7 +22,7 @@ function localDateTime(value?:string){
  const pad=(n:number)=>String(n).padStart(2,'0');
  return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes());
 }
-export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary,onNumberApplied}:{onNumberApplied?:()=>Promise<void>;accountId:string;onSummary?:(rows:HandoffView[]|undefined)=>void;policyNumbers?:Record<string,string>;onLoaded?:(policyIds:string[])=>void}){
+export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary}:{accountId:string;onSummary?:(rows:HandoffView[]|undefined)=>void;policyNumbers?:Record<string,string>;onLoaded?:(policyIds:string[])=>void}){
   const resource=useAsyncResource(()=>communicationRequest('policyHandoffs',{accountId}),[accountId],{live:true});
   useEffect(()=>{if(resource.data)onLoaded?.(resource.data.handoffs.map(h=>h.policyId));},[resource.data,onLoaded]);
   useEffect(()=>{onSummary?.(resource.error||resource.refreshError?undefined:resource.data?.handoffs);},[onSummary,resource.data,resource.error,resource.refreshError]);
@@ -32,7 +32,12 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   const [carrierPromise,setCarrierPromise]=useState('');
   const [ownerChange,setOwnerChange]=useState<{handoff:HandoffView;task?:HandoffTask;userId:string;backupIds:string[]}|null>(null);
   const [discrepancy,setDiscrepancy]=useState<HandoffView|null>(null);
-  const [numberChange,setNumberChange]=useState<{handoff:HandoffView;review:boolean;number:string}|null>(null);
+  const [numberChange,setNumberDraft]=useState<{handoff:HandoffView;review:boolean;number:string}|null>(null);
+  function setNumberChange(change:typeof numberChange) {
+    // Normalize only the initial proposal. Keep typed text and review evidence intact.
+    setNumberDraft(change && !change.review
+      ? {...change,number:carrierPolicyNumber(change.number,change.handoff.policyId)} : change);
+  }
   const permissions=useAccountPermissions(),actor=resource.data?.actorId;
   const formOpen=!!editing||!!ownerChange||!!discrepancy||!!numberChange;
   const surfaceRef=useRef<HTMLElement>(null),returnFocusRef=useRef<HTMLElement|null>(null);
@@ -49,8 +54,10 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     }
   },[formOpen]);
   useLiveUpdateBlock(formOpen||busy);
-  const canManage=(h:HandoffView,t?:HandoffTask)=>permissions.edit&&(resource.data?.administrator||actor===h.ownerId||!!t&&actor===t.ownerId);
-  const canUpdate=(h:HandoffView,t:HandoffTask)=>canManage(h,t)||permissions.edit&&!!actor&&t.backupIds?.includes(actor);
+  const canAssign=(h:HandoffView,t?:HandoffTask)=>permissions.edit&&(resource.data?.administrator||actor===h.ownerId||!!t&&actor===t.ownerId);
+  const canUpdate=(h:HandoffView,t:HandoffTask)=>canAssign(h,t)||permissions.edit&&!!actor&&t.backupIds?.includes(actor);
+  // A designated backup can propose a correction, but cannot transfer a task.
+  const canManage=(h:HandoffView,reviewer?:HandoffTask)=>reviewer?canUpdate(h,reviewer):canAssign(h);
   async function update(handoff:HandoffView,input:Omit<CommunicationInput<'updatePolicyHandoff'>,'accountId'|'policyId'|'version'>){
     if(busy)return;setBusy(true);setError('');
     try{await communicationRequest('updatePolicyHandoff',{accountId,policyId:handoff.policyId,version:handoff.version,...input},true);setEditing(null);setOwnerChange(null);setDiscrepancy(null);setNumberChange(null);await resource.refetch();}
@@ -62,7 +69,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     try{
       await reviewPolicyNumber({accountId,policyId:handoff.policyId,version:handoff.version,requestId:handoff.policyNumberChange!.id,decision,evidence});
       setNumberChange(null);
-      await Promise.all([resource.refetch(),decision==='APPROVE' && onNumberApplied?.()]);
+      await resource.refetch();
     }
     catch(e){setError(friendlyError(e,'Could not review the policy number.'));}finally{setBusy(false);}
   }
@@ -93,7 +100,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   const eligible=(id:string)=>resource.data?.accountEligibleIds?.includes(id)??true;
   const tasks=resource.data?.handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'))??[];
   const unassigned=tasks.filter(t=>!t.ownerId||!eligible(t.ownerId));
-  const provisional=tasks.some(t=>t.provisional&&!t.payment&&!t.awaitingStart);
+  const provisional=tasks.some(t=>t.provisional&&!t.payment);
   const resolution=editing?.taskId==='discrepancyTriage'&&status==='DONE';
   function closePanel(){
     if(busy)return;
@@ -130,7 +137,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
           <p className="small muted">{h.requestedOwnerId?`Awaiting ${name(h.requestedOwnerId)} to accept. ${name(h.ownerId)} remains responsible.`:'The current owner remains responsible until a teammate accepts.'}</p>
           {permissions.edit&&h.requestedOwnerId===actor&&!!actor&&<Button disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_OWNER'})}>Accept handoff</Button>}
           {canManage(h)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h)}>Transfer ownership</Button>}
-          {(canManage(h,reviewer)||reviewer&&canUpdate(h,reviewer))&&!pending&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number});setEvidence('');setError('');}}>Propose final policy number</Button>}
+          {canManage(h,reviewer)&&h.policyNumberChange?.status!=='PENDING'&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number:h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||''});setEvidence('');setError('');}}>Propose final policy number</Button>}
           {!issueOpen&&reviewer&&canUpdate(h,reviewer)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setDiscrepancy(h);setEvidence('');setError('');}}>Report discrepancy</Button>}
         </div>
         {h.policyNumberChange&&<div className={h.policyNumberChange.status==='PENDING'?'handoff-number alert warning':'handoff-number small muted'}>
@@ -157,10 +164,10 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
                 {!!t.backupIds?.length&&<details className="small"><summary>{t.backupIds.length} backup{t.backupIds.length===1?'':'s'}</summary>{t.backupIds.map(id=><div key={id}>{name(id)}</div>)}</details>}
                 {t.requestedOwnerId&&<small className="muted"> · Awaiting {name(t.requestedOwnerId)}</small>}
                 {permissions.edit&&t.requestedOwnerId===actor&&!!actor&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_TASK_OWNER',taskId:t.id})}>Accept task</Button>}
-                {t.status!=='DONE'&&canManage(h,t)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h,t)}>Manage owner</Button>}
+                {t.status!=='DONE'&&canAssign(h,t)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h,t)}>Manage owner</Button>}
               </td>
-              <td>{t.status==='DONE'?t.completedAt?new Date(t.completedAt).toLocaleDateString():'—':waiting?(waitingOnNumber?'After policy number review':blockedByIssue?'After discrepancy resolution':'After preceding step'):<>{t.provisional && t.status!=='WAITING' && !t.carrierPromisedAt && 'Provisional · '}{new Date(handoffTaskActionAt(t)).toLocaleDateString()}{t.status==='WAITING'&&<small>{new Date(handoffTaskActionAt(t)).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</small>}{t.carrierPromisedAt&&<small className="muted"> · Carrier promise {new Date(t.carrierPromisedAt).toLocaleString()}</small>}</>}</td>
-              <td>{missingNumber?'Record the final policy number first':waiting?(waitingOnNumber?'Number review pending':blockedByIssue?'Needs resolution':'Waiting on prior step'):t.status==='DONE'?'Complete':t.status==='WAITING'?'Waiting':'Outstanding'}{!waiting&&h.escalations[t.id]&&h.escalations[t.id]!=='NONE'&&<small className="warning-text"> · {h.escalations[t.id].toLowerCase()} follow-up{h.escalationTargets?`: ${h.escalationTargets[t.id]?name(h.escalationTargets[t.id]):'needs assignment'}`:''}</small>}</td>
+              <td>{t.payment?t.payment.dueOn?new Date(t.payment.dueOn+'T12:00:00').toLocaleDateString():t.payment.issuedAt?'Due upon receipt':'Check invoice terms':t.status==='DONE'?t.completedAt?new Date(t.completedAt).toLocaleDateString():'—':waiting?(waitingOnNumber?'After policy number review':blockedByIssue?'After discrepancy resolution':'After preceding step'):<>{t.provisional && t.status!=='WAITING' && !t.carrierPromisedAt && 'Provisional · '}{new Date(handoffTaskActionAt(t)).toLocaleDateString()}{t.status==='WAITING'&&<small>{new Date(handoffTaskActionAt(t)).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</small>}{t.carrierPromisedAt&&<small className="muted"> · Carrier promise {new Date(t.carrierPromisedAt).toLocaleString()}</small>}</>}</td>
+              <td>{t.payment?t.payment.needsAttention?'Check payment':'Payment pending':missingNumber?'Record the final policy number first':waiting?(waitingOnNumber?'Number review pending':blockedByIssue?'Needs resolution':'Waiting on prior step'):t.status==='DONE'?'Complete':t.status==='WAITING'?'Waiting':'Outstanding'}{!t.payment&&!waiting&&h.escalations[t.id]&&h.escalations[t.id]!=='NONE'&&<small className="warning-text"> · {h.escalations[t.id].toLowerCase()} follow-up{h.escalationTargets?`: ${h.escalationTargets[t.id]?name(h.escalationTargets[t.id]):'needs assignment'}`:''}</small>}</td>
               <td>{automaticTask(t.id)?<span className="handoff-auto">Automatic</span>:<Button controlSize="compact" variant="link" disabled={!canUpdate(h,t)||busy||formOpen||waiting} onClick={()=>{setEditing({handoff:h,taskId:t.id});setStatus(t.status==='WAITING'?'WAITING':t.status==='DONE'||missingNumber?'OPEN':'DONE');setEvidence(t.status==='WAITING'?t.evidence??'':'');setFollowUp(localDateTime(t.nextFollowUpAt));setCarrierPromise(localDateTime(t.carrierPromisedAt));setError('');}}>Update</Button>}</td>
             </tr>;
           })}
@@ -170,7 +177,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     {formOpen && <Modal title={policyLabel?'Policy handoff · '+policyLabel:'Policy handoff'} className="modal-form handoff-modal" onClose={closePanel}>
     {numberChange&&<section className="quote-flow-panel">
       <h4 tabIndex={-1}>{numberChange.review?'Review final policy number':'Propose final policy number'}</h4><p className="small muted">Approval updates the policy and its commission reference together. Original issued documents and payroll reports retain their recorded numbers.</p>
-      <label className="field">Carrier policy number<Input placeholder="Policy number pending" value={numberChange.number} maxLength={128} disabled={busy||numberChange.review} onChange={e=>setNumberChange({...numberChange,number:e.target.value})}/></label>
+      <label className="field">Carrier policy number<Input placeholder="Policy number pending" value={numberChange.number} maxLength={128} disabled={busy||numberChange.review} onChange={e=>setNumberDraft({...numberChange,number:e.target.value})}/></label>
       {numberChange.number.trim() && !validNumber && <p className="warning-text" role="alert">{numberChange.review?'Return this placeholder for correction.':'Enter the final number printed on the carrier policy.'}</p>}
       {unchanged && <p className="small muted">This number is already recorded.</p>}
       <label className="field">{numberChange.review?'Review evidence':'Issued policy or carrier confirmation reference'}<Input value={evidence} maxLength={2000} disabled={busy} onChange={e=>setEvidence(e.target.value)}/></label>

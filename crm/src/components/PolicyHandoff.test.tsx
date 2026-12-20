@@ -43,14 +43,12 @@ it('keeps a number correction pending until a configured reviewer approves it',a
  handoff.tasks[0].status='DONE';handoff.policyNumberChange={id:'change',previousNumber:'TEMP',proposedNumber:'FINAL',status:'PENDING',evidence:'Carrier PDF'};
  const prior=h.request.getMockImplementation()!;h.request.mockImplementation(async(op,input)=>op==='policyHandoffs'?{handoffs:[structuredClone(handoff)],actorId:'rep',canApprovePolicyNumber:true}:prior(op,input));
  h.review.mockImplementation(async()=>{handoff.policyNumberChange.status='APPLIED';return {version:2};});
- const refresh=vi.fn().mockResolvedValue(undefined);
- render(<PolicyHandoffs accountId="a" policyNumbers={{p:'TEMP'}} onNumberApplied={refresh}/>);
+ render(<PolicyHandoffs accountId="a" policyNumbers={{p:'TEMP'}}/>);
  await userEvent.click(await screen.findByRole('button',{name:'Review policy number'}));
  expect(within(screen.getByText('Review policy and final number').closest('tr')!).getByRole('button',{name:'Update'})).toBeDisabled();
  await userEvent.type(screen.getByLabelText('Review evidence'),'Checked carrier-issued declarations');
  await userEvent.click(screen.getByRole('button',{name:'Approve & synchronize'}));
  expect(await screen.findByText('Policy number updated')).toBeVisible();
- expect(refresh).toHaveBeenCalledTimes(1);
  expect(screen.getByText('FINAL',{selector:'strong'})).toBeVisible();
  expect(h.review).toHaveBeenCalledWith(expect.objectContaining({policyId:'p',requestId:'change',version:1,decision:'APPROVE',evidence:'Checked carrier-issued declarations'}));
 });
@@ -85,8 +83,7 @@ it('keeps evidence after a failed return and restores proposal entry after retry
     handoff.policyNumberChange.status='REJECTED';
     return {version:2};
   });
-  const refresh=vi.fn();
-  render(<PolicyHandoffs accountId="a" onNumberApplied={refresh}/>);
+  render(<PolicyHandoffs accountId="a"/>);
   await userEvent.click(await screen.findByRole('button',{name:'Review policy number'}));
   const button=screen.getByRole('button',{name:'Return for correction'});
   expect(button).toBeDisabled();
@@ -98,7 +95,6 @@ it('keeps evidence after a failed return and restores proposal entry after retry
   expect(h.review).toHaveBeenLastCalledWith({accountId:'a',policyId:'p',requestId:'r',version:1,evidence:'Incorrect suffix',decision:'REJECT'});
   expect(await screen.findByText('Policy number returned for correction')).toBeVisible();
   expect(screen.getByRole('button',{name:'Propose final policy number'})).toBeEnabled();
-  expect(refresh).not.toHaveBeenCalled();
 });
 
 it('counts lost access only on outstanding tasks in both Policies totals', async () => {
@@ -197,4 +193,25 @@ it('clears a failed task update error when canceling the editor',async()=>{
  expect(await screen.findByRole('alert')).toHaveTextContent('Reviewed commission setup required');
  await userEvent.click(screen.getByRole('button',{name:'Cancel'}));
  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('shows payment terms and a failure instead of the old preparation target',async()=>{
+  handoff.tasks=[{...handoff.tasks[0],id:'invoicePreparation',label:'Review payment issue',
+    payment:{needsAttention:true,issuedAt:'2027-01-08T12:00:00Z'}}];
+  render(<PolicyHandoffs accountId="a"/>);
+  const action=within((await screen.findByText('Review payment issue')).closest('tr')!);
+  expect(action.getByText('Check payment')).toBeVisible();
+  expect(action.getByText('Due upon receipt')).toBeVisible();
+});
+
+it('allows a review backup to propose a number without transferring task ownership',async()=>{
+  handoff.ownerId='other';
+  for(const task of handoff.tasks)task.ownerId='other';
+  handoff.tasks[1].backupIds=['rep'];
+  render(<PolicyHandoffs accountId="a" policyNumbers={{p:'Policy number pending'}}/>);
+  const propose=await screen.findByRole('button',{name:'Propose final policy number'});
+  expect(screen.queryByRole('button',{name:'Manage owner'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Transfer ownership'})).toBeNull();
+  await userEvent.click(propose);
+  expect(screen.getByLabelText('Carrier policy number')).toHaveValue('');
 });
