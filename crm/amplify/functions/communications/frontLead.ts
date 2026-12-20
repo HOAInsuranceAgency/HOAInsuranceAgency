@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import type { Schema } from '../../data/resource';
 import type { LeadWorkflow } from '../../../../shared/leadWorkflow';
 import { isUSStateCode } from '../../../../shared/usStates';
 import { validCalendarDate } from '../../../../shared/renewalPolicy';
@@ -8,13 +9,45 @@ import { contactKey, priorCarrierKey } from '../../../src/lib/extractionKeys';
 import { validateAccountFields } from '../../../src/lib/accountValidation';
 import { modelPut } from '../lead-intake/handler';
 import { absent, audit, check, commit, db, get, put, row, type Write } from './store';
-import { dataClient } from './data';
 import { permittedConversation } from './providers';
 import { conversationLinkWrites } from './conversationLink';
 import type { ConversationLink } from './events';
 
 type Input = Record<string, unknown>;
 const changed = 'The lead or conversation changed. Reload the details before saving.';
+
+const summaryFields = {
+  Contact: ['id', 'accountId', 'name', 'email', 'phone', 'validFrom', 'validUntil'],
+  Quote: ['id', 'accountId', 'status', 'lines'],
+} as const;
+
+/** The generated hasMany cursor can refer to other accounts. Read one extra
+ * matching row to distinguish a full sidebar page from a truncated one. */
+export async function frontAccountRows<M extends keyof typeof summaryFields>(
+  model: M, accountId: string, limit: 25 | 100 = 25,
+) {
+  type Item = Pick<Schema[M]['type'], (typeof summaryFields)[M][number] & keyof Schema[M]['type']>;
+  const TableName = process.env[model.toUpperCase() + '_TABLE'];
+  const IndexName = process.env['FRONT_' + model.toUpperCase() + '_ACCOUNT_INDEX'];
+  if (!TableName || !IndexName || !accountId) throw new Error('Account lookup is not configured.');
+  const fields = summaryFields[model];
+  const data: Item[] = [];
+  let cursor: Record<string, unknown> | undefined;
+  do {
+    const page = await db.send(new QueryCommand({
+      TableName, IndexName, KeyConditionExpression: 'accountId = :account',
+      ExpressionAttributeValues: { ':account': accountId },
+      ProjectionExpression: fields.map((_, i) => '#f' + i).join(', '),
+      ExpressionAttributeNames: Object.fromEntries(fields.map((name, i) => ['#f' + i, name])),
+      ExclusiveStartKey: cursor, Limit: limit + 1 - data.length,
+    }));
+    if (!page.Items || page.Items.some(item => item.accountId !== accountId || !item.id) ||
+        page.LastEvaluatedKey && !page.Items.length) throw new Error('Could not verify the account records.');
+    data.push(...page.Items as Item[]);
+    cursor = page.LastEvaluatedKey;
+  } while (cursor && data.length <= limit);
+  return { data: data.slice(0, limit), more: data.length > limit };
+}
 
 function record(value: unknown): Input {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Review the lead details.');
@@ -115,10 +148,8 @@ async function childChange(model: 'Contact' | 'PriorCarrier', input: Input, acco
     const contact = contactFields(input);
     Object.assign(changes, contact);
     if (!old) {
-      const account = await (await dataClient()).models.Account.get({ id: accountId });
-      if (account.errors?.length || !account.data) throw new Error(changed);
-      const existing = await account.data.contacts({ limit: 100 });
-      if (existing.errors?.length || existing.nextToken ||
+      const existing = await frontAccountRows('Contact', accountId, 100);
+      if (existing.more ||
           (existing.data.length && (input.addContact !== true || !existing.data.some(c => relationshipCurrent(c)))))
         throw new Error('Review existing contacts in the CRM before adding another.');
       if (input.addContact && !contact.email) throw new Error('A new email contact needs an email address.');

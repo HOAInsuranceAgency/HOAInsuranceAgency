@@ -83,6 +83,17 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     }),
   }));
   for (const statement of lineStatements) backend.commissions.resources.lambda.addToRolePolicy(statement);
+  // The Front sidebar needs actual account partitions for its page limits and
+  // duplicate checks. A filtered model list can paginate on unrelated records.
+  const frontIndexes = ["Contact", "Quote"].map(model => {
+    const table = tables[model], index = indexes[`${model}.accountId`];
+    if (!table || !index) throw new Error(`Missing ${model}.accountId index for the Front sidebar`);
+    backend.communications.addEnvironment(`FRONT_${model.toUpperCase()}_ACCOUNT_INDEX`, index);
+    return `${Stack.of(api).formatArn({ service: "dynamodb", resource: "table", resourceName: table })}/index/${index}`;
+  });
+  backend.communications.resources.lambda.addToRolePolicy(new PolicyStatement({
+    actions: ["dynamodb:Query"], resources: frontIndexes,
+  }));
   // Lead deletion checks must query the account partition, rather than mistake
   // an empty filtered scan page's continuation token for a related record.
   const deletionIndexes = ["Policy", "Invoice"].map(model => {

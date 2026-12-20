@@ -294,12 +294,13 @@ try {
       return attached && props?.PolicyDocument ? [props.PolicyDocument] : [];
     }),
   ];
-  for (const model of ["Policy", "Invoice", "UploadPortal", "Loss"]) {
+  for (const model of ["Policy", "Invoice", "UploadPortal", "Loss", "Contact", "Quote"]) {
     const table = app.node.findAll().find((node): node is CfnResource => node instanceof CfnResource && node.cfnResourceType === "Custom::AmplifyDynamoDBTable" && node.node.path.endsWith(`/${model}/${model}Table/Default/Default`));
     if (!table) throw new Error(`Missing ${model} table for account lookup`);
     const template = Stack.of(table).resolve(table._toCloudFormation());
     const props = Object.values(template.Resources as Record<string, { Properties: typeof paymentProperties }>)[0].Properties;
-    const indexName = reportEnv.variables[model === 'Loss' ? 'CARRIER_LOSS_ACCOUNT_INDEX' : model === 'UploadPortal' ? 'UPLOAD_PORTAL_ACCOUNT_INDEX' : `LEAD_DELETION_${model.toUpperCase()}_INDEX`];
+    const indexName = reportEnv.variables[model === 'Contact' || model === 'Quote' ? `FRONT_${model.toUpperCase()}_ACCOUNT_INDEX`
+      : model === 'Loss' ? 'CARRIER_LOSS_ACCOUNT_INDEX' : model === 'UploadPortal' ? 'UPLOAD_PORTAL_ACCOUNT_INDEX' : `LEAD_DELETION_${model.toUpperCase()}_INDEX`];
     const index = props.globalSecondaryIndexes.find(item => item.indexName === indexName);
     if (!index || index.keySchema.length !== 1 || index.keySchema[0].attributeName !== "accountId" || index.keySchema[0].keyType !== "HASH" || index.projection.projectionType !== "ALL") throw new Error(`Account lookup must use the existing ${model} account relation index`);
     if (model === 'UploadPortal' && !props.globalSecondaryIndexes.some(item => item.keySchema[0]?.attributeName === 'token')) throw new Error('Upload portal token lookup must be preserved');

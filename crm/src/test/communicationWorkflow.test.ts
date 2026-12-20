@@ -220,6 +220,8 @@ describe('Front sidebar leads', () => {
     expect(h.records.has('comms:front-link:cnv_a')).toBe(false);
   });
   async function editable() {
+    process.env.FRONT_CONTACT_ACCOUNT_INDEX = 'gsi-Account.contacts';
+    process.env.FRONT_QUOTE_ACCOUNT_INDEX = 'gsi-Account.quotes';
     await lead();
     await save(row('LINK', 'front-link:cnv_a', { accountId: 'a1', conversationId: 'cnv_a' }, { accountId: 'a1' }));
     h.records.set('Account:a1', { id: 'a1', ...account, updatedAt: NOW, stage: 'LEAD', notes: 'Existing notes' });
@@ -262,6 +264,8 @@ describe('Front sidebar leads', () => {
   });
   it('adds an approved email contact alongside the primary and rejects duplicate and stale updates', async () => {
     await editable();
+    // A filtered hasMany scan can report a cursor for other accounts.
+    h.records.get('Account:a1')!.contacts = async () => ({ data: [], nextToken: 'unrelated' });
     const changes = { accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW, fields: { currentPolicyExpiration: '2027-10-31' },
       contact: { addContact: true, name: 'Alex Rivera', email: 'alex@example.test' } };
     expect((await run('updateFrontLead', changes)).ok).toBe(true);
@@ -281,11 +285,29 @@ describe('Front sidebar leads', () => {
     return handler({ arguments: read ? { readOperation: operation, input } : { operation, input },
       identity: { sub: admin ? 'admin' : 'brian', groups: [admin ? 'ADMIN' : 'PRODUCER'] } as never });
   }
+  it('does not hide suggestions or imply more quotes when only unrelated scan results remain', async () => {
+    await editable();
+    const unrelated = async () => ({ data: [], nextToken: 'another-account' });
+    Object.assign(h.records.get('Account:a1')!, { contacts: unrelated, quotes: unrelated });
+    for (let i = 0; i < 30; i++) {
+      h.records.set('Contact:other' + i, { id: 'other' + i, accountId: 'elsewhere' });
+      h.records.set('Quote:other' + i, { id: 'other' + i, accountId: 'elsewhere' });
+    }
+    expect(await access('accountSummary', { accountId: 'a1' }, false, true)).toMatchObject({ ok: true, summary: {
+      contacts: [{ id: 'c1', name: 'Pat' }], quotes: [], moreContacts: false, moreQuotes: false, more: false,
+    } });
+    for (const index of ['gsi-Account.contacts', 'gsi-Account.quotes']) {
+      expect(h.queries).toContainEqual(expect.objectContaining({
+        IndexName: index, KeyConditionExpression: 'accountId = :account',
+        ExpressionAttributeValues: { ':account': 'a1' }, Limit: 26,
+      }));
+    }
+  });
   it('summarizes only this account’s documents and reports incomplete pages', async () => {
     await editable();
     h.records.set('Document:d', { id: 'd', entityId: 'a1', entityType: 'ACCOUNT', name: 'Claims.pdf', category: 'LOSS_RUNS' });
     h.records.set('Document:e', { id: 'e', entityId: 'a2', entityType: 'ACCOUNT', name: 'Other.pdf', category: 'LOSS_RUNS' });
-    h.records.get('Account:a1')!.quotes = async () => ({ data: [], nextToken: 'more' });
+    for (let i = 0; i < 26; i++) h.records.set('Quote:q' + i, { id: 'q' + i, accountId: 'a1', status: 'QUOTED' });
     expect(await access('accountSummary', { accountId: 'a1' }, false, true)).toMatchObject({ ok: true, summary: {
       address: '10 Willow Ave', unitCount: 12, updatedAt: NOW, moreQuotes: true, moreDocuments: false,
       documents: [{ name: 'Claims.pdf', category: 'LOSS_RUNS' }],

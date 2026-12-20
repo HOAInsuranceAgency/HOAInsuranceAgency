@@ -10,7 +10,7 @@ import { isLeadSource } from "../../../../shared/leadSource";
 import { accountPropertyType, normalizePropertyType } from "../../../../shared/propertyType";
 import { restartHistory, type HistoryJob } from "./history";
 import { conversationLinkWrites } from "./conversationLink";
-import { frontCreation, updateFrontLead } from "./frontLead";
+import { frontAccountRows, frontCreation, updateFrontLead } from "./frontLead";
 import { frontHandoff, frontHandoffQueue, readFrontHandoff } from "./frontHandoff";
 import { reviewOperation, recordCallOutcome, linkActivity } from "./review";
 import { archiveAllowed } from "./cleanup";
@@ -144,17 +144,20 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       if (op === "accountSummary") {
         const id = text(input, "accountId"), client = await dataClient(), account = await client.models.Account.get({ id });
         if (account.errors?.length || !account.data) throw new Error("Could not load this account");
-        const [contacts, quotes, documents] = await Promise.all([account.data.contacts({ limit: 25 }), account.data.quotes({ limit: 25 }), client.models.Document.listDocumentByEntityId({ entityId: id }, { limit: 25 })]);
-        if (contacts.errors?.length || quotes.errors?.length || documents.errors?.length) throw new Error("Could not load account context");
+        const [contacts, quotes, documents] = await Promise.all([
+          frontAccountRows('Contact', id), frontAccountRows('Quote', id),
+          client.models.Document.listDocumentByEntityId({ entityId: id }, { limit: 25 }),
+        ]);
+        if (documents.errors?.length) throw new Error("Could not load account context");
         return { ok: true, summary: { name: account.data.name, source: account.data.source, leadSource: account.data.leadSource, notes: account.data.notes, currentPolicyExpiration: account.data.currentPolicyExpiration,
           type: account.data.type, updatedAt: account.data.updatedAt, address: account.data.address,
           city: account.data.city, state: account.data.state, zip: account.data.zip, unitCount: account.data.unitCount,
-          moreDocuments: !!documents.nextToken, moreQuotes: !!quotes.nextToken, moreContacts: !!contacts.nextToken,
+          moreDocuments: !!documents.nextToken, moreQuotes: quotes.more, moreContacts: contacts.more,
           contacts: currentContacts(contacts.data).map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })),
           quotes: quotes.data.map(q => ({ id: q.id, status: q.status, lines: q.lines })),
           documents: documents.data.filter(d => d.entityType === 'ACCOUNT' && d.entityId === id)
             .map(d => ({ id: d.id, name: d.name, status: d.ocrStatus, category: d.category })),
-          more: !!(contacts.nextToken || quotes.nextToken || documents.nextToken), url: `${process.env.CRM_BASE_URL}/accounts/${id}` } };
+          more: contacts.more || quotes.more || !!documents.nextToken, url: `${process.env.CRM_BASE_URL}/accounts/${id}` } };
       }
       if (op === "activity") { const r = await get<Communication>(text(input, "id")); if (!r || r.kind !== "COMMUNICATION") throw new Error("Communication not found"); return { ok: true, communication: safeCommunication({ ...r.data, version: r.version }) }; }
       if (op === "smsComposer") { const c = await config(); if (!c.frontSmsChannelId || !c.activatedAt || c.paused) throw new Error("Activate the shared-line text channel first"); await verifySmsChannel(); return { ok: true, channelId: c.frontSmsChannelId, sender: c.sharedSmsNumber }; }
