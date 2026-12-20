@@ -35,7 +35,7 @@ import { OpportunityEstimate } from "../components/OpportunityEstimate";
 import { AccountSalespersonSelect } from "../components/AccountSalespersonSelect";
 import { ReportDownload } from "../components/ReportDownload";
 import { LeadSnoozeControl } from "../components/LeadSnoozeControl";
-import { leadSnoozeStatus } from "../../../shared/leadSnooze";
+import { followUpDescription, leadSnoozeStatus } from "../../../shared/leadSnooze";
 import { useAgencyDay } from "../lib/useAgencyDay";
 import { acquisitionLabel, websiteFormLabel } from "../../../shared/leadSource";
 import {
@@ -199,7 +199,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
     entered: (a) => a.createdAt,
     renewal: (a) => renewalOf(a),
     followUp: (a) => (a.stage === "LEAD" ? snoozeOf(a)?.followUpOn : null),
-    followUpNote: (a) => (a.stage === "LEAD" ? snoozeOf(a)?.note : null),
+    followUpNote: (a) => (a.stage === "LEAD" ? followUpDescription(snoozeOf(a)) : null),
     status: (a) =>
       LEAD_PROGRESS_LABELS[
         displayedLeadProgress(
@@ -326,7 +326,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
             estimate: entry.plan.estimatedCents == null ? null : entry.plan.estimatedCents / 100,
             pending: f.cents == null ? null : f.cents / 100, commissionBasis: f.label,
             entered: a.createdAt?.slice(0, 10), followUp: a.stage === 'LEAD' ? entry.snooze?.followUpOn : null,
-            followUpNote: a.stage === 'LEAD' ? entry.snooze?.note : null,
+            followUpNote: a.stage === 'LEAD' ? followUpDescription(entry.snooze) : null,
             units: a.unitCount, tiv: a.totalInsuredValue, renewal: stage === "LEAD" ? a.currentPolicyExpiration : renewalDate,
           };
           return visibleColumns.map(key => row[key]);

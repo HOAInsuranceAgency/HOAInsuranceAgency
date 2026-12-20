@@ -157,7 +157,7 @@ export interface CommunicationWriteContracts {
   setLeadDisposition: Operation<{ accountId: string; version: number; disposition: LeadWorkflow['disposition'] }, ApiAccepted>;
   cancelAi: Operation<{ accountId: string; version: number }, ApiAccepted>;
   routeConversation: Operation<{ conversationId?: string; role: 'SALESPERSON' }, ApiAccepted>;
-  saveLeadSnooze: Operation<{ accountId: string; version: number; followUpOn: string | null; note: string }, { snooze: LeadSnooze }>;
+  saveLeadSnooze: Operation<{ accountId: string; version: number; followUpOn: string | null; note: string; action?: string }, { snooze: LeadSnooze }>;
   saveCommercial: Operation<{ accountId: string; version: number } & CommercialChange, { plan: CommercialPlan }>;
   authorizeBind: Operation<{ quoteId: string; updatedAt: string; clientAuthorized: boolean }, ApiAccepted>;
   previewBusinessDelivery: Operation<BusinessDeliverySelection, { preview: BusinessDeliveryPreview }>;
@@ -168,7 +168,8 @@ export interface CommunicationWriteContracts {
   relationshipEnd: Operation<{ accountId: string; id: string; revision: number; validUntil: string; requestId: string }, ApiAccepted>;
   relationshipChangeManagement: Operation<{ accountId: string; version: number; partyId: string | null; effectiveOn: string; generalPartyId: string | null; billingPartyId: string | null; inspectionPartyId: string | null; retireContactIds: string[]; notes: string; requestId: string }, ApiAccepted>;
   relationshipSaveAffiliation: Operation<{ id?: string; revision: number; personId: string; organizationId: string; title: string; validFrom: string | null; validUntil: string | null; requestId: string }, ApiAccepted>;
-  createLead: Operation<{ requestId: string; salespersonId?: string; fields: NewLeadFields }, { id: string }>;
+  createLead: Operation<{ requestId: string; salespersonId?: string; fields: NewLeadFields; front?: import('../../../shared/frontLead').FrontLeadCreation }, { id: string }>;
+  updateFrontLead: Operation<import('../../../shared/frontLead').FrontLeadUpdate, ApiAccepted>;
   prepareLeadDeletion: Operation<{ accountId: string; name: string }, ApiAccepted>;
 }
 export type CommunicationReadOperation = CommunicationReadOperationName;

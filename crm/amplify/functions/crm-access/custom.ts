@@ -131,7 +131,26 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     return;
   }
   let accountId = id(input.accountId);
+  if (op === 'updateFrontLead') {
+    await access.requireAccount(accountId);
+    await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
+    return;
+  }
   if (accountOperations.has(op) && accountId) await access.requireAccount(accountId);
+  // A permitted Front thread can be opened before its first CRM link. Never
+  // treat an existing, inaccessible link as an empty conversation. The handler
+  // verifies the inbox and rechecks the canonical link after any Front merge.
+  if ((op === 'context' && !accountId || op === 'linkConversation' && accountId)
+    && /^cnv_[a-z0-9]+$/.test(id(input.conversationId))
+    && !await access.get('Communication', `front-link:${id(input.conversationId)}`)) {
+    if (op === 'context') return;
+    // Keep the usual policy-parent check for a first renewal link.
+    if (input.policyId) {
+      const policy = await access.requireRecord('Policy', id(input.policyId));
+      if (policy.accountId !== accountId) throw new AccessDenied();
+    }
+    return;
+  }
   if (input.conversationId) accountId ||= await communicationAccount(access, `front-link:${id(input.conversationId)}`);
   if (input.conversationId) await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
   if (op === "context" || op === "routeConversation") { if (!accountId) throw new AccessDenied(); return; }

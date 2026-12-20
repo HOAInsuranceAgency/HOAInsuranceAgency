@@ -57,6 +57,11 @@ vi.mock("@aws-sdk/lib-dynamodb", async importOriginal => {
         }
         if (entry.Update) {
           const v = w.ExpressionAttributeValues;
+          if (v[':previous'] !== undefined && v[':parent'] !== undefined) {
+            if (old?.updatedAt !== v[':previous'] || old?.[w.ExpressionAttributeNames['#parent']] !== v[':parent'])
+              throw Object.assign(new Error('Lead record changed'), { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'ConditionalCheckFailed' }] });
+            continue;
+          }
           const changed = v[":before"] != null ? old?.currentPolicyExpiration !== v[":before"] || old?.updatedAt !== v[":version"] || old?.stage !== v[":lead"] : old?.updatedAt !== v[":old"] || v[":quoted"] && old?.status !== v[":quoted"];
           if (changed) throw Object.assign(new Error("Source record changed"), { name: "TransactionCanceledException", CancellationReasons: [{ Code: "ConditionalCheckFailed" }] });
           continue;
@@ -167,6 +172,109 @@ beforeEach(async () => {
   h.front.mockImplementation(async (path: string) => path.includes("/messages") && path.includes("/conversations") ? { _results: [] } : {});
 });
 afterEach(() => vi.useRealTimers());
+describe('Front sidebar leads', () => {
+  const account = { name: 'Maple Court HOA', leadSource: 'EMAIL', address: '10 Willow Ave', unitCount: 12 };
+  const input = {
+    requestId: 'front-create-lead-123456789', fields: account,
+    front: { conversationId: 'cnv_maple', carrierName: 'Example Mutual', contact: { name: 'Pat', email: 'pat@example.test' } },
+  };
+  async function run(operation: string, values: unknown, actor = 'brian') {
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    return handler({ arguments: { operation, input: values }, identity: { sub: actor, groups: ['PRODUCER'] } as never }) as Promise<{ ok: boolean; id: string; error?: string }>;
+  }
+  it('saves the reviewed lead, primary contact, coverage and link together, without sending a reply', async () => {
+    const count = h.transactions.length;
+    const result = await run('createLead', input);
+    expect(result.ok).toBe(true);
+    expect(h.transactions).toHaveLength(count + 1);
+    expect(h.records.get('Account:' + result.id)).toMatchObject({ ...account, stage: 'LEAD', lastWriteBy: 'brian' });
+    expect(record('workflow:' + result.id).data).toMatchObject({ salespersonId: 'brian', conversationId: 'cnv_maple' });
+    expect(record('front-link:cnv_maple').data).toMatchObject({ accountId: result.id, purpose: 'PROSPECT', context: 'LEAD' });
+    expect(record('conversation-backfill:cnv_maple').accountId).toBe(result.id);
+    const created = [...h.records.values()].filter(item => item.accountId === result.id);
+    expect(created).toContainEqual(expect.objectContaining({ __typename: 'Contact', name: 'Pat', isPrimary: true, email: 'pat@example.test' }));
+    expect(created).toContainEqual(expect.objectContaining({ __typename: 'PriorCarrier', carrierName: 'Example Mutual' }));
+    expect(entries('OPERATION').filter(entry => entry.data.type !== 'ASSIGN')).toEqual([]);
+    expect(await run('createLead', input)).toEqual(result);
+    expect(await run('createLead', { ...input, fields: { ...account, name: 'Other' } })).toMatchObject({ ok: false });
+    expect(await run('createLead', { ...input, requestId: 'front-another-request-12345' })).toMatchObject({ ok: false });
+    expect(h.transactions).toHaveLength(count + 1);
+  });
+  it('rejects invalid contacts, out-of-scope conversations and concurrent links without leaving a lead', async () => {
+    expect((await run('createLead', { ...input, front: { ...input.front, contact: { name: 'Pat', email: 'broken' } } })).ok).toBe(false);
+    vi.mocked(permittedConversation).mockRejectedValueOnce(new Error('Outside permitted inboxes'));
+    expect((await run('createLead', input)).ok).toBe(false);
+    h.beforeWrite = () => h.records.set('comms:front-link:cnv_maple', row('LINK', 'front-link:cnv_maple', { accountId: 'winner' }, { accountId: 'winner' }));
+    expect((await run('createLead', input)).ok).toBe(false);
+    expect(entries('MANUAL_REQUEST')).toEqual([]);
+    expect([...h.records.keys()].some(key => /^(Account|Contact|PriorCarrier):/.test(key))).toBe(false);
+    expect(record('front-link:cnv_maple').accountId).toBe('winner');
+  });
+
+  it('rechecks assignment when linking and leaves a newly deleted account untouched', async () => {
+    await lead();
+    const link = { accountId: 'a1', conversationId: 'cnv_a', purpose: 'PROSPECT' };
+    expect((await run('linkConversation', link, 'sally')).ok).toBe(false);
+    h.beforeWrite = () => h.records.set('comms:deleted-account:a1', row('DELETED_ACCOUNT', 'deleted-account:a1', { accountId: 'a1' }));
+    expect((await run('linkConversation', link)).ok).toBe(false);
+    expect(h.records.has('comms:front-link:cnv_a')).toBe(false);
+  });
+  async function editable() {
+    await lead();
+    await save(row('LINK', 'front-link:cnv_a', { accountId: 'a1', conversationId: 'cnv_a' }, { accountId: 'a1' }));
+    h.records.set('Account:a1', { id: 'a1', ...account, updatedAt: NOW, stage: 'LEAD', notes: 'Existing notes' });
+    h.records.set('Contact:c1', { id: 'c1', accountId: 'a1', updatedAt: NOW, name: 'Pat', phone: '6175550100', isPrimary: true });
+    h.records.set('PriorCarrier:p1', { id: 'p1', accountId: 'a1', updatedAt: NOW, carrierName: 'Old', policyNumber: 'ABC123' });
+    return {
+      accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW,
+      fields: { name: 'Maple Grove HOA', zip: '02110', currentPolicyExpiration: '2027-11-10', unitCount: 32, stage: 'CLIENT', leadSource: 'PHONE' },
+      contact: { id: 'c1', updatedAt: NOW, name: 'Pat Lee', email: 'pat@example.test' },
+      carrier: { id: 'p1', updatedAt: NOW, carrierName: 'Maple Insurance' },
+    };
+  }
+  it('updates the selected current rows only, preserves unrelated fields and rejects a stale replay', async () => {
+    const edit = await editable();
+    expect(await run('updateFrontLead', edit)).toMatchObject({ ok: true });
+    expect(h.records.get('Account:a1')).toMatchObject({ name: 'Maple Grove HOA', unitCount: 32, zip: '02110', notes: 'Existing notes', stage: 'LEAD', leadSource: 'EMAIL', lastWriteBy: 'brian' });
+    expect(record('workflow:a1').data.name).toBe('Maple Grove HOA');
+    expect(h.records.get('Contact:c1')).toMatchObject({ name: 'Pat Lee', isPrimary: true, phone: null });
+    expect(h.records.get('PriorCarrier:p1')).toMatchObject({ carrierName: 'Maple Insurance', policyNumber: 'ABC123' });
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+  });
+  it('refuses cross-account, former contact, reassigned, client and racing edits without partial writes', async () => {
+    const edit = await editable();
+    const count = h.transactions.length;
+    expect((await run('updateFrontLead', edit, 'sally')).ok).toBe(false);
+    expect((await run('updateFrontLead', { ...edit, conversationId: 'cnv_other' })).ok).toBe(false);
+    h.records.get('Contact:c1')!.validUntil = '2026-08-27';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    delete h.records.get('Contact:c1')!.validUntil;
+    h.records.get('PriorCarrier:p1')!.accountId = 'unrelated';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    h.records.get('PriorCarrier:p1')!.accountId = 'a1';
+    h.records.get('Account:a1')!.stage = 'CLIENT';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    h.records.get('Account:a1')!.stage = 'LEAD';
+    h.beforeWrite = () => { h.records.get('Contact:c1')!.updatedAt = '2026-09-08T15:00:00Z'; };
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    expect(h.transactions).toHaveLength(count);
+    expect(h.records.get('Account:a1')!.unitCount).toBe(12);
+  });
+  it('preserves next actions across CRM rescheduling and clears them on completion', async () => {
+    await editable();
+    const { saveLeadSnooze } = await import('../../amplify/functions/communications/snooze');
+    const values = { accountId: 'a1', followUpOn: '2026-09-10', note: 'Ask about the renewal.' };
+    await expect(saveLeadSnooze({ ...values, version: 0, action: ' ' }, 'brian', false)).rejects.toThrow(/action/);
+    const saved = await saveLeadSnooze({ ...values, version: 0, action: ' Call Pat ' }, 'brian', false);
+    expect(saved.action).toBe('Call Pat');
+    const moved = await saveLeadSnooze({ ...values, version: 1, followUpOn: '2026-09-11' }, 'brian', false);
+    expect(moved.action).toBe('Call Pat');
+    const done = await saveLeadSnooze({ accountId: 'a1', version: 2, followUpOn: null, note: '' }, 'brian', false);
+    expect(done.action).toBeUndefined();
+    expect(done.note).toBe('');
+  });
+});
+
 describe('producer lead snoozes', () => {
   const input = { accountId: 'a1', version: 0, followUpOn: '2026-09-10', note: '  Call after the board meeting  ' };
   async function setup() {

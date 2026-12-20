@@ -1,0 +1,164 @@
+import { randomUUID } from 'node:crypto';
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import type { LeadWorkflow } from '../../../../shared/leadWorkflow';
+import { isUSStateCode } from '../../../../shared/usStates';
+import { validCalendarDate } from '../../../../shared/renewalPolicy';
+import { relationshipCurrent } from '../../../../shared/relationships';
+import { contactKey, priorCarrierKey } from '../../../src/lib/extractionKeys';
+import { validateAccountFields } from '../../../src/lib/accountValidation';
+import { modelPut } from '../lead-intake/handler';
+import { absent, audit, check, commit, db, get, put, row, type Write } from './store';
+import { dataClient } from './data';
+import { permittedConversation } from './providers';
+import { conversationLinkWrites } from './conversationLink';
+import type { ConversationLink } from './events';
+
+type Input = Record<string, unknown>;
+const changed = 'The lead or conversation changed. Reload the details before saving.';
+
+function record(value: unknown): Input {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Review the lead details.');
+  return value as Input;
+}
+
+function text(value: unknown, label: string, limit: number, required = false): string {
+  if (value == null && !required) return '';
+  if (typeof value !== 'string' || required && !value.trim() || value.trim().length > limit) {
+    throw new Error(`Enter a valid ${label} of up to ${limit} characters.`);
+  }
+  return value.trim();
+}
+
+function accountChanges(fields: Input) {
+  const values: Input = {};
+  if ('name' in fields) values.name = text(fields.name, 'name', 200, true);
+  for (const key of ['address', 'city', 'state', 'zip', 'currentPolicyExpiration']) {
+    if (key in fields) values[key] = text(fields[key], key, 500) || null;
+  }
+  if (values.state && !isUSStateCode(values.state)) throw new Error('Choose a US state.');
+  if (values.currentPolicyExpiration && !validCalendarDate(String(values.currentPolicyExpiration))) {
+    throw new Error('Enter a valid expiration date.');
+  }
+  if ('unitCount' in fields) {
+    if (fields.unitCount !== null && !Number.isInteger(fields.unitCount)) throw new Error('Enter a whole number of units.');
+    values.unitCount = fields.unitCount;
+  }
+  const errors = validateAccountFields({ zip: String(values.zip ?? ''), unitCount: String(values.unitCount ?? '') });
+  if (errors.length) throw new Error(errors.join(' '));
+  return values;
+}
+
+function contactFields(input: Input) {
+  const name = text(input.name, 'contact name', 200, true);
+  const email = text(input.email, 'contact email', 254);
+  const phone = text(input.phone, 'phone number', 80);
+  const errors = validateAccountFields({ contactEmail: email });
+  if (errors.length) throw new Error(errors.join(' '));
+  return { name, email: email || null, phone: phone || null };
+}
+
+export async function frontCreation(raw: unknown, fields: Input, wf: LeadWorkflow, actor: string) {
+  const front = record(raw);
+  accountChanges(fields);
+  const accountId = wf.accountId;
+  const conversation = await permittedConversation(text(front.conversationId, 'conversation', 100, true));
+  const conversationId = conversation.id;
+  if (await get(`front-link:${conversationId}`)) throw new Error('This conversation is already linked. Refresh to see the account.');
+  wf.conversationId = conversationId;
+  const writes = await conversationLinkWrites({
+    accountId, conversationId, purpose: 'PROSPECT', context: 'LEAD',
+  }, undefined, wf.salespersonId, actor);
+  if (front.contact !== undefined) {
+    const contact = contactFields(record(front.contact));
+    writes.push(modelPut('Contact', randomUUID(), {
+      accountId, ...contact, isPrimary: true, extractionSourceKey: contactKey(contact), lastWriteBy: actor,
+    }));
+  }
+  if (front.carrierName !== undefined) {
+    const carrierName = text(front.carrierName, 'carrier name', 200, true);
+    writes.push(modelPut('PriorCarrier', randomUUID(), {
+      accountId, carrierName, extractionSourceKey: priorCarrierKey({ carrierName }), lastWriteBy: actor,
+    }));
+  }
+  return writes;
+}
+
+// The update only writes allowlisted fields. Every changed row retains its
+// original parent and revision through the final transaction.
+function update(table: string, id: string, updatedAt: string, changes: Input, accountId?: string): Write {
+  const names: Record<string, string> = { '#parent': accountId ? 'accountId' : 'stage' };
+  const values: Input = { ':parent': accountId ?? 'LEAD', ':previous': updatedAt };
+  const setters = Object.entries(changes).map(([key, value], index) => {
+    names['#f' + index] = key;
+    values[':v' + index] = value;
+    return `#f${index} = :v${index}`;
+  });
+  return { Update: {
+    TableName: table, Key: { id }, ConditionExpression: '#parent = :parent AND updatedAt = :previous',
+    UpdateExpression: 'SET ' + setters.join(', '), ExpressionAttributeNames: names, ExpressionAttributeValues: values,
+  } };
+}
+
+async function childChange(model: 'Contact' | 'PriorCarrier', input: Input, accountId: string, actor: string, at: string) {
+  const table = model === 'Contact' ? process.env.CONTACT_TABLE! : process.env.PRIOR_CARRIER_TABLE!;
+  const id = text(input.id, 'record', 128);
+  const old = id ? (await db.send(new GetCommand({
+    TableName: table, Key: { id }, ConsistentRead: true,
+  }))).Item : undefined;
+  if (id && (!old || old.accountId !== accountId || !old.updatedAt || old.updatedAt !== input.updatedAt)) {
+    throw new Error(changed);
+  }
+  const changes: Input = { lastWriteBy: actor, updatedAt: at };
+  if (model === 'Contact') {
+    if (old && !relationshipCurrent(old)) throw new Error('Choose a current contact.');
+    const contact = contactFields(input);
+    Object.assign(changes, contact);
+    if (!old) {
+      const account = await (await dataClient()).models.Account.get({ id: accountId });
+      if (account.errors?.length || !account.data) throw new Error(changed);
+      const existing = await account.data.contacts({ limit: 1 });
+      if (existing.errors?.length || existing.nextToken || existing.data.length) throw new Error('Review existing contacts in the CRM before adding another.');
+      Object.assign(changes, { isPrimary: true, extractionSourceKey: contactKey(contact) });
+    }
+  } else {
+    const carrierName = text(input.carrierName, 'carrier name', 200, true);
+    changes.carrierName = carrierName;
+    if (!old) changes.extractionSourceKey = priorCarrierKey({ carrierName });
+  }
+  return old ? update(table, id, old.updatedAt, changes, accountId)
+    : modelPut(model, randomUUID(), { ...changes, accountId });
+}
+
+export async function updateFrontLead(input: Input, actor: string, admin: boolean) {
+  const accountId = text(input.accountId, 'account', 128, true);
+  const updatedAt = text(input.updatedAt, 'account revision', 64, true);
+  if (!Number.isFinite(Date.parse(updatedAt))) throw new Error(changed);
+  const fields = accountChanges(record(input.fields));
+  const conversation = await permittedConversation(text(input.conversationId, 'conversation', 100, true));
+  const [link, workflow] = await Promise.all([
+    get<ConversationLink>(`front-link:${conversation.id}`), get<LeadWorkflow>(`workflow:${accountId}`),
+  ]);
+  if (!link || link.data.accountId !== accountId || link.accountId !== accountId ||
+      !workflow || workflow.data.accountId !== accountId || workflow.data.disposition === 'BOUND' ||
+      (!admin && workflow.data.salespersonId !== actor)) throw new Error(changed);
+
+  const at = new Date(Math.max(Date.now(), Date.parse(updatedAt) + 1)).toISOString();
+  const writes: Write[] = [
+    check(link), absent(`deleted-account:${accountId}`),
+    update(process.env.ACCOUNT_TABLE!, accountId, updatedAt, { ...fields, updatedAt: at, lastWriteBy: actor }),
+    fields.name ? put(row('WORKFLOW', workflow.id, {
+      ...workflow.data, name: fields.name, updatedAt: at, version: workflow.version + 1,
+    }, { accountId, previous: workflow }), workflow) : check(workflow),
+  ];
+  const changedFields = Object.keys(fields);
+  if (input.contact !== undefined) {
+    writes.push(await childChange('Contact', record(input.contact), accountId, actor, at));
+    changedFields.push('contact');
+  }
+  if (input.carrier !== undefined) {
+    writes.push(await childChange('PriorCarrier', record(input.carrier), accountId, actor, at));
+    changedFields.push('carrier');
+  }
+  if (!changedFields.length) throw new Error('Make a change before saving.');
+  await commit([...writes, audit(accountId, actor, 'Lead updated from Front', { fields: changedFields })]);
+}

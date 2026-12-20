@@ -463,6 +463,17 @@ describe("custom API operations", () => {
     await expect(call("createLead", { salespersonId: "alice" }, admin())).resolves.toBeUndefined();
     await expect(call("setResponsibilities", { accountId: "owned", salespersonId: "alice" }, admin())).resolves.toBeUndefined();
   });
+  it('permits an unlinked Front thread without granting access to another rep’s records', async () => {
+    const context = (conversationId: string) => authorizeCustom(user(), 'communicationRead', { readOperation: 'context', input: { conversationId } });
+    await expect(context('cnv_new')).resolves.toBeUndefined();
+    await expect(context('cnv_b')).rejects.toThrow(AccessDenied);
+    await expect(call('linkConversation', { conversationId: 'cnv_new', accountId: 'a' })).resolves.toBeUndefined();
+    await expect(call('linkConversation', { conversationId: 'cnv_new', accountId: 'b' })).rejects.toThrow(AccessDenied);
+    await expect(call('updateFrontLead', { conversationId: 'cnv_a', accountId: 'a' })).resolves.toBeUndefined();
+    await expect(call('updateFrontLead', { conversationId: 'cnv_b', accountId: 'a' })).rejects.toThrow(AccessDenied);
+    await expect(call('updateFrontLead', { conversationId: 'cnv_new', accountId: 'a' })).rejects.toThrow(AccessDenied);
+    await expect(authorizeCustom(admin(), 'communicationRead', { readOperation: 'updateFrontLead' })).rejects.toThrow(AccessDenied);
+  });
   it("denies former managers account, billing and conversation operations for prior reports", async () => {
     for (const [field, args] of [
       ["startLeadExtraction", { accountId: "a" }],

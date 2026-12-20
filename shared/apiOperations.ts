@@ -100,6 +100,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   relationshipChangeManagement: 'write',
   relationshipSaveAffiliation: 'write',
   createLead: 'write',
+  updateFrontLead: 'write',
   prepareLeadDeletion: 'write',
 } as const;
 export type CommunicationOperationName = keyof typeof COMMUNICATION_OPERATION_MODES;
@@ -195,6 +196,7 @@ export const isCommissionOperationName = (operation: unknown): operation is Comm
 /** Newly integrated workflow operations must retain their read/write boundary
  * even on staging's older dispatcher. Other staging operations keep their existing routing. */
 export const PR229_COMMUNICATION_OPERATIONS = new Set<string>([
+  'createLead', 'updateFrontLead', 'linkConversation', 'context',
   'carrierWork', 'updateCarrierWork', 'accountPermissions', 'accountViews', 'saveAccountViews',
   'documentUploadLink', 'renewDocumentUploadLink', 'leadProgress', 'saveLeadProgress',
 ]);

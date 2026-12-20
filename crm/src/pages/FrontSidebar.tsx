@@ -1,12 +1,14 @@
 import { useEffect, useState, useRef } from "react";
 import Front from "@frontapp/plugin-sdk";
 import LeadWorkflowPanel from "../components/LeadWorkflowPanel";
+import { blankLead, suggestedLead } from '../lib/frontLead';
 import { client, friendlyError } from "../lib/client";
 import { communicationRequest as request } from "../lib/communications";
 import { listAllPages } from "../lib/pagination";
 
 export default function FrontSidebar() {
   const activeId = useRef<string | null>(null);
+  const [seed, setSeed] = useState(blankLead);
   const searchVersion = useRef(0);
   const scope = useRef(0), smsFlight = useRef<object | null>(null), linkFlight = useRef<object | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
@@ -17,7 +19,9 @@ export default function FrontSidebar() {
   const [revision, setRevision] = useState(0), [purpose, setPurpose] = useState("PROSPECT");
   useEffect(() => {
     const subscription = Front.contextUpdates.subscribe(context => {
-      const id = "conversation" in context && context.conversation ? context.conversation.id : null;
+      const conversation = "conversation" in context ? context.conversation : undefined;
+      const id = conversation?.id ?? null;
+      setSeed(conversation ? suggestedLead(conversation) : blankLead);
       if (id === activeId.current) return;
       scope.current++; smsFlight.current = null; linkFlight.current = null; setLinkBusy(false);
       searchVersion.current++; setSearchBusy(false); setSearched(false);
@@ -29,7 +33,7 @@ export default function FrontSidebar() {
   const open = (url: string) => { void Front.openUrl(url); };
   return <main className="front-crm-sidebar">{status && <div className="card front-empty"><h1>Your lead workspace</h1><p>{status}</p><p className="muted small">Contact details, communication history, and the account salesperson will appear here.</p></div>}
     {error && <p role="alert" className="error-text workflow-notice">{friendlyError(error, "Could not complete that action. Please try again.")}</p>}
-    {conversationId && <><LeadWorkflowPanel key={`${conversationId}:${revision}`} conversationId={conversationId} onOpen={open} />
+    {conversationId && <><LeadWorkflowPanel key={`${conversationId}:${revision}`} conversationId={conversationId} onOpen={open} seed={seed} />
       <div key={conversationId} className="front-extra-tools"><details className="front-disclosure"><summary>Send a text <span className="front-summary-hint">From the shared main line</span></summary><p className="muted small">Prepare a draft, then review and send it in Front.</p>
       <form onSubmit={async e => {
         e.preventDefault();

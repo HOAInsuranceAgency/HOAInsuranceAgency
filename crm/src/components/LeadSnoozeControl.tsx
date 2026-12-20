@@ -6,7 +6,8 @@ import { leadSnoozeStatus, validateLeadSnooze, type LeadSnooze } from '../../../
 import './LeadSnoozeControl.css';
 import { useRowInteraction, type InteractionChange } from '../lib/useRefreshOnReturn';
 
-export function LeadSnoozeControl({ accountName, snooze, today, onSaved, onRefresh, onInteractionChange }: {
+export function LeadSnoozeControl({ accountName, snooze, today, onSaved, onRefresh, onInteractionChange, nextAction = false }: {
+  nextAction?: boolean;
   accountName: string;
   snooze: LeadSnooze;
   today: string;
@@ -18,6 +19,7 @@ export function LeadSnoozeControl({ accountName, snooze, today, onSaved, onRefre
   const [editingVersion, setEditingVersion] = useState(snooze.version);
   const [followUpOn, setFollowUpOn] = useState('');
   const [note, setNote] = useState('');
+  const [action, setAction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -32,6 +34,7 @@ export function LeadSnoozeControl({ accountName, snooze, today, onSaved, onRefre
       const fields = validateLeadSnooze(date, nextNote, today);
       const result = await communicationRequest<{ snooze: LeadSnooze }>('saveLeadSnooze', {
         accountId: snooze.accountId, version, ...fields,
+        ...(date && nextAction ? { action: action.trim() } : {}),
       }, true);
       onSaved(result.snooze);
       setEditing(false);
@@ -45,20 +48,28 @@ export function LeadSnoozeControl({ accountName, snooze, today, onSaved, onRefre
 
   return <div className="lead-snooze-control" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     {snooze.followUpOn && <div className="lead-snooze-summary">
-      <span className={`badge ${status === 'DUE' ? 'amber' : 'gray'}`}>{status === 'DUE' ? 'Follow-up due' : 'Snoozed'}</span>
+      {snooze.action && <strong>{snooze.action}</strong>}
+      <span className={`badge ${status === 'DUE' ? 'amber' : 'gray'}`}>
+        {nextAction ? (snooze.followUpOn === today ? 'Due today' : status === 'DUE' ? 'Overdue' : 'Upcoming')
+          : status === 'DUE' ? 'Follow-up due' : 'Snoozed'}
+      </span>
       <time dateTime={snooze.followUpOn}>{fmtDate(snooze.followUpOn)}</time>
       {snooze.note && <p className="small">{snooze.note}</p>}
     </div>}
     {editing ? <form onSubmit={event => { event.preventDefault(); void save(followUpOn, note, editingVersion); }}>
+      {nextAction && <label className="field">Action<input required maxLength={160} disabled={busy} value={action}
+        placeholder="Call the property manager" onChange={event => setAction(event.target.value)} /></label>}
       <label className="field">Follow-up date<input type="date" value={followUpOn} min={addCalendarDays(today, 1)} required disabled={busy} onChange={event => setFollowUpOn(event.target.value)} /></label>
       <label className="field">Follow-up note<textarea value={note} placeholder="Optional — what to follow up on" maxLength={1000} rows={2} disabled={busy} onChange={event => setNote(event.target.value)} /></label>
-      <div className="form-actions"><button className="primary" disabled={busy}>Snooze lead</button><button type="button" className="secondary" disabled={busy} onClick={() => { setEditing(false); setError(''); }}>Cancel</button></div>
+      {nextAction && <p className="muted small">This lead will be snoozed in the CRM until the follow-up date.</p>}
+      <div className="form-actions"><button className="primary" disabled={busy || nextAction && !action.trim()}>{nextAction ? 'Save next action' : 'Snooze lead'}</button><button type="button" className="secondary" disabled={busy} onClick={() => { setEditing(false); setError(''); }}>Cancel</button></div>
     </form> : <div className="lead-snooze-actions">
-      <button className="link" aria-label={snooze.followUpOn ? `Edit follow-up for ${accountName}` : `Snooze ${accountName}`} disabled={busy} onClick={() => {
+      <button className="link" aria-label={nextAction ? undefined : snooze.followUpOn ? `Edit follow-up for ${accountName}` : `Snooze ${accountName}`} disabled={busy} onClick={() => {
+        setAction(snooze.action ?? '');
         setEditingVersion(snooze.version);
         setFollowUpOn(status === 'SNOOZED' ? snooze.followUpOn! : addCalendarDays(today, 1)); setNote(snooze.note); setEditing(true); setError('');
-      }}>{snooze.followUpOn ? 'Reschedule' : 'Snooze'}</button>
-      {snooze.followUpOn && <button className="link" disabled={busy} onClick={() => void save(null, '')}>{status === 'DUE' ? 'Mark followed up' : 'Bring back now'}</button>}
+      }}>{nextAction ? (snooze.followUpOn ? 'Edit next action' : 'Set next action') : snooze.followUpOn ? 'Reschedule' : 'Snooze'}</button>
+      {snooze.followUpOn && <button className="link" disabled={busy} onClick={() => void save(null, '')}>{nextAction ? 'Mark complete' : status === 'DUE' ? 'Mark followed up' : 'Bring back now'}</button>}
     </div>}
     {busy && <p className="muted small" role="status">Saving…</p>}
     {error && <p className="error-text small" role="alert">{error} <button className="link" disabled={busy} onClick={() => { setEditing(false); setError(''); void onRefresh(); }}>Refresh</button></p>}

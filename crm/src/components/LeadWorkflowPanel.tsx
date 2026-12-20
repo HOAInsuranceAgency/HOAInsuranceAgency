@@ -14,6 +14,8 @@ import type { LeadSnooze } from '../../../shared/leadSnooze';
 import { isAuthorizationError } from '../lib/authorizationError';
 import { useIsAdmin } from '../lib/auth';
 import BusinessDraftButton from './BusinessDraftButton';
+import FrontLeadEditor from './FrontLeadEditor';
+import type { LeadDraft } from '../lib/frontLead';
 
 const EMPTY: WorkflowContext = { workflow: null, tasks: [], communications: [], team: [], issues: [] };
 export function ResponsibilitySelect({ label, value, team, onChange, disabled = false }: {
@@ -26,10 +28,13 @@ export function ResponsibilitySelect({ label, value, team, onChange, disabled = 
     {eligible.map(t => <option key={t.userId} value={t.userId}>{t.name}</option>)}
   </select></label>;
 }
-export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }: { accountId?: string; conversationId?: string; onOpen?: (url: string) => void }) {
+export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, seed }: {
+  accountId?: string; conversationId?: string; onOpen?: (url: string) => void; seed?: LeadDraft;
+}) {
   const isAdmin = useIsAdmin();
   const compact = !!onOpen;
   const [editingTeam, setEditingTeam] = useState(false);
+  const [editingLead, setEditingLead] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const mutationBusy = useRef(false), olderBusy = useRef(false), mounted = useRef(true);
@@ -61,16 +66,16 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
     if (resource.data !== EMPTY || !resource.error) return;
     directory.current = undefined;
     setNote(''); setPublish(false); setNotice(''); setError('');
-    setSavedSnooze(undefined); setEditingTeam(false); setSalesperson('');
+    setSavedSnooze(undefined); setEditingTeam(false); setSalesperson(''); setEditingLead(false);
     noteId.current = crypto.randomUUID();
   }, [resource.data, resource.error]);
   useEffect(() => {
-    if (!compact || busy || editingTeam || note.trim() || resource.loading || snoozeInteracting || loadingOlder) return;
+    if (!compact || busy || editingLead || editingTeam || note.trim() || resource.loading || snoozeInteracting || loadingOlder) return;
     const refresh = () => { if (document.visibilityState === "visible") { omitRosterNextRead.current = true; void resource.refetch(); } };
     const timer = window.setInterval(refresh, 15_000);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [compact, busy, editingTeam, note, resource.loading, resource.refetch, snoozeInteracting, loadingOlder]);
+  }, [compact, busy, editingLead, editingTeam, note, resource.loading, resource.refetch, snoozeInteracting, loadingOlder]);
   useEffect(() => { if (!editingTeam) setSalesperson(workflow?.salespersonId ?? ""); }, [workflow?.salespersonId, editingTeam]);
   useEffect(() => { if (!isAdmin) { setEditingTeam(false); setSalesperson(workflow?.salespersonId ?? ""); } }, [isAdmin, workflow?.salespersonId]);
   // The parent keys the panel by conversation/account, so unsaved edits never
@@ -91,14 +96,29 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
   function open(url: string) { if (onOpen) onOpen(url); else window.open(url, "_blank", "noopener,noreferrer"); }
   const fetchedSnooze = resource.data.snooze;
   const snooze = fetchedSnooze && savedSnooze?.accountId === fetchedSnooze.accountId && savedSnooze.version > fetchedSnooze.version ? savedSnooze : fetchedSnooze;
-  const followUp = snooze && <section className="activity-follow-up" aria-label="Lead follow-up"><h3>Follow-up</h3>
-    <LeadSnoozeControl onInteractionChange={onSnoozeInteractionChange} accountName={workflow?.name ?? 'this lead'} snooze={snooze} today={today} onRefresh={resource.refetch} onSaved={saved => {
+  const sidebar = !!(compact && conversationId && seed);
+  const followUp = snooze && <section className={sidebar ? `activity-follow-up front-next-action${snooze.followUpOn && snooze.followUpOn <= today ? ' is-due' : ''}` : 'activity-follow-up'} aria-label={sidebar ? 'Next action' : 'Lead follow-up'}><h3>{sidebar ? 'Next action' : 'Follow-up'}</h3>
+    <LeadSnoozeControl nextAction={sidebar} key={snooze.accountId} onInteractionChange={onSnoozeInteractionChange} accountName={workflow?.name ?? 'this lead'} snooze={snooze} today={today} onRefresh={resource.refetch} onSaved={saved => {
       setSavedSnooze(current => current && current.version >= saved.version ? current : saved);
       setNotice(saved.followUpOn ? 'Follow-up saved. This lead will return to Active on that date.' : 'Follow-up cleared. This lead is in Active.');
     }} />
   </section>;
-  if (resource.loading && !workflow) return <div className="card" role="status" aria-busy="true">Loading account communications…</div>;
+  if (resource.loading && !workflow && !editingLead) return <div className="card" role="status" aria-busy="true">Loading account communications…</div>;
   if (resource.error && !workflow) return <div className="card"><p className="error-text" role="alert">{resource.error}</p><button className="secondary" onClick={() => void resource.refetch()}>Retry</button></div>;
+  if (sidebar && editingLead && seed && conversationId) {
+    const self = team.find(t => t.userId === resource.data.actorId && isAssignableSalesperson(t));
+    return <div className="card"><FrontLeadEditor key={workflow?.accountId ?? 'new'} seed={seed}
+      conversationId={resource.data.frontContext?.conversationId ?? conversationId}
+      accountId={workflow?.accountId} salespersonId={self?.userId}
+      onDenied={resource.invalidate} onCancel={() => setEditingLead(false)} onSaved={message => {
+        setEditingLead(false); setNotice(message); void resource.refetch();
+      }} /></div>;
+  }
+  if (sidebar && !workflow && !resource.data.frontContext) return <div className="card">
+    <h2>New conversation</h2>
+    <p className="small">Create a lead or use Find or link a lead below to connect an existing account.</p>
+    <button type="button" className="primary" onClick={() => setEditingLead(true)}>Create lead</button>
+  </div>;
   if (!workflow) return <div className="card"><h2>Account communications</h2><p>{accountId ? "Set up the account salesperson and linked communications." : "Link this conversation to its CRM account to see its salesperson and communication history."}</p>
     {accountId && <button className="primary" disabled={busy} onClick={() => void run("initializeLead", { accountId })}>Set up account communications</button>}{error && <p role="alert">{error}</p>}{followUp}</div>;
   const clientWork = workflow.disposition === "BOUND";
@@ -167,7 +187,11 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
     </section>;
   return <section className={`card lead-workflow${compact ? "" : " activity-workspace"}`} aria-label="Account communications">
     <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" /><button className="secondary" disabled={resource.loading} onClick={() => void resource.refetch()}>{resource.loading ? "Refreshing…" : "Refresh"}</button></div>
+    {sidebar && followUp}
     {onOpen && <CommunicationAccountSummary accountId={workflow.accountId} open={open} />}
+    {sidebar && !clientWork && snooze && <button type="button" className="secondary front-edit-lead"
+      disabled={busy || resource.loading || editingTeam || snoozeInteracting || !!note.trim() || loadingOlder}
+      onClick={() => { setNotice(''); setEditingLead(true); }}>Edit lead details</button>}
     {notice && <p className="workflow-notice" role="status">{notice}</p>}
     {resource.error && <p className="error-text workflow-notice" role="alert">{resource.error} <button className="link" onClick={() => void resource.refetch()}>Retry refresh</button></p>}
     {error && <p className="error-text workflow-notice" role="alert">{error}</p>}
@@ -175,7 +199,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen }:
     {issues.length > 0 && <details open className="front-disclosure activity-attention"><summary>Needs attention <span className="front-count">{issues.length}</span></summary>{issues.map(i => <div key={i.id}><p className="error-text small">{i.message}</p></div>)}</details>}
     {compact ? <>
       {owner}
-      {followUp}
+      {!sidebar && followUp}
       <details className="front-disclosure"><summary>Recent activity <span className="front-count">{communications.length}{resource.data.communicationNextToken ? "+" : ""}</span></summary>{history}</details>
       <details className="front-disclosure"><summary>Add a note <span className="front-summary-hint">Internal to your team</span></summary>{noteEditor}</details>
       <details className="front-disclosure"><summary>Conversation tools <span className="front-summary-hint">Routing and linked activity</span></summary>{conversationTools}</details>

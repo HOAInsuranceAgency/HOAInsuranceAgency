@@ -53,12 +53,18 @@ export async function saveLeadSnooze(
   if (values.followUpOn === null && leadProgressRequiresFollowUp(workflow?.data.leadProgress))
     throw new Error("Choose another lead status before clearing its required follow-up date.");
   if (deleted) throw new Error("This lead is being deleted.");
+  if (input.action !== undefined && (typeof input.action !== 'string' || !input.action.trim() || input.action.trim().length > 160))
+    throw new Error('Enter a next action of up to 160 characters.');
+  // Date changes from the lead list must retain a sidebar action. Completing
+  // the follow-up clears the action and its note together.
+  const action = values.followUpOn ? (typeof input.action === 'string' ? input.action.trim() : old?.data.action) : undefined;
   const next = row<LeadSnooze>(
     "LEAD_SNOOZE",
     `lead-snooze:${accountId}`,
     {
       accountId,
       ...values,
+      ...(action ? { action } : {}),
       version: (old?.version ?? 0) + 1,
       updatedAt: at,
       updatedBy: actor,
@@ -85,7 +91,7 @@ export async function saveLeadSnooze(
         values.followUpOn
           ? "Lead snoozed until follow-up"
           : "Lead follow-up cleared",
-        values,
+        action ? { ...values, action } : values,
       ),
     ]);
   } catch (error) {
