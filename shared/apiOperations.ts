@@ -46,6 +46,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   context: 'read',
   activity: 'read',
   accountSummary: 'read',
+  frontHandoffQueue: 'read',
   searchAccounts: 'read',
   work: 'read',
   businessDeliveryContext: 'read',
@@ -101,6 +102,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   relationshipSaveAffiliation: 'write',
   createLead: 'write',
   updateFrontLead: 'write',
+  frontHandoff: 'write',
   prepareLeadDeletion: 'write',
 } as const;
 export type CommunicationOperationName = keyof typeof COMMUNICATION_OPERATION_MODES;
@@ -197,6 +199,7 @@ export const isCommissionOperationName = (operation: unknown): operation is Comm
  * even on staging's older dispatcher. Other staging operations keep their existing routing. */
 export const PR229_COMMUNICATION_OPERATIONS = new Set<string>([
   'createLead', 'updateFrontLead', 'linkConversation', 'context',
+  'frontHandoff', 'frontHandoffQueue',
   'carrierWork', 'updateCarrierWork', 'accountPermissions', 'accountViews', 'saveAccountViews',
   'documentUploadLink', 'renewDocumentUploadLink', 'leadProgress', 'saveLeadProgress',
 ]);

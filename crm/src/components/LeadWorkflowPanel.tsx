@@ -28,13 +28,16 @@ export function ResponsibilitySelect({ label, value, team, onChange, disabled = 
     {eligible.map(t => <option key={t.userId} value={t.userId}>{t.name}</option>)}
   </select></label>;
 }
-export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, seed }: {
+export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, seed, onReplyDraft }: {
   accountId?: string; conversationId?: string; onOpen?: (url: string) => void; seed?: LeadDraft;
+  onReplyDraft?: (messageId: string, body: string) => Promise<void>;
 }) {
   const isAdmin = useIsAdmin();
   const compact = !!onOpen;
   const [editingTeam, setEditingTeam] = useState(false);
   const [editingLead, setEditingLead] = useState(false);
+  const [salesInteracting, setSalesInteracting] = useState(false);
+  const [summaryRevision, setSummaryRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const mutationBusy = useRef(false), olderBusy = useRef(false), mounted = useRef(true);
@@ -70,12 +73,12 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     noteId.current = crypto.randomUUID();
   }, [resource.data, resource.error]);
   useEffect(() => {
-    if (!compact || busy || editingLead || editingTeam || note.trim() || resource.loading || snoozeInteracting || loadingOlder) return;
+    if (!compact || busy || editingLead || salesInteracting || editingTeam || note.trim() || resource.loading || snoozeInteracting || loadingOlder) return;
     const refresh = () => { if (document.visibilityState === "visible") { omitRosterNextRead.current = true; void resource.refetch(); } };
     const timer = window.setInterval(refresh, 15_000);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [compact, busy, editingLead, editingTeam, note, resource.loading, resource.refetch, snoozeInteracting, loadingOlder]);
+  }, [compact, busy, editingLead, salesInteracting, editingTeam, note, resource.loading, resource.refetch, snoozeInteracting, loadingOlder]);
   useEffect(() => { if (!editingTeam) setSalesperson(workflow?.salespersonId ?? ""); }, [workflow?.salespersonId, editingTeam]);
   useEffect(() => { if (!isAdmin) { setEditingTeam(false); setSalesperson(workflow?.salespersonId ?? ""); } }, [isAdmin, workflow?.salespersonId]);
   // The parent keys the panel by conversation/account, so unsaved edits never
@@ -186,12 +189,20 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
       {resource.data.frontContext && <p className="muted small front-handler">In Front: {team.find(t => t.frontId === resource.data.frontContext?.assigneeId)?.name ?? (resource.data.frontContext.assigneeId ? "Unmapped teammate" : "Unassigned")}<span>{resource.data.frontContext.routing === "MANUAL" ? "Manually assigned" : "Follows the account salesperson"}</span></p>}
     </section>;
   return <section className={`card lead-workflow${compact ? "" : " activity-workspace"}`} aria-label="Account communications">
-    <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" /><button className="secondary" disabled={resource.loading} onClick={() => void resource.refetch()}>{resource.loading ? "Refreshing…" : "Refresh"}</button></div>
+    <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" /><button className="secondary" disabled={resource.loading || salesInteracting} onClick={() => {
+      setSummaryRevision(n => n + 1); void resource.refetch();
+    }}>{resource.loading ? "Refreshing…" : "Refresh"}</button></div>
     {sidebar && followUp}
-    {onOpen && <CommunicationAccountSummary accountId={workflow.accountId} open={open} />}
-    {sidebar && !clientWork && snooze && <button type="button" className="secondary front-edit-lead"
-      disabled={busy || resource.loading || editingTeam || snoozeInteracting || !!note.trim() || loadingOlder}
-      onClick={() => { setNotice(''); setEditingLead(true); }}>Edit lead details</button>}
+    {onOpen && <CommunicationAccountSummary accountId={workflow.accountId} open={open}
+      sales={sidebar && !clientWork && snooze && seed && conversationId && onReplyDraft ? {
+        onReplyDraft,
+        workflow, context: { ...resource.data, snooze }, seed, conversationId: resource.data.frontContext?.conversationId ?? conversationId,
+        onInteraction: setSalesInteracting, onDenied: resource.invalidate, refreshKey: summaryRevision, refreshContext: resource.refetch,
+      } : undefined}>
+      {sidebar && !clientWork && snooze && <button type="button" className="secondary front-edit-lead"
+        disabled={busy || resource.loading || editingTeam || salesInteracting || snoozeInteracting || !!note.trim() || loadingOlder}
+        onClick={() => { setNotice(''); setEditingLead(true); }}>Edit lead details</button>}
+    </CommunicationAccountSummary>}
     {notice && <p className="workflow-notice" role="status">{notice}</p>}
     {resource.error && <p className="error-text workflow-notice" role="alert">{resource.error} <button className="link" onClick={() => void resource.refetch()}>Retry refresh</button></p>}
     {error && <p className="error-text workflow-notice" role="alert">{error}</p>}

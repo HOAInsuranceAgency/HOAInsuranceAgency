@@ -260,6 +260,78 @@ describe('Front sidebar leads', () => {
     expect(h.transactions).toHaveLength(count);
     expect(h.records.get('Account:a1')!.unitCount).toBe(12);
   });
+  it('adds an approved email contact alongside the primary and rejects duplicate and stale updates', async () => {
+    await editable();
+    const changes = { accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW, fields: { currentPolicyExpiration: '2027-10-31' },
+      contact: { addContact: true, name: 'Alex Rivera', email: 'alex@example.test' } };
+    expect((await run('updateFrontLead', changes)).ok).toBe(true);
+    expect(h.records.get('Contact:c1')).toMatchObject({ name: 'Pat', isPrimary: true });
+    expect([...h.records.entries()].filter(([key]) => key.startsWith('Contact:')).map(([,v]) => v))
+      .toContainEqual(expect.objectContaining({ name: 'Alex Rivera', isPrimary: false }));
+    expect((await run('updateFrontLead', changes)).ok).toBe(false);
+    const updatedAt = h.records.get('Account:a1')!.updatedAt;
+    expect(await run('updateFrontLead', { ...changes, updatedAt, fields: { unitCount: 27 },
+      contact: { ...changes.contact, email: 'ALEX@example.test' } })).toMatchObject({ ok: false, error: expect.stringMatching(/already/) });
+    expect(h.records.get('Account:a1')!.unitCount).toBe(12);
+  });
+  const transfer = { accountId: 'a1', conversationId: 'cnv_a', version: 1, handoffVersion: 0,
+    decision: 'REQUEST', details: { to: 'sally', summary: 'Renewal soon', outstanding: 'Loss runs', nextAction: 'Call Pat' } };
+  async function access(operation: string, input: unknown, admin = true, read = false) {
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    return handler({ arguments: read ? { readOperation: operation, input } : { operation, input },
+      identity: { sub: admin ? 'admin' : 'brian', groups: [admin ? 'ADMIN' : 'PRODUCER'] } as never });
+  }
+  it('summarizes only this account’s documents and reports incomplete pages', async () => {
+    await editable();
+    h.records.set('Document:d', { id: 'd', entityId: 'a1', entityType: 'ACCOUNT', name: 'Claims.pdf', category: 'LOSS_RUNS' });
+    h.records.set('Document:e', { id: 'e', entityId: 'a2', entityType: 'ACCOUNT', name: 'Other.pdf', category: 'LOSS_RUNS' });
+    h.records.get('Account:a1')!.quotes = async () => ({ data: [], nextToken: 'more' });
+    expect(await access('accountSummary', { accountId: 'a1' }, false, true)).toMatchObject({ ok: true, summary: {
+      address: '10 Willow Ave', unitCount: 12, updatedAt: NOW, moreQuotes: true, moreDocuments: false,
+      documents: [{ name: 'Claims.pdf', category: 'LOSS_RUNS' }],
+    } });
+  });
+  it('requires admin approval, keeps the original briefing, and transfers ownership with a single internal note', async () => {
+    await editable();
+    expect(await run('frontHandoff', transfer)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+    expect(record('front-handoff:a1').data).toMatchObject({ status: 'PENDING', requestedBy: 'brian', ...transfer.details });
+    expect(await access('frontHandoffQueue', {}, false, true)).toMatchObject({ ok: false });
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ ok: true, items: [{ accountId: 'a1', conversationId: 'cnv_a' }] });
+    expect(await access('context', { conversationId: 'cnv_a' }, true, true)).toMatchObject({ frontHandoff: { status: 'PENDING' } });
+    const approval = { ...transfer, handoffVersion: 1, decision: 'APPROVE', details: { ...transfer.details, to: 'tampered' } };
+    expect((await run('frontHandoff', approval)).ok).toBe(false);
+    expect((await run('frontHandoff', { ...transfer, decision: 'TRANSFER' })).ok).toBe(false);
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('sally');
+    expect(record('front-handoff:a1').data).toMatchObject({ status: 'COMPLETED', to: 'sally', nextAction: 'Call Pat' });
+    expect(entries('COMMUNICATION').filter(r => r.data.text.includes('Handoff completed'))).toHaveLength(1);
+    expect(entries('OPERATION').filter(r => r.data.type !== 'ASSIGN')).toHaveLength(0);
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ items: [] });
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: false });
+  });
+  it('blocks wrong threads, ineligible recipients, stale requests and partial transfers', async () => {
+    await editable();
+    expect((await run('frontHandoff', { ...transfer, conversationId: 'cnv_x' })).ok).toBe(false);
+    expect((await run('frontHandoff', transfer, 'unassigned')).ok).toBe(false);
+    expect((await run('frontHandoff', { ...transfer, details: { ...transfer.details, nextAction: ' ' } })).ok).toBe(false);
+    h.nonProducers.add('sally');
+    expect((await run('frontHandoff', transfer)).ok).toBe(false);
+    h.nonProducers.clear();
+    h.beforeWrite = () => { record('front-link:cnv_a').version++; };
+    expect(await access('frontHandoff', { ...transfer, decision: 'TRANSFER' })).toMatchObject({ ok: false });
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+    expect(entries('COMMUNICATION')).toHaveLength(0);
+    expect((await run('frontHandoff', transfer)).ok).toBe(true);
+    expect((await run('frontHandoff', transfer)).ok).toBe(false);
+    const approval = { ...transfer, handoffVersion: 1, decision: 'APPROVE' };
+    h.disabledUsers.add('sally');
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: false });
+    expect(record('front-handoff:a1').data.status).toBe('PENDING');
+    expect((await run('frontHandoff', { ...approval, decision: 'CANCEL' })).ok).toBe(true);
+    expect(record('front-handoff:a1').data.status).toBe('CANCELLED');
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+  });
   it('preserves next actions across CRM rescheduling and clears them on completion', async () => {
     await editable();
     const { saveLeadSnooze } = await import('../../amplify/functions/communications/snooze');

@@ -15,6 +15,8 @@ export interface TeamEligibility {
   userId: string; name: string; email: string; enabled: boolean;
   /** Response-only hint; never used as an authorization source. */
   canAccessAccount?: boolean;
+  /** Display-only. Requesting a handoff grants no account access. */
+  handoffEligible?: boolean;
   /** Response-only display hint from the eligibility snapshot. Assignment and
    * delivery always validate current Cognito membership and access separately. */
   available?: boolean;
@@ -91,6 +93,7 @@ export interface IntegrationConfig {
   activatedAt?: string; version: number;
 }
 export interface WorkflowContext {
+  frontHandoff?: import('./frontLead').FrontHandoff;
   snooze?: import('./leadSnooze').LeadSnooze;
   actorId?: string;
   /** Positive confirmation that automatic tracking is active and recently healthy. */

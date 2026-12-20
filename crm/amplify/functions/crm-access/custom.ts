@@ -59,7 +59,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     if (field !== 'communicationRead') throw new AccessDenied();
     await access.requireAccount(id(input.accountId)); return;
   }
-  if (adminCommunication.has(op)) throw new AccessDenied();
+  if (adminCommunication.has(op) || op === 'frontHandoffQueue') throw new AccessDenied();
   if (field === "communicationRead" && DIRECTORY_READS.has(op)) return;
   // Relationship handlers authorize again and bind mutations to current assignment.
   if (field === "communicationRead" && op === "relationshipContext") { await access.requireAccount(id(input.accountId)); return; }
@@ -131,7 +131,8 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     return;
   }
   let accountId = id(input.accountId);
-  if (op === 'updateFrontLead') {
+  if (op === 'updateFrontLead' || op === 'frontHandoff') {
+    if (op === 'frontHandoff' && !['REQUEST', 'CANCEL'].includes(id(input.decision))) throw new AccessDenied();
     await access.requireAccount(accountId);
     await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
     return;
@@ -212,6 +213,7 @@ export async function filterCustom(access: AccountAccess, field: string, args: R
     const team = await Promise.all((Array.isArray(result.team) ? result.team : []).map(async value => {
       const member = object(value), userId = id(member.userId);
       return { ...member, salesperson: member.salesperson === true && allowed.has(userId),
+        ...(accountId && result.frontContext ? { handoffEligible: member.salesperson === true && member.enabled === true && member.available === true } : {}),
         ...(accountId ? { canAccessAccount: await new AccountAccess({ sub: userId }, (model, key) => access.get(model, key)).canAccount(accountId) } : {}) };
     }));
     return { ...result, actorId: access.actor, team };

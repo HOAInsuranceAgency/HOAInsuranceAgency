@@ -26,6 +26,33 @@ export interface FrontLeadUpdate {
     unitCount: number | null;
     currentPolicyExpiration: string | null;
   }>;
-  contact?: SelectedRow & FrontContact;
+  contact?: SelectedRow & FrontContact & { addContact?: boolean };
   carrier?: SelectedRow & { carrierName: string };
 }
+
+export interface HandoffDetails {
+  to: string;
+  summary: string;
+  outstanding: string;
+  nextAction: string;
+}
+
+export interface FrontHandoff extends HandoffDetails {
+  accountId: string;
+  conversationId: string;
+  from: string;
+  requestedBy: string;
+  status: 'PENDING' | 'COMPLETED' | 'CANCELLED' | 'DECLINED';
+  at: string;
+  version: number;
+}
+
+export type FrontHandoffInput = {
+  accountId: string;
+  conversationId: string;
+  version: number;
+  handoffVersion: number;
+} & ({ decision: 'REQUEST' | 'TRANSFER'; details: HandoffDetails } |
+     { decision: 'APPROVE' | 'CANCEL' | 'DECLINE' });
+
+export type HandoffQueueItem = Pick<FrontHandoff, 'accountId' | 'conversationId' | 'at'> & { name: string };

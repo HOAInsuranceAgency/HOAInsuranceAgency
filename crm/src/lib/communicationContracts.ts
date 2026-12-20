@@ -31,10 +31,12 @@ export interface CommunicationSettingsSnapshot {
   health?: { at?: string; lagging?: boolean };
 }
 export interface AccountCommunicationSummary {
+  updatedAt?: string; type?: string; address?: string; city?: string; state?: string; zip?: string; unitCount?: number;
+  moreDocuments?: boolean; moreContacts?: boolean; moreQuotes?: boolean;
   name: string; source?: string; leadSource?: string; notes?: string; currentPolicyExpiration?: string; url: string; more: boolean;
   contacts: { id: string; name?: string; email?: string; phone?: string }[];
   quotes: { id: string; status: string; lines?: string[] }[];
-  documents: { id: string; name: string; status?: string }[];
+  documents: { id: string; name: string; status?: string; category?: string }[];
 }
 export interface CommercialEntry {
   accountId: string; plan: CommercialPlan; salespersonId?: string; snooze?: LeadSnooze;
@@ -97,6 +99,7 @@ export interface CommunicationReadContracts {
   context: Operation<{ accountId?: string; conversationId?: string; nextToken?: string }, WorkflowContext>;
   activity: Operation<{ id: string; accountId?: string }, { communication: Communication | null }>;
   accountSummary: Operation<{ accountId: string }, { summary: AccountCommunicationSummary }>;
+  frontHandoffQueue: Operation<{ nextToken?: string }, ApiPage<import('../../../shared/frontLead').HandoffQueueItem>>;
   searchAccounts: Operation<{ query: string; nextToken?: string }, ApiPage<{ id: string; name: string }>>;
   work: Operation<{ kind: WorkKind; view?: string; mine?: boolean; nextToken?: string }, WorkPage>;
   businessDeliveryContext: Operation<{ accountId: string }, { context: BusinessDeliveryContext }>;
@@ -170,6 +173,7 @@ export interface CommunicationWriteContracts {
   relationshipSaveAffiliation: Operation<{ id?: string; revision: number; personId: string; organizationId: string; title: string; validFrom: string | null; validUntil: string | null; requestId: string }, ApiAccepted>;
   createLead: Operation<{ requestId: string; salespersonId?: string; fields: NewLeadFields; front?: import('../../../shared/frontLead').FrontLeadCreation }, { id: string }>;
   updateFrontLead: Operation<import('../../../shared/frontLead').FrontLeadUpdate, ApiAccepted>;
+  frontHandoff: Operation<import('../../../shared/frontLead').FrontHandoffInput, ApiAccepted>;
   prepareLeadDeletion: Operation<{ accountId: string; name: string }, ApiAccepted>;
 }
 export type CommunicationReadOperation = CommunicationReadOperationName;

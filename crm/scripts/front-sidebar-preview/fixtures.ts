@@ -3,11 +3,11 @@ import { type LeadWorkflow, type TeamEligibility, type WorkflowContext } from '.
 export type { WorkflowContext, TeamEligibility, Communication } from '../../../shared/leadWorkflow';
 const params = new URLSearchParams(location.search);
 export const role = params.get('role') || 'sales';
-export const scenario = params.get('scenario') || 'new';
+export const scenario = params.get('scenario') || 'lead';
 export const previewNow = '2026-09-14T13:00:00.000Z';
 export const team: TeamEligibility[] = [
-  ['sales','Avery Brooks',true], ['owner','Jordan Ellis',false], ['specialist','Sam Patel',false],
-].map(([userId,name,salesperson]) => ({ userId: String(userId), name: String(name), email: `${userId}@example.test`, frontId: `tea_${userId}`, enabled: true, salesperson: !!salesperson, available: true }));
+  ['sales','Avery Brooks',true], ['owner','Jordan Ellis',false], ['specialist','Sam Patel',true],
+].map(([userId,name,salesperson]) => ({ userId: String(userId), name: String(name), email: `${userId}@example.test`, frontId: `tea_${userId}`, enabled: true, salesperson: !!salesperson, handoffEligible: !!salesperson, available: true }));
 const bound = ['renewal','service'].includes(scenario);
 const wf: LeadWorkflow = { accountId:'example', name:'Willow Court Condominium', salespersonId:'sales',disposition:bound?'BOUND':'ACTIVE',conversationId:'cnv_example',version:1,updatedAt:previewNow };
 const carrier = scenario === 'carrier';
@@ -27,6 +27,18 @@ if (scenario === 'new') {
     text: 'Could we get a quote for Maple Grove HOA? Please call me to discuss the renewal.',
   });
 }
+if (['lead','handoff','quote'].includes(scenario)) {
+  wf.leadProgress = scenario === 'quote' ? 'QUOTED' : 'CONTACTED';
+  context.communications[0].text = 'Our policy expires on January 15, 2028. We have 24 units. New contact: Riley Chen <riley@example.test>. Could you send the list of documents you need?';
+  context.communications.push({ ...context.communications[0], id: 'sent_example', providerId: 'msg_sent',
+    direction: 'OUTBOUND', status: 'SENT', from: 'sales@example.test', to: [recipient.handle],
+    text: 'Could you confirm the unit count and current policy expiration?', at: '2026-09-09T12:00:00.000Z' });
+}
+if (scenario === 'handoff') context.frontHandoff = {
+  accountId: 'example', conversationId: 'cnv_example', from: 'sales', requestedBy: 'sales', to: 'specialist',
+  summary: 'Jane is reviewing the renewal with the board.', outstanding: 'Loss runs and the application',
+  nextAction: 'Call Jane before the board meeting.', status: 'PENDING', version: 1, at: previewNow,
+};
 function notice(message:string) { window.dispatchEvent(new CustomEvent('preview-action',{detail:message})); }
 export async function communicationRequest<T=Record<string,unknown>>(op:string,input?:Record<string,unknown>,_write?:boolean):Promise<T> {
   let result:unknown={notice:'Preview only. No real records changed.'};
@@ -43,7 +55,12 @@ export async function communicationRequest<T=Record<string,unknown>>(op:string,i
   } else if (op === 'updateFrontLead' && input) {
     Object.assign(account, input.fields);
     wf.name = String(account.name);
-    if (input.contact) contacts = [{ ...record, id: 'contact', isPrimary: true, name: '', email: '', phone: '', ...input.contact as object }];
+    if (input.contact) {
+      const item = input.contact as { id?: string; name: string; email?: string; phone?: string };
+      const contact = { ...record, id: item.id ?? crypto.randomUUID(), isPrimary: !contacts.length,
+        name: item.name, email: item.email ?? '', phone: item.phone ?? '' };
+      contacts = item.id ? contacts.map(c => c.id === item.id ? { ...contact, isPrimary: c.isPrimary } : c) : [...contacts, contact];
+    }
     if (input.carrier) {
       const item = input.carrier as { id?: string; carrierName: string };
       coverage = item.id ? coverage.map(c => c.id === item.id ? { ...c, ...item } : c)
@@ -54,8 +71,26 @@ export async function communicationRequest<T=Record<string,unknown>>(op:string,i
       action: input.action as string | undefined, note: String(input.note) };
     result = { snooze: context.snooze };
   }
+  else if (op === 'frontHandoffQueue') result = { items: context.frontHandoff?.status === 'PENDING'
+    ? [{ ...context.frontHandoff, name: wf.name }] : [] };
+  else if (op === 'frontHandoff' && input) {
+    const request = input as import('../../../shared/frontLead').FrontHandoffInput;
+    const details = 'details' in request ? request.details : context.frontHandoff!;
+    const status = request.decision === 'REQUEST' ? 'PENDING' : request.decision === 'CANCEL' ? 'CANCELLED'
+      : request.decision === 'DECLINE' ? 'DECLINED' : 'COMPLETED';
+    context.frontHandoff = { ...details, accountId: 'example', conversationId: 'cnv_example', from: wf.salespersonId!,
+      requestedBy: role, status, at: previewNow, version: request.handoffVersion + 1 };
+    if (status === 'COMPLETED') {
+      wf.salespersonId = details.to;
+      wf.version++;
+      context.frontContext!.assigneeId = team.find(m => m.userId === details.to)?.frontId;
+    }
+    result = { notice: status === 'PENDING' ? 'Handoff requested.' : 'Handoff ' + status.toLowerCase() + '.' };
+  }
   else if(op==='team') result={team};
-  else if(op==='accountSummary') result={summary:{...account,source:'Organic Website',contacts,notes:scenario === 'new' ? undefined : 'Property manager prefers afternoon calls.',quotes:scenario==='quote'?[{id:'quote_example',status:'QUOTED',lines:['Property']}]:[],documents:[],url:'https://example.test/accounts/example',more:false}};
+  else if(op==='accountSummary') result={summary:{...account,source:'Organic Website',contacts,notes:scenario === 'new' ? undefined : 'Property manager prefers afternoon calls.',quotes:scenario==='quote'?[{id:'quote_example',status:'QUOTED',lines:['Property']}]:[],
+    documents: scenario === 'new' ? [] : [{ id: 'prior', name: 'Willow policy.pdf', category: 'PRIOR_POLICY' },
+      { id: 'values', name: 'Building schedule.xlsx', category: 'STATEMENT_OF_VALUES' }],url:'https://example.test/accounts/example',more:false}};
   else if(op==='work') result={items:[]};
   else if(op==='smsComposer') result={channelId:'cha_preview',sender:'+15085550123'};
   else if(op==='prepareBusinessDraft') result={draft:{channelId:'cha_preview',originalMessageId:'msg_example',recipient:recipient.handle,subject:context.communications[0].subject,body:'Fictional test draft',attachments:[]}};

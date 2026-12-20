@@ -11,6 +11,7 @@ import { accountPropertyType, normalizePropertyType } from "../../../../shared/p
 import { restartHistory, type HistoryJob } from "./history";
 import { conversationLinkWrites } from "./conversationLink";
 import { frontCreation, updateFrontLead } from "./frontLead";
+import { frontHandoff, frontHandoffQueue, readFrontHandoff } from "./frontHandoff";
 import { reviewOperation, recordCallOutcome, linkActivity } from "./review";
 import { archiveAllowed } from "./cleanup";
 import { randomUUID } from "node:crypto";
@@ -136,13 +137,23 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         }
         return { ok: true, items };
       }
+      if (op === "frontHandoffQueue") {
+        requireAdmin();
+        return { ok: true, ...await frontHandoffQueue(text(input, 'nextToken', 4000) || undefined) };
+      }
       if (op === "accountSummary") {
         const id = text(input, "accountId"), client = await dataClient(), account = await client.models.Account.get({ id });
         if (account.errors?.length || !account.data) throw new Error("Could not load this account");
         const [contacts, quotes, documents] = await Promise.all([account.data.contacts({ limit: 25 }), account.data.quotes({ limit: 25 }), client.models.Document.listDocumentByEntityId({ entityId: id }, { limit: 25 })]);
         if (contacts.errors?.length || quotes.errors?.length || documents.errors?.length) throw new Error("Could not load account context");
         return { ok: true, summary: { name: account.data.name, source: account.data.source, leadSource: account.data.leadSource, notes: account.data.notes, currentPolicyExpiration: account.data.currentPolicyExpiration,
-          contacts: currentContacts(contacts.data).map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })), quotes: quotes.data.map(q => ({ id: q.id, status: q.status, lines: q.lines })), documents: documents.data.map(d => ({ id: d.id, name: d.name, status: d.ocrStatus })),
+          type: account.data.type, updatedAt: account.data.updatedAt, address: account.data.address,
+          city: account.data.city, state: account.data.state, zip: account.data.zip, unitCount: account.data.unitCount,
+          moreDocuments: !!documents.nextToken, moreQuotes: !!quotes.nextToken, moreContacts: !!contacts.nextToken,
+          contacts: currentContacts(contacts.data).map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })),
+          quotes: quotes.data.map(q => ({ id: q.id, status: q.status, lines: q.lines })),
+          documents: documents.data.filter(d => d.entityType === 'ACCOUNT' && d.entityId === id)
+            .map(d => ({ id: d.id, name: d.name, status: d.ocrStatus, category: d.category })),
           more: !!(contacts.nextToken || quotes.nextToken || documents.nextToken), url: `${process.env.CRM_BASE_URL}/accounts/${id}` } };
       }
       if (op === "activity") { const r = await get<Communication>(text(input, "id")); if (!r || r.kind !== "COMMUNICATION") throw new Error("Communication not found"); return { ok: true, communication: safeCommunication({ ...r.data, version: r.version }) }; }
@@ -178,11 +189,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         const conversationId = text(input, "conversationId");
         if (conversationId) { const conversation = await permittedConversation(conversationId); const link = await get<ConversationLink>(`front-link:${conversation.id}`); accountId = link?.data.accountId ?? ""; frontContext = { conversationId: conversation.id, assigneeId: conversation.assignee?.id, routing: link?.data.routing, purpose: link?.data.purpose, context: link?.data.context, policyId: link?.data.policyId }; }
         if (!accountId) return { ok: true, workflow: null, tasks: [], communications: [], issues: [], ...(includeTeam ? { team: await displayRoster() } : {}) };
-        const [wf, communications, issues, members, settings, health, monitor, syncGap, { account, snooze }] = await Promise.all([
+        const [wf, communications, issues, members, settings, health, monitor, syncGap, handoff, { account, snooze }] = await Promise.all([
           get<LeadWorkflow>(`workflow:${accountId}`),
           query<Communication>("account", accountId, text(input, "nextToken") || undefined, 50, "COMMUNICATION#"),
           accountRows<{ message: string; at: string; resolved?: boolean; sourceId?: string }>(accountId, "ISSUE"), includeTeam ? displayRoster() : Promise.resolve(undefined), config(),
           get("health:worker"), get("health:monitor"), get("issue:sync-gap"),
+          conversationId ? readFrontHandoff(accountId) : undefined,
           (async () => {
             const result = await (await dataClient()).models.Account.get({ id: accountId });
             if (result.errors?.length || !result.data) throw new Error("Could not load this account");
@@ -202,6 +214,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
           && Array.isArray(monitor?.data.errors) && monitor.data.errors.length === 0 && recent(monitor.data.at, 600_000)
           && (!syncGap || syncGap.data.resolved === true);
         return { ok: true, actorId: actor, trackingHealthy, frontContext, ...(account.stage === "LEAD" ? { snooze } : {}), workflow: wf ? { ...salespersonWorkflow(wf.data), version: wf.version } : null,
+          ...(handoff && account.stage === 'LEAD' ? { frontHandoff: handoff } : {}),
           tasks: [], communications: communications.items.filter(r => r.data.status !== "DRAFT").map(r => safeCommunication({ ...r.data, version: r.version })),
           communicationNextToken: communications.nextToken, issues: issues.filter((_, i) => issueVisibility[i]).map(r => ({ id: r.id, ...r.data })), ...(members ? { team: members } : {}) };
       }
@@ -417,6 +430,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       if (input.publishToFront === true) writes.push(put(operationRow(`op:${id}`, { type: "COMMENT", accountId, text: body })));
       await commit(writes); return { ok: true };
     }
+    if (op === "frontHandoff") return { ok: true, ...await frontHandoff(input, actor, admin) };
     if (op === "updateFrontLead") {
       await updateFrontLead(input, actor, admin);
       return { ok: true };

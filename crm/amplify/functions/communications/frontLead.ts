@@ -110,15 +110,21 @@ async function childChange(model: 'Contact' | 'PriorCarrier', input: Input, acco
   }
   const changes: Input = { lastWriteBy: actor, updatedAt: at };
   if (model === 'Contact') {
+    if (input.addContact && old) throw new Error('Choose whether to add or edit a contact.');
     if (old && !relationshipCurrent(old)) throw new Error('Choose a current contact.');
     const contact = contactFields(input);
     Object.assign(changes, contact);
     if (!old) {
       const account = await (await dataClient()).models.Account.get({ id: accountId });
       if (account.errors?.length || !account.data) throw new Error(changed);
-      const existing = await account.data.contacts({ limit: 1 });
-      if (existing.errors?.length || existing.nextToken || existing.data.length) throw new Error('Review existing contacts in the CRM before adding another.');
-      Object.assign(changes, { isPrimary: true, extractionSourceKey: contactKey(contact) });
+      const existing = await account.data.contacts({ limit: 100 });
+      if (existing.errors?.length || existing.nextToken ||
+          (existing.data.length && (input.addContact !== true || !existing.data.some(c => relationshipCurrent(c)))))
+        throw new Error('Review existing contacts in the CRM before adding another.');
+      if (input.addContact && !contact.email) throw new Error('A new email contact needs an email address.');
+      if (contact.email && existing.data.some(c => c.email?.trim().toLowerCase() === contact.email?.toLowerCase()))
+        throw new Error('This email is already on the account. Review existing contacts in the CRM.');
+      Object.assign(changes, { isPrimary: existing.data.length === 0, extractionSourceKey: contactKey(contact) });
     }
   } else {
     const carrierName = text(input.carrierName, 'carrier name', 200, true);
