@@ -1,4 +1,5 @@
 import { defineConfig, type UserConfig } from 'vite';
+import { pdfStandardFonts } from '../pdfStandardFonts';
 import react from '@vitejs/plugin-react';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +45,7 @@ export function createPreviewConfig(configUrl: string, options: PreviewOptions):
   return defineConfig({
     root: fileURLToPath(new URL('.', configUrl)),
     publicDir: options.publicDir === false ? false : fileURLToPath(new URL('../../public', configUrl)),
-    plugins: [{ name: 'fictional-preview-boundaries', enforce: 'pre', resolveId: resolvePreview }, react()],
+    plugins: [{ name: 'fictional-preview-boundaries', enforce: 'pre', resolveId: resolvePreview }, react(), pdfStandardFonts()],
     server: { host: '127.0.0.1', port: options.port, strictPort: options.strictPort ?? true,
       fs: { allow: [fileURLToPath(new URL('../../..', configUrl))] } },
   });
