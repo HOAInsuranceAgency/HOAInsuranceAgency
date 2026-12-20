@@ -126,6 +126,10 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     {accountId && <button className="primary" disabled={busy} onClick={() => void run("initializeLead", { accountId })}>Set up account communications</button>}{error && <p role="alert">{error}</p>}{followUp}</div>;
   const clientWork = workflow.disposition === "BOUND";
   const teamName = (id?: string) => team.find(t => t.userId === id)?.name ?? "Needs assignment";
+  const frontAssigneeId = resource.data.frontContext?.assigneeId;
+  const frontAssignee = frontAssigneeId
+    ? team.find(t => t.frontId === frontAssigneeId)?.name ?? "Unmapped teammate"
+    : "Unassigned";
   const visibleCommunications = communications.filter(c => channel === "ALL" || c.channel === channel);
   const history = <>
     <div className="toolbar activity-history-heading">{!compact && <h3>Communication history <span className="activity-history-count">{communications.length}{resource.data.communicationNextToken ? "+" : ""}</span></h3>}<select aria-label="Communication channel" value={channel} onChange={e => setChannel(e.target.value)}>{["ALL", "EMAIL", "CALL", "SMS", "NOTE"].map(c => <option key={c} value={c}>{communicationChannelLabels[c]}</option>)}</select></div>
@@ -186,7 +190,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
           <button className="secondary" disabled={busy} onClick={() => { setSalesperson(workflow.salespersonId ?? ""); setEditingTeam(false); }}>Cancel</button>
         </div>
       </>}
-      {resource.data.frontContext && <p className="muted small front-handler">In Front: {team.find(t => t.frontId === resource.data.frontContext?.assigneeId)?.name ?? (resource.data.frontContext.assigneeId ? "Unmapped teammate" : "Unassigned")}<span>{resource.data.frontContext.routing === "MANUAL" ? "Manually assigned" : "Follows the account salesperson"}</span></p>}
+      {resource.data.frontContext && <p className="muted small front-handler">In Front: {frontAssignee}<span>{resource.data.frontContext.routing === "MANUAL" ? "Manually assigned" : "Follows the account salesperson"}</span></p>}
     </section>;
   return <section className={`card lead-workflow${compact ? "" : " activity-workspace"}`} aria-label="Account communications">
     <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" /><button className="secondary" disabled={resource.loading || salesInteracting} onClick={() => {

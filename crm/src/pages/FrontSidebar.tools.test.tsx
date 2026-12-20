@@ -126,6 +126,17 @@ it('keeps customer replies and suggestions out of carrier threads', async () => 
   expect(screen.queryByRole('button', { name: 'Email suggestions' })).not.toBeInTheDocument();
 });
 
+it.each([
+  [undefined, 'Unassigned'],
+  ['tea_unmapped', 'Unmapped teammate'],
+  ['tea_mary', 'Mary'],
+] as const)('distinguishes the Front assignee %s from the CRM salesperson', async (assigneeId, label) => {
+  context.team[1].frontId = 'tea_mary';
+  context.frontContext!.assigneeId = assigneeId;
+  show();
+  expect(await screen.findByText('In Front: ' + label)).toBeVisible();
+});
+
 it('requests a warm handoff without changing ownership or granting the rep an admin queue', async () => {
   context.team[1].salesperson = false; // Assignment rights are masked for reps.
   show();
