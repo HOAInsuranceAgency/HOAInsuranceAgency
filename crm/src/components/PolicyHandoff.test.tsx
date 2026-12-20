@@ -101,6 +101,20 @@ it('keeps evidence after a failed return and restores proposal entry after retry
   expect(refresh).not.toHaveBeenCalled();
 });
 
+it('counts lost access only on outstanding tasks in both Policies totals', async () => {
+  handoff.tasks[0].ownerId = 'former';
+  handoff.tasks[1].ownerId = '';
+  handoff.tasks[2].ownerId = 'former';
+  handoff.tasks[2].status = 'DONE';
+  const prior = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (op, input) => op === 'policyHandoffs'
+    ? { handoffs: [handoff], accountEligibleIds: ['rep'] }
+    : prior(op, input));
+  render(<PolicyHandoffs accountId="a"/>);
+  expect(await screen.findByText('2 unassigned', { selector: 'strong' })).toBeVisible();
+  expect(screen.getByText('2 unassigned', { selector: 'summary small' })).toBeVisible();
+});
+
 it('flags missing assignments and provisional targets before expanding a policy',async()=>{
   handoff.tasks[0].ownerId='';
   handoff.tasks[0].provisional=true;

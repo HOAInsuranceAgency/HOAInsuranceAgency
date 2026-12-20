@@ -1,5 +1,14 @@
 import type {DeadlineKind} from './salesWorkflowSettings';
-export interface HandoffTask {id:DeadlineKind;label:string;ownerId:string;backupIds:string[];requestedOwnerId?:string;acceptedAt?:string;dueAt:string;carrierPromisedAt?:string;provisional:boolean;status:'OPEN'|'WAITING'|'DONE';evidence?:string;nextFollowUpAt?:string;completedAt?:string;completedBy?:string;}
+export interface PaymentFollowUp { dueOn?: string; issuedAt?: string; needsAttention: boolean }
+export interface HandoffTask {
+  startedAt?: string;
+  targetDays?: number;
+  internalDueAt?: string;
+  awaitingStart?: 'BINDER_RECEIPT' | 'BILLING_INPUTS';
+  payment?: PaymentFollowUp;
+  // A live payment alert can coexist with unfinished preparation on another invoice.
+  concurrentPaymentIssue?: PaymentFollowUp;
+  id:DeadlineKind;label:string;ownerId:string;backupIds:string[];requestedOwnerId?:string;acceptedAt?:string;dueAt:string;carrierPromisedAt?:string;provisional:boolean;status:'OPEN'|'WAITING'|'DONE';evidence?:string;nextFollowUpAt?:string;completedAt?:string;completedBy?:string;}
 export interface PolicyNumberChange {
  id:string; previousNumber:string; proposedNumber:string; policyVersion:string;
  evidence:string; requestedBy:string; requestedAt:string; status:'PENDING'|'APPLIED'|'REJECTED';
@@ -10,6 +19,8 @@ export interface HandoffView extends PolicyHandoff {missingPolicyNumber?:boolean
 
 /** Waiting on prerequisites is not overdue work. Shared by the panel and routing. */
 export function handoffTaskBlocked(handoff:PolicyHandoff,task:HandoffTask):string|undefined {
+ if(task.awaitingStart)return task.awaitingStart==='BINDER_RECEIPT'?'Awaiting binder receipt':'Awaiting billing inputs';
+ if(task.payment&&!task.payment.dueOn&&!task.payment.issuedAt&&!task.payment.needsAttention)return 'Check invoice terms';
  if(!['policyReview','policyDelivery'].includes(task.id))return;
  if(handoff.policyNumberChange?.status==='PENDING')return 'Policy number review pending';
  if(handoff.discrepancy&&!handoff.discrepancy.resolvedAt)return 'Resolve the policy discrepancy';

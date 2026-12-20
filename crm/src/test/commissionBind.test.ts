@@ -116,6 +116,11 @@ beforeEach(() => {
   h.commit.mockResolvedValue(undefined);
 });
 
+it.each(['Pending', '  tBd '])('blocks the certificate placeholder "%s" at binding before any writes', async (policyNumber) => {
+  await expect(bindPolicy(event, { ...input(), policyNumber })).rejects.toThrow('leave it blank');
+  expect(h.commit).not.toHaveBeenCalled();
+});
+
 it('allows binding without an issued number but rejects a pasted placeholder', async () => {
   await expect(bindPolicy(event, { ...input(), policyNumber: 'Policy number pending' })).rejects.toThrow('leave it blank');
   expect(h.commit).not.toHaveBeenCalled();

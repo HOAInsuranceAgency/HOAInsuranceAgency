@@ -26,8 +26,8 @@ it('rejects duplicate policy references and stale requests',async()=>{h.send.moc
 it('synchronizes pending setup without creating earnings or approving payroll',async()=>{h.ledger.delete('POLICY:p');h.ledger.set('PENDING_SETUP:p',{id:'p',version:2,status:'PENDING',premiumCents:10000});h.policy.mockResolvedValue({id:'p',accountId:'a',updatedAt:'v1',policyNumber:'TEMP'});await reviewPolicyNumber(event(),input);expect(h.commit.mock.calls[0][0]).toEqual([{kind:'PENDING_SETUP',previous:h.ledger.get('PENDING_SETUP:p'),value:{...h.ledger.get('PENDING_SETUP:p'),policyNumber:'FINAL-123'}}]);});
 it('returns a proposal without touching policy or financial values',async()=>{await reviewPolicyNumber(event(),{...input,decision:'REJECT'});expect(h.commit.mock.calls[0][0]).toEqual([]);expect(h.commit.mock.calls[0][2].some((w:any)=>w.Update)).toBe(false);});
 
-it('returns a legacy placeholder for correction without permitting approval',async()=>{
-  h.rows.get('handoff:p').data.policyNumberChange.proposedNumber='Policy number pending';
+it.each(['Policy number pending', ' Pending ', 'tBd'])('returns the legacy placeholder "%s" without permitting approval',async(number)=>{
+  h.rows.get('handoff:p').data.policyNumberChange.proposedNumber=number;
   await expect(reviewPolicyNumber(event(),input)).rejects.toThrow('Return this proposal');
   expect(h.commit).not.toHaveBeenCalled();
   await reviewPolicyNumber(event(),{...input,decision:'REJECT'});

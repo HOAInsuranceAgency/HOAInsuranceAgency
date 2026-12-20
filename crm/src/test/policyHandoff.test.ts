@@ -24,7 +24,7 @@ it('does not escalate tasks whose prerequisites are still outstanding',async()=>
   expect(result.handoffs[0].escalations.policyCollection).not.toBe('NONE');
 });
 
-it.each([' Policy  number pending ', 'BOUND-1234', 'p'])('refuses a display value or internal key (%s) as a final number',async policyNumber=>{
+it.each([' Policy  number pending ', ' Pending ', 'tBd', 'BOUND-1234', 'p'])('refuses a display value or internal key (%s) as a final number',async policyNumber=>{
   const row=await seed();
   await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'PROPOSE_POLICY_NUMBER',policyNumber,evidence:'Page 1'},'rep',false)).rejects.toThrow('final policy number');
   h.policy.mockResolvedValue({data:{id:'p',accountId:'a',updatedAt:'original',policyNumber}});

@@ -1,4 +1,3 @@
-import {carrierPolicyNumber} from '../../../../shared/policyNumber';
 import {internalDeadline} from '../../../../shared/salesWorkflowCalendar';
 import {sendCrmWrite} from '../live-write';
 import {createHash} from 'node:crypto';
@@ -7,6 +6,7 @@ import {AccountAccess,tableName} from '../crm-access/access';
 import {activeRole} from '../crm-access/active-role';
 import {collectCompletePages} from '../storage/pages';
 import {required} from '../../../../shared/commissions';
+import {carrierPolicyNumber} from '../../../../shared/policyNumber';
 import type {PolicyHandoff} from '../../../../shared/policyHandoff';
 import {SALES_WORKFLOW_SETTINGS_KEY} from '../../../../shared/salesWorkflowSettings';
 import {readWorkflowSettings} from '../communications/salesWorkflowSettings';

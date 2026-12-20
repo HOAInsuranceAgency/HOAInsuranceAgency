@@ -90,9 +90,10 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
   const validNumber=numberChange && carrierPolicyNumber(numberChange.number,numberChange.handoff.policyId);
   const unchanged=numberChange && !numberChange.review && validNumber && validNumber===policyLabel;
   const reviewNeedsNumber=editing?.taskId==='policyReview' && !policyLabel;
+  const eligible=(id:string)=>resource.data?.accountEligibleIds?.includes(id)??true;
   const tasks=resource.data?.handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'))??[];
-  const unassigned=tasks.filter(t=>!t.ownerId);
-  const provisional=tasks.some(t=>t.provisional);
+  const unassigned=tasks.filter(t=>!t.ownerId||!eligible(t.ownerId));
+  const provisional=tasks.some(t=>t.provisional&&!t.payment&&!t.awaitingStart);
   const resolution=editing?.taskId==='discrepancyTriage'&&status==='DONE';
   function closePanel(){
     if(busy)return;
@@ -110,7 +111,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
     {resource.data?.handoffs.map(h=>{
       const issueOpen=!!h.discrepancy&&!h.discrepancy.resolvedAt,reviewer=h.tasks.find(t=>t.id==='policyReview');
       const openTasks=h.tasks.filter(t=>t.status!=='DONE');
-      const missingOwners=openTasks.filter(t=>!t.ownerId).length;
+      const missingOwners=openTasks.filter(t=>!t.ownerId||!eligible(t.ownerId)).length;
       const pending=h.policyNumberChange?.status==='PENDING';
       const number=finalNumber(h);
       const needsNumber=!number && !pending && reviewer && reviewer.status!=='DONE' && h.tasks.some(t=>t.id==='policyCollection' && t.status==='DONE');

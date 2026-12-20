@@ -10,6 +10,9 @@ function nextStep(rows: HandoffView[], canReview: boolean) {
     return 'Resolve the policy discrepancy before review and delivery.';
   if (rows.some(h => h.policyNumberChange?.status === 'PENDING'))
     return canReview ? 'Review the proposed policy number.' : 'Awaiting approval of the proposed policy number.';
+  if (rows.some(h => h.tasks.some(t => t.status !== 'DONE' &&
+      (t.payment?.needsAttention || t.concurrentPaymentIssue?.needsAttention))))
+    return 'Review the payment issue on the linked invoice.';
   const available = rows.flatMap(h => h.tasks.filter(t => t.status !== 'DONE' && !handoffTaskBlocked(h, t))
     .map(task => ({ task, handoff: h })));
   if (available.some(({ task, handoff }) => task.id === 'policyReview' && handoff.missingPolicyNumber))
@@ -24,6 +27,10 @@ function nextStep(rows: HandoffView[], canReview: boolean) {
   }
   if (available.some(({ task }) => task.id === 'invoicePreparation')) return 'Review billing and linked invoices.';
   if (available.some(({ task }) => task.id === 'commissionSetup')) return 'Check commission setup with HR.';
+  if (rows.some(h => h.tasks.some(t => t.status !== 'DONE' && t.awaitingStart === 'BINDER_RECEIPT')))
+    return 'Record binder receipt when it arrives.';
+  if (rows.some(h => h.tasks.some(t => t.status !== 'DONE' && t.awaitingStart === 'BILLING_INPUTS')))
+    return 'Confirm when billing inputs are ready.';
   return 'Review outstanding work under Policies.';
 }
 
@@ -32,7 +39,8 @@ export default function ClientHandoffSummary({ accountId, onOpen }: { accountId:
     { live: true, clearDataOnError: () => true });
   const rows = resource.data?.handoffs?.filter(h => h.accountId === accountId) ?? [];
   const open = rows.flatMap(h => h.tasks.filter(t => t.status !== 'DONE'));
-  const missing = open.filter(t => !t.ownerId).length;
+  const eligible = resource.data?.accountEligibleIds;
+  const missing = open.filter(t => !t.ownerId || (eligible && !eligible.includes(t.ownerId))).length;
   const failed = resource.error || resource.refreshError;
   if (!failed && !open.length && !rows.some(h => h.policyNumberChange?.status === 'PENDING' || h.discrepancy && !h.discrepancy.resolvedAt)) return null;
 
