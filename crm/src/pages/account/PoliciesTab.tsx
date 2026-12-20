@@ -19,14 +19,20 @@ import PolicyCharges from "../../components/PolicyCharges";
 import CoverageForm from "../../components/CoverageForm";
 import { SaveStatus, type SaveStatusValue } from "../../components/SaveStatus";
 import { isAuthorizationError } from "../../../../shared/authorizationError";
+import { agencyDay } from "../../../../shared/agencyTime";
+import UnitOwnerLetter from "../../features/unitOwnerLetter/UnitOwnerLetter";
+import { letterSources, type Source } from "../../features/unitOwnerLetter/letter";
 
-export function PoliciesTab({ accountId }: { accountId: string }) {
-  return <AccountPolicies key={accountId} accountId={accountId} />;
+type PoliciesProps = { accountId: string; accountName?: string };
+
+export function PoliciesTab(props: PoliciesProps) {
+  return <AccountPolicies key={props.accountId} {...props} />;
 }
 
-function AccountPolicies({ accountId }: { accountId: string }) {
+function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
   const owner = useIsOwner();
   const permissions = useAccountPermissions();
+  const [letter, setLetter] = useState<{ initialId: string; sources: Source[] }>();
   const [editing, setEditing] = useState<Policy | null>(null);
   useLiveUpdateBlock(!!editing);
   const updates = useRef(new Set<string>());
@@ -103,10 +109,19 @@ function AccountPolicies({ accountId }: { accountId: string }) {
     "effective",
     "desc"
   );
+  const today = agencyDay(new Date());
+  const sources = permissions.edit ? letterSources(accountId, sorted, carriers, today) : [];
+  const propertyIds = new Set(sources.filter(s => s.lines.includes("property")).map(s => s.policy.id));
+  const letterDisabled = saving || !!editing || policyRes.loading || !carrierRes.loaded || carrierRes.loading ||
+    !!(policyRes.error || policyRes.refreshError || carrierRes.error || carrierRes.refreshError);
 
   return (
     <div className="card">
       <h2>Policies</h2>
+      {letter && permissions.edit && (
+        <UnitOwnerLetter {...letter} accountId={accountId} accountName={accountName} carriers={carriers}
+          today={today} onClose={() => setLetter(undefined)} />
+      )}
 
       {editing && currentPolicy && (
         <CoverageForm
@@ -207,6 +222,12 @@ function AccountPolicies({ accountId }: { accountId: string }) {
                     <Button variant="link"  disabled={!permissions.assigned || saving || policyRes.loading || Boolean(policyRes.error) || Boolean(editing) || !carrierRes.loaded || carrierRes.loading || Boolean(carrierRes.error)} onClick={() => setEditing(p)}>
                       Edit
                     </Button>
+                    {propertyIds.has(p.id) && (
+                      <Button variant="pill" controlSize="compact" disabled={letterDisabled}
+                        onClick={() => setLetter({ initialId: p.id, sources })}>
+                        Prepare unit owner letter
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}
