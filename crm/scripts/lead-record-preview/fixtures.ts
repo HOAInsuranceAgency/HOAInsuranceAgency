@@ -5,7 +5,7 @@ export const scenario = baseScenario;
 type Row = Record<string, any>;
 const copy = <T,>(value: T): T => structuredClone(value);
 const account = accounts[0];
-Object.assign(account, { name:'Maple Grove Condominium Association (fictional)', currentAgent:'Regional Insurance (fictional)', yearBuilt:1998, stage:scenario==='client'?'CLIENT':'LEAD' });
+Object.assign(account, { name:'Maple Grove Condominium Association (fictional)', currentAgent:'Regional Insurance (fictional)', yearBuilt:1998, stage:scenario==='client'||scenario==='letter'?'CLIENT':'LEAD' });
 const rows: Record<string, Row[]> = {
   Account: [account],
   Contact: [{id:'contact-maple',accountId:'maple',name:'Jordan Ellis (fictional)',type:'PRESIDENT',email:'board@example.invalid',phone:'6175550100',isPrimary:true}],
@@ -29,6 +29,20 @@ rows.Carrier.push(
   {id:'market-two',name:'Northfield Specialty (fictional)',appointed:true,marketType:'DIRECT_CARRIER',states:['MA']},
   {id:'market-three',name:'Coastal Markets (fictional)',appointed:true,marketType:'DIRECT_CARRIER',states:['RI']},
 );
+if (scenario === 'letter') {
+  const year = new Date().getFullYear();
+  const common = { accountId: 'maple', status: 'ACTIVE', billType: 'DIRECT', datePolicyBound: new Date().toISOString(),
+    effectiveDate: year + '-12-01', expirationDate: (year + 1) + '-12-01', updatedAt: new Date().toISOString() };
+  rows.Policy = [
+    { ...common, id: 'property', policyNumber: 'SAMPLE-101', carrierId: 'market-one', lines: ['Commercial Property'],
+      premium: 42000, blanketLimit: 24000000, replacementCostType: 'RC', perOccurrenceDeductible: 10000,
+      coverageDetails: { terms: { property: { schedule: 'Main residential building' } } } },
+    { ...common, id: 'liability', policyNumber: 'SAMPLE-102', carrierId: 'market-two', lines: ['General Liability'],
+      premium: 3600, glEachOccurrence: 1000000, glGeneralAggregate: 2000000 },
+    { ...common, id: 'directors', policyNumber: 'SAMPLE-103', carrierId: 'market-three', lines: ['D&O'],
+      premium: 1900, coverageDetails: { terms: { directors: { limit: '$1,000,000 each claim / $2,000,000 aggregate' } } } },
+  ];
+}
 const modelNames = ['Account','Contact','PriorCarrier','Loss','Building','Blanket','GlApplication','GlClassCode','DoApplication','DoCoveragePart','Quote','Policy','Invoice','InvoiceLine','Certificate','Document','PfLoan','Activity','Party','HoneycombSubmission','HoneycombEstimate','UserProfile','Carrier','AppetiteGuide','AgencySettings','Commission'];
 function editable() { if(scenario==='read-only') throw new Error('This example is read-only.'); }
 function model(name: string) {
@@ -53,6 +67,19 @@ let work: CarrierWork = { accountId: 'maple', entries: [], version: 0 };
 let uploadLinkVersion = 0;
 let uploadLinkExpiry = '2027-01-30T15:00:00Z';
 export async function communicationRequest(operation:string,input:Row={}) {
+  if (scenario === 'letter' && input.accountId === 'maple') {
+    if (operation === 'policyHandoffs') return { actorId: 'rep-alex', handoffs: [{
+      accountId: 'maple', policyId: 'property', ownerId: 'rep-alex', version: 1,
+      tasks: [{ id: 'policyReview', label: 'Review policy and final number', ownerId: 'rep-alex', status: 'DONE',
+        completedAt: new Date().toISOString(), dueAt: new Date().toISOString() }], escalations: {},
+    }] };
+    if (operation === 'handoffResources') return { policies: rows.Policy.map(p => ({
+      policyId: p.id, documents: copy(rows.Document.filter(doc => doc.policyId === p.id)), invoices: [],
+    })) };
+    if (operation === 'relationshipContext') return { version: 1, relationships: [
+      { id: 'link-1', partyId: 'management', accountId: 'maple', role: 'MANAGER', validFrom: '2026-01-01' },
+    ] };
+  }
   if(operation==='carrierWork' || operation==='updateCarrierWork') {
     if(input.accountId!=='maple') throw new Error('Fictional account not found.');
     if(operation==='updateCarrierWork') {
@@ -86,8 +113,17 @@ export async function communicationRequest(operation:string,input:Row={}) {
   if(operation==='addNote') { editable(); notes.unshift({id:crypto.randomUUID(),channel:'NOTE',direction:'INTERNAL',text:input.text??input.body??input.note,at:new Date().toISOString()});return {ok:true}; }
   return baseRequest(operation,input);
 }
-export const getUrl=unavailable;
-export const uploadData=()=>({result:unavailable()});
+// The local letter preview keeps test PDFs in this tab only.
+const files = new Map<string, URL>();
+export async function getUrl({ path }: { path: string }) {
+  const url = files.get(path);
+  return url ? { url } : unavailable();
+}
+export function uploadData({ path, data }: { path: string; data: File }) {
+  if (scenario !== 'letter' || !path.startsWith('documents/ACCOUNT/maple/')) return { result: unavailable() };
+  files.set(path, new URL(URL.createObjectURL(data)));
+  return { result: Promise.resolve({ path }) };
+}
 export const downloadData=()=>({result:unavailable()});
 export const remove=unavailable;
 export const list=async()=>({items:[]});

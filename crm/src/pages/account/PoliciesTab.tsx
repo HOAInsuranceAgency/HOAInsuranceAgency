@@ -23,13 +23,24 @@ import PolicyCharges from "../../components/PolicyCharges";
 import CoverageForm from "../../components/CoverageForm";
 import { SaveStatus, type SaveStatusValue } from "../../components/SaveStatus";
 import { isAuthorizationError } from "../../lib/authorizationError";
+import { Button } from "../../components/ui/Button";
+import { useAccountPermissions } from "../../components/AccountPermissions";
+import { useAgencyDay } from "../../lib/useAgencyDay";
+import UnitOwnerLetter from "../../features/unitOwnerLetter/UnitOwnerLetter";
+import { letterSources, type Source } from "../../features/unitOwnerLetter/letter";
 
-export function PoliciesTab({ accountId }: { accountId: string }) {
-  return <AccountPolicies key={accountId} accountId={accountId} />;
+type PoliciesProps = { accountId: string; accountName?: string };
+
+export function PoliciesTab(props: PoliciesProps) {
+  return <AccountPolicies key={props.accountId} {...props} />;
 }
 
-function AccountPolicies({ accountId }: { accountId: string }) {
+function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
   const owner = useIsOwner();
+  const { edit } = useAccountPermissions();
+  const today = useAgencyDay();
+  const [letter, setLetter] = useState<{ sources: Source[]; initialId?: string }>();
+  const [documentRevision, setDocumentRevision] = useState(0);
   const [work,setWork]=useState<HandoffView[]>();
   const [handoffPolicyIds,setHandoffPolicyIds]=useState<string[]>([]);
   const [editing, setEditing] = useState<Policy | null>(null);
@@ -108,6 +119,10 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   );
 
   const handoffs=work?.filter(h=>h.accountId===accountId&&policies.some(p=>p.id===h.policyId))??[];
+  const sources = edit ? letterSources(accountId, sorted, carriers, today, handoffs) : [];
+  const propertyIds = sources.filter(s => s.lines.includes('property')).map(s => s.policy.id);
+  const letterDisabled = saving || !!editing || policyRes.loading || !carrierRes.loaded || carrierRes.loading ||
+    !!(policyRes.error || policyRes.refreshError || carrierRes.error || carrierRes.refreshError);
   const remaining=handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'));
   const billingOpen=remaining.some(t=>t.id==='invoicePreparation');
   const setupOpen=remaining.some(t=>t.id==='commissionSetup');
@@ -119,7 +134,14 @@ function AccountPolicies({ accountId }: { accountId: string }) {
     : handoffs.length===policies.length ? 'Handoff complete. No outstanding tasks for these policies.' : undefined;
   return (
     <div className="card">
-      <h2>Policies</h2>
+      <div className="section-header">
+        <h2>Policies</h2>
+        {propertyIds.length > 0 && <Button disabled={letterDisabled} onClick={() => setLetter({ sources })}>
+          Unit owner letter
+        </Button>}
+      </div>
+      {letter && edit && <UnitOwnerLetter {...letter} {...{ accountId, accountName, today, carriers }}
+        onClose={() => setLetter(undefined)} onSaved={() => setDocumentRevision(n => n + 1)} />}
       <p className="record-section-intro">Review recorded coverage, then track issuance, policy review and delivery in the handoff checklist.</p>
       {policyRes.loaded && !policyRes.error && !policyRes.refreshError && <RecordTabStatus label="Policy work summary" metrics={[
         {label:'Recorded policies',value:policies.length},
@@ -128,7 +150,13 @@ function AccountPolicies({ accountId }: { accountId: string }) {
       ]}>{!policies.length ? 'Policies appear after binding is recorded. Review client authorization and carrier confirmation in Quotes.'
         : policies.some(p=>!carrierPolicyNumber(p.policyNumber,p.id)) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
         : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
-      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,displayPolicyNumber(p.policyNumber,p.id)]))}/>
+      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId}
+        documentRevision={documentRevision}
+        letterAction={(id, disabled) => propertyIds.includes(id) && (
+          <Button variant="link" controlSize="compact" disabled={disabled || letterDisabled}
+            onClick={() => setLetter({ sources, initialId: id })}>Prepare unit owner letter</Button>
+        )}
+        policyNumbers={Object.fromEntries(policies.map(p=>[p.id,displayPolicyNumber(p.policyNumber,p.id)]))}/>
 
       {editing && currentPolicy && (
         <CoverageForm

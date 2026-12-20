@@ -3,7 +3,7 @@ import {automaticTask} from '../../../shared/handoffFacts';
 import HandoffResources from './HandoffResources';
 import {reviewPolicyNumber} from '../lib/commissions';
 import './PolicyHandoff.css';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Button} from './ui/Button';
 import {Input} from './ui/Input';
 import {Textarea} from './ui/Textarea';
@@ -21,11 +21,18 @@ function localDateTime(value?:string){
  const pad=(n:number)=>String(n).padStart(2,'0');
  return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes());
 }
-export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary}:{accountId:string;onSummary?:(rows:HandoffView[]|undefined)=>void;policyNumbers?:Record<string,string>;onLoaded?:(policyIds:string[])=>void}){
+export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSummary,letterAction,documentRevision}:{
+  accountId:string;
+  onSummary?:(rows:HandoffView[]|undefined)=>void;
+  policyNumbers?:Record<string,string>;
+  onLoaded?:(policyIds:string[])=>void;
+  letterAction?:(policyId:string,disabled:boolean)=>ReactNode;
+  documentRevision?:number;
+}){
   const resource=useAsyncResource(()=>communicationRequest('policyHandoffs',{accountId}),[accountId],{live:true});
   useEffect(()=>{if(resource.data)onLoaded?.(resource.data.handoffs.map(h=>h.policyId));},[resource.data,onLoaded]);
   useEffect(()=>{onSummary?.(resource.error||resource.refreshError?undefined:resource.data?.handoffs);},[onSummary,resource.data,resource.error,resource.refreshError]);
-  const linked=useAsyncResource(()=>resource.data?.handoffs.length?communicationRequest('handoffResources',{accountId}):Promise.resolve(null),[accountId,resource.data?.handoffs.length??0],{live:true,clearDataOnError:()=>true});
+  const linked=useAsyncResource(()=>resource.data?.handoffs.length?communicationRequest('handoffResources',{accountId}):Promise.resolve(null),[accountId,resource.data?.handoffs.length??0,documentRevision],{live:true,clearDataOnError:()=>true});
   const team=useAsyncResource(()=>communicationRequest('team',{}),[],{live:true});
   const [editing,setEditing]=useState<{handoff:HandoffView;taskId:string}|null>(null),[status,setStatus]=useState('DONE'),[evidence,setEvidence]=useState(''),[followUp,setFollowUp]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [carrierPromise,setCarrierPromise]=useState('');
@@ -97,6 +104,7 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
           <p className="small muted">{h.requestedOwnerId?`Awaiting ${name(h.requestedOwnerId)} to accept. ${name(h.ownerId)} remains responsible.`:'The current owner remains responsible until a teammate accepts.'}</p>
           {permissions.edit&&h.requestedOwnerId===actor&&!!actor&&<Button disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_OWNER'})}>Accept handoff</Button>}
           {canManage(h)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h)}>Transfer ownership</Button>}
+          {!issueOpen && permissions.edit && letterAction?.(h.policyId, busy || formOpen)}
           {canManage(h,reviewer)&&h.policyNumberChange?.status!=='PENDING'&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number:h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||''});setEvidence('');setError('');}}>Propose final policy number</Button>}
           {!issueOpen&&reviewer&&canUpdate(h,reviewer)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setDiscrepancy(h);setEvidence('');setError('');}}>Report discrepancy</Button>}
         </div>
