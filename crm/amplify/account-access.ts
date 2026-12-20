@@ -1,3 +1,4 @@
+import { CERTIFICATE_IMMUTABILITY_FENCE } from "./certificate-pipeline";
 import { installQuoteDeleteStage, QUOTE_DELETE_RESPONSE } from './quote-delete-pipeline';
 import { installQuoteFinancialStage, QUOTE_FINANCIAL_RESPONSE } from "./quote-financial-pipeline";
 import { readFileSync } from "node:fs";
@@ -141,7 +142,7 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     const fn = new CfnFunctionConfiguration(api, `Access_${key}`, {
       apiId: api.apiId, name: `access_${key}`, dataSourceName: source.name, functionVersion: "2018-05-29",
       requestMappingTemplate: `#if($util.authType() == "IAM Authorization")\n#if(!$util.isNull($ctx.identity.cognitoIdentityId))\n$util.unauthorized()\n#end\n#return($ctx.prev.result)\n#end\n${mode === "list" ? listAdminBypass : mode === "read" ? '#if(!$util.isNull($ctx.stash.assignmentList))\n#return($ctx.prev.result)\n#end\n' : ''}{"version":"2018-05-29","operation":"Invoke","payload":{"mode":"${mode}","model":"${model}","field":$util.toJson($ctx.info.fieldName),"operation":"${operation}","identity":$util.toJson($ctx.identity),"request":$util.toJson($ctx.request),"arguments":$util.toJson($ctx.arguments),"previous":$util.toJson($ctx.prev.result)${(mode === "quote-financial" || mode === "quote-delete") ? ',"nativeConditions":$util.toJson($ctx.stash.conditions),"nativeAuthFilter":$util.toJson($ctx.stash.authFilter)' : ''}}}`,
-      responseMappingTemplate: `#if($ctx.error)\n$util.error($ctx.error.message, $ctx.error.type)\n#end\n${mode === "list" ? '$util.qr($ctx.stash.put("assignmentList", $ctx.result))\n' : ''}${mode === "quote-delete" ? QUOTE_DELETE_RESPONSE : mode === "quote-financial" ? QUOTE_FINANCIAL_RESPONSE : '$util.toJson($ctx.result)'}`,
+      responseMappingTemplate: `#if($ctx.error)\n$util.error($ctx.error.message, $ctx.error.type)\n#end\n${mode === "write" && model === "Certificate" && operation !== "create" ? CERTIFICATE_IMMUTABILITY_FENCE : ""}${mode === "list" ? '$util.qr($ctx.stash.put("assignmentList", $ctx.result))\n' : ''}${mode === "quote-delete" ? QUOTE_DELETE_RESPONSE : mode === "quote-financial" ? QUOTE_FINANCIAL_RESPONSE : '$util.toJson($ctx.result)'}`,
     });
     // CDK's diagnostic construct paths duplicate these already descriptive
     // access_* names. Omit only that metadata to keep the staging data template

@@ -125,5 +125,6 @@ export function uploadData({ path, data }: { path: string; data: File }) {
   return { result: Promise.resolve({ path }) };
 }
 export const downloadData=()=>({result:unavailable()});
+export const certificateUploadExists=unavailable;
 export const remove=unavailable;
 export const list=async()=>({items:[]});

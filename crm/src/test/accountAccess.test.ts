@@ -173,7 +173,8 @@ describe("model writes", () => {
     await expect(user().write("GlApplication", "delete", { accountId: "b" })).rejects.toThrow(AccessDenied);
   });
   it("rejects cross-account certificate policies and communication links", async () => {
-    await expect(user().write("Certificate", "create", { accountId: "a", policyIds: ["pb"] })).rejects.toThrow(AccessDenied);
+    records["Account:a"].stage = "CLIENT";
+    await expect(user().write("Certificate", "create", { accountId: "a", policyIds: ["pb"], issuedByUserId: "alice", certificateNumber: "C-2" })).rejects.toThrow(AccessDenied);
     await expect(user().write("Document", "update", { id: "da", sourceCommunicationId: "task:b" })).rejects.toThrow(AccessDenied);
     await expect(user().write("Document", "update", { id: "da", sourceCommunicationId: "task:a" })).resolves.toBeUndefined();
   });
@@ -362,10 +363,11 @@ describe("files", () => {
     for (const path of ["documents/ACCOUNT/b/db/file.pdf", "generated/b/form.pdf", "certificates/b/cert.pdf", "property-photos/b/cover.jpg"]) await expect(user().path(path, op)).rejects.toThrow(AccessDenied);
     for (const path of ["documents/ACCOUNT/a/da/file.pdf", "generated/a/form.pdf", "property-photos/a/coverPhotoKey-cover.jpg"]) await expect(user().path(path, op)).resolves.toBeUndefined();
   });
-  it("binds certificate files to their record and preserves administrator-only deletion", async () => {
-    for (const op of ["read", "write", "link"] as const) await expect(user().path("certificates/a/cert.pdf", op)).resolves.toBeUndefined();
+  it("binds certificate files to their record and preserves issued originals", async () => {
+    for (const op of ["read", "link"] as const) await expect(user().path("certificates/a/cert.pdf", op)).resolves.toBeUndefined();
+    await expect(user().path("certificates/a/cert.pdf", "write")).rejects.toThrow();
     await expect(user().path("certificates/a/cert.pdf", "delete")).rejects.toThrow(AccessDenied);
-    await expect(admin().path("certificates/a/cert.pdf", "delete")).resolves.toBeUndefined();
+    await expect(admin().path("certificates/a/cert.pdf", "delete")).rejects.toThrow();
     await expect(user().path("certificates/a/unknown.pdf", "write")).rejects.toThrow(AccessDenied);
     records["Certificate:cert"].accountId = "b";
     await expect(user().path("certificates/a/cert.pdf", "write")).rejects.toThrow(AccessDenied);
@@ -742,4 +744,65 @@ it('rejects foreign, stale or unreviewed carrier building mappings on quote writ
  await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageDetails:JSON.stringify(details)})).rejects.toThrow('Confirm');
  records['Building:building'].updatedAt='v2';
  await expect(user().write('Quote','update',{id:'qa',status:'DRAFT',coverageDetails:JSON.stringify(details)})).rejects.toThrow('changed');
+});
+
+describe("certificate history", () => {
+  beforeEach(() => {
+    records["Policy:pa"].policyNumber = "GL-2";
+    Object.assign(records["UserProfile:alice-profile"], { firstName: "Alice", signatureKey: "signatures/alice-profile.png" });
+  });
+  const replacement = {
+    accountId: "a", policyIds: ["pa"], certificateNumber: "C-2", issuedByUserId: "alice",
+    issuedByProfileId: "alice-profile", issuedBy: "Alice",
+    replacesCertificateId: "cert", replacementReason: "Corrected address",
+  };
+  it("permits a linked replacement only for an issued original on the same client", async () => {
+    records["Account:a"].stage = "LEAD";
+    await expect(user().write("Certificate", "create", replacement)).rejects.toThrow("client");
+    records["Account:a"].stage = "CLIENT";
+    await expect(user().write("Certificate", "create", replacement)).resolves.toBeUndefined();
+    await expect(user().write("Certificate", "create", { ...replacement, replacementReason: " " })).rejects.toThrow("reason");
+    await expect(user().write("Certificate", "create", { ...replacement, issuedByUserId: "bob" })).rejects.toThrow(AccessDenied);
+    records["Certificate:cert"].accountId = "b";
+    await expect(user().write("Certificate", "create", replacement)).rejects.toThrow();
+    await expect(admin().write("Certificate", "create", { ...replacement, issuedByUserId: "admin" })).rejects.toThrow("this account");
+  });
+
+  it("does not use someone else's profile or a missing signature", async () => {
+    records["Account:a"].stage = "CLIENT";
+    await expect(user().write("Certificate", "create", { ...replacement, issuedByProfileId: "bob-profile" })).rejects.toThrow(AccessDenied);
+    await expect(user().write("Certificate", "create", { ...replacement, issuedBy: "Bob" })).rejects.toThrow("signature");
+    records["UserProfile:alice-profile"].signatureKey = null;
+    await expect(user().write("Certificate", "create", replacement)).rejects.toThrow("signature");
+  });
+
+  it.each(["bound-123", "pa", " Policy   number  pending ", "pending", "TBD", ""])(
+    "blocks a handoff placeholder (%j) until the carrier number is recorded",
+    async policyNumber => {
+      records["Account:a"].stage = "CLIENT";
+      records["Policy:pa"].policyNumber = policyNumber;
+      await expect(user().write("Certificate", "create", replacement)).rejects.toThrow("final policy number");
+      records["Policy:pa"].policyNumber = "GL-204";
+      await expect(user().write("Certificate", "create", replacement)).resolves.toBeUndefined();
+    },
+  );
+
+  it("preserves delivery updates, but never edits the issued original", async () => {
+    await expect(user().write("Certificate", "update", { id: "cert", deliveredAt: "2027-01-01" })).resolves.toBeUndefined();
+    await expect(admin().write("Certificate", "update", { id: "cert", s3Key: null })).rejects.toThrow("unchanged");
+    await expect(user().write("Certificate", "update", { id: "cert", holderName: "Edited" })).rejects.toThrow("unchanged");
+    await expect(admin().write("Certificate", "delete", { id: "cert" })).rejects.toThrow("unchanged");
+  });
+
+  it("requires a legacy draft to be claimed before uploading, and protects the issuer and number", async () => {
+    const draft = records["Certificate:cert"];
+    delete draft.s3Key;
+    await expect(user().path("certificates/a/cert.pdf", "write")).rejects.toThrow(AccessDenied);
+    await expect(user().write("Certificate", "update", { id: "cert", issuedByUserId: "alice", issuedByProfileId: "alice-profile", issuedBy: "Alice" })).resolves.toBeUndefined();
+    draft.issuedByUserId = "alice";
+    await expect(user().path("certificates/a/cert.pdf", "write")).resolves.toBeUndefined();
+    await expect(admin().path("certificates/a/cert.pdf", "write")).rejects.toThrow(AccessDenied);
+    await expect(user().write("Certificate", "update", { id: "cert", certificateNumber: "C-9" })).rejects.toThrow(AccessDenied);
+    await expect(user().write("Certificate", "update", { id: "cert", s3Key: "certificates/a/other.pdf" })).rejects.toThrow(AccessDenied);
+  });
 });

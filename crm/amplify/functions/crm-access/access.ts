@@ -1,3 +1,4 @@
+import { finalPolicyNumber } from "../../../../shared/certificatePolicy";
 import { assertQuoteDeletion } from './quote-deletion';
 import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { carrierFeeOnly } from '../../../../shared/carrierFeeOnly';
@@ -151,6 +152,17 @@ export class AccountAccess {
     if (!value || !await this.canRecord(model, value)) throw new AccessDenied();
     return value;
   }
+  private async checkCertificateIssuer(input: RecordData) {
+    const profileId = id(input.issuedByProfileId);
+    if (!profileId || input.issuedByUserId !== this.actor) throw new AccessDenied();
+    const profile = await this.get("UserProfile", profileId);
+    if (!profile || profile.userId !== this.actor) throw new AccessDenied();
+    if (id(profile.signatureKey).replace(/\.[^./]+$/, "") !== `signatures/${profileId}` ||
+        [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim() !== input.issuedBy) {
+      throw new Error("Verify your signature in Settings and review the certificate again.");
+    }
+  }
+
   async write(model: string, operation: string, input: RecordData) {
     if (RETIRED_MODELS.includes(model)) throw new AccessDenied();
     // Field-level delete grants are required for whole-account deletion, but
@@ -170,6 +182,43 @@ export class AccountAccess {
     }
     if(model==="Account"&&Object.hasOwn(input,"brokerFeeHistory"))throw new Error("Signed disclosure retention history is server-owned.");
     if(model==="Account"&&operation==="delete"&&(await this.get("Account",id(input.id)))?.brokerFeeHistory)throw new Error("Accounts with signed fee disclosures must retain their document history.");
+    if (model === "Certificate") {
+      if (operation === "create") {
+        if (input.s3Key || !id(input.certificateNumber)) throw new AccessDenied();
+        const account = await this.requireRecord("Account", id(input.accountId));
+        if (account.stage !== "CLIENT") throw new Error("Only client accounts can issue certificates.");
+        if (!Array.isArray(input.policyIds) || !input.policyIds.length) throw new Error("Select a policy for this certificate.");
+        for (const policyId of input.policyIds) {
+          const policy = await this.requireRecord("Policy", id(policyId));
+          if (policy.accountId !== input.accountId) throw new AccessDenied();
+          if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+        }
+        if (input.replacesCertificateId || input.replacementReason) {
+          const prior = await this.requireRecord("Certificate", id(input.replacesCertificateId));
+          if (prior.accountId !== input.accountId || !prior.s3Key || !id(input.replacementReason).trim()) {
+            throw new Error("Choose an issued certificate on this account and record the replacement reason.");
+          }
+        }
+        await this.checkCertificateIssuer(input);
+      } else {
+        const prior = await this.requireRecord("Certificate", id(input.id));
+        if (prior.s3Key) {
+          if (operation === "delete" || Object.keys(input).some(k => !["id", "lastWriteBy", "deliveredAt"].includes(k))) {
+            throw new Error("Issued certificates are retained unchanged. Create a replacement certificate.");
+          }
+        } else {
+          // Once recorded, the reviewed holder, policies and number travel together.
+          // A legacy unfinished row can acquire its issuing identity exactly once.
+          if (prior.issuedByUserId && prior.issuedByUserId !== this.actor) throw new AccessDenied();
+          const claim = !prior.issuedByUserId && input.issuedByUserId === this.actor && !!id(input.issuedBy);
+          if (claim) await this.checkCertificateIssuer(input);
+          const allowed = claim ? ["id", "lastWriteBy", "issuedBy", "issuedByUserId", "issuedByProfileId"] : ["id", "lastWriteBy", "s3Key"];
+          if (Object.keys(input).some(k => !allowed.includes(k))) throw new AccessDenied();
+          if (operation === "update" && !claim &&
+              (!prior.issuedByUserId || input.s3Key !== `certificates/${prior.accountId}/${prior.id}.pdf`)) throw new AccessDenied();
+        }
+      }
+    }
     if (model === "Document") {
       const previous = input.id ? await this.get("Document", id(input.id)) : undefined;
       if (input.category === "BROKER_FEE_DISCLOSURE" || previous?.category === "BROKER_FEE_DISCLOSURE") throw new Error("Signed broker fee disclosures are preserved by the signing service and cannot be replaced or deleted.");
@@ -390,9 +439,12 @@ export class AccountAccess {
       if (path.split("/").length !== 3) throw new AccessDenied();
       if (prefix === "certificates") {
         const certificate = await this.get("Certificate", second.replace(/\.pdf$/, ""));
-        if (operation === "delete" && this.admin && !certificate) return;
         if (!certificate || certificate.accountId !== account || second !== `${id(certificate.id)}.pdf` || operation === "delete" && !this.admin) throw new AccessDenied();
         if (operation === "read" && certificate.s3Key !== path) throw new AccessDenied();
+        if (operation === "write" && certificate.issuedByUserId !== this.actor) throw new AccessDenied();
+        if ((operation === "write" || operation === "delete") && certificate.s3Key) {
+          throw new Error("Issued certificate files cannot be replaced or deleted. Create a replacement certificate.");
+        }
       }
       if (prefix === "property-photos") {
         if (!/^(coverPhotoKey|aerialPhotoKey|plotPlanKey)-.+$/.test(second)) throw new AccessDenied();
