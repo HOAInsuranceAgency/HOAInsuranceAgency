@@ -16,7 +16,7 @@ See `docs/CONSOLIDATED-CRM-DESIGN-REVIEW.md` for the current scope, review steps
 
 Open the [fictional client’s Policies tab](http://127.0.0.1:8915/accounts/maple?scenario=letter&tab=policies) using the port you started above.
 
-1. Select **Unit owner letter** or **Prepare unit owner letter** in the property policy’s post-bind handoff.
+1. Select **Prepare unit owner letter** in the property policy’s post-bind handoff. Older policies without a handoff have the same action on their policy row.
 2. Check the property details and management contact. Enter sewer backup terms or mark them as unavailable. Select the separate liability and D&O policies to review their limits.
 3. Choose **Review PDF** and review all three pages. **Edit details** returns to the same draft.
 4. Select **Save PDF to Documents**, then download the letter or open **View in Documents** to see it linked to SAMPLE-101.

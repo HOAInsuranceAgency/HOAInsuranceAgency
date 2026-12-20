@@ -123,6 +123,10 @@ function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
   const propertyIds = sources.filter(s => s.lines.includes('property')).map(s => s.policy.id);
   const letterDisabled = saving || !!editing || policyRes.loading || !carrierRes.loaded || carrierRes.loading ||
     !!(policyRes.error || policyRes.refreshError || carrierRes.error || carrierRes.refreshError);
+  const letterAction = (id: string, disabled = false) => propertyIds.includes(id) && (
+    <Button variant="pill" controlSize="compact" disabled={disabled || letterDisabled}
+      onClick={() => setLetter({ sources, initialId: id })}>Prepare unit owner letter</Button>
+  );
   const remaining=handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'));
   const billingOpen=remaining.some(t=>t.id==='invoicePreparation');
   const setupOpen=remaining.some(t=>t.id==='commissionSetup');
@@ -134,12 +138,7 @@ function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
     : handoffs.length===policies.length ? 'Handoff complete. No outstanding tasks for these policies.' : undefined;
   return (
     <div className="card">
-      <div className="section-header">
-        <h2>Policies</h2>
-        {propertyIds.length > 0 && <Button disabled={letterDisabled} onClick={() => setLetter({ sources })}>
-          Unit owner letter
-        </Button>}
-      </div>
+      <h2>Policies</h2>
       {letter && edit && <UnitOwnerLetter {...letter} {...{ accountId, accountName, today, carriers }}
         onClose={() => setLetter(undefined)} onSaved={() => setDocumentRevision(n => n + 1)} />}
       <p className="record-section-intro">Review recorded coverage, then track issuance, policy review and delivery in the handoff checklist.</p>
@@ -151,11 +150,7 @@ function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
         : policies.some(p=>!carrierPolicyNumber(p.policyNumber,p.id)) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
         : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
       <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId}
-        documentRevision={documentRevision}
-        letterAction={(id, disabled) => propertyIds.includes(id) && (
-          <Button variant="link" controlSize="compact" disabled={disabled || letterDisabled}
-            onClick={() => setLetter({ sources, initialId: id })}>Prepare unit owner letter</Button>
-        )}
+        documentRevision={documentRevision} letterAction={letterAction}
         policyNumbers={Object.fromEntries(policies.map(p=>[p.id,displayPolicyNumber(p.policyNumber,p.id)]))}/>
 
       {editing && currentPolicy && (
@@ -255,6 +250,8 @@ function AccountPolicies({ accountId, accountName = "" }: PoliciesProps) {
                     <button className="link" disabled={saving || policyRes.loading || Boolean(policyRes.error) || Boolean(editing) || !carrierRes.loaded || carrierRes.loading || Boolean(carrierRes.error)} onClick={() => setEditing(p)}>
                       Edit
                     </button>
+                    {/* Older policies can predate handoffs. Wait for the handoff list before offering a row action. */}
+                    {work && !handoffPolicyIds.includes(p.id) && letterAction(p.id)}
                   </td>
                 </tr>
               ))}

@@ -103,10 +103,10 @@ export default function PolicyHandoffs({accountId,policyNumbers={},onLoaded,onSu
         <div className="toolbar">
           <p className="small muted">{h.requestedOwnerId?`Awaiting ${name(h.requestedOwnerId)} to accept. ${name(h.ownerId)} remains responsible.`:'The current owner remains responsible until a teammate accepts.'}</p>
           {permissions.edit&&h.requestedOwnerId===actor&&!!actor&&<Button disabled={busy||formOpen} onClick={()=>void update(h,{action:'ACCEPT_OWNER'})}>Accept handoff</Button>}
-          {canManage(h)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>changeOwner(h)}>Transfer ownership</Button>}
+          {canManage(h)&&<Button controlSize="compact" variant="pill" disabled={busy||formOpen} onClick={()=>changeOwner(h)}>Transfer ownership</Button>}
           {!issueOpen && permissions.edit && letterAction?.(h.policyId, busy || formOpen)}
-          {canManage(h,reviewer)&&h.policyNumberChange?.status!=='PENDING'&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number:h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||''});setEvidence('');setError('');}}>Propose final policy number</Button>}
-          {!issueOpen&&reviewer&&canUpdate(h,reviewer)&&<Button controlSize="compact" variant="link" disabled={busy||formOpen} onClick={()=>{setDiscrepancy(h);setEvidence('');setError('');}}>Report discrepancy</Button>}
+          {canManage(h,reviewer)&&h.policyNumberChange?.status!=='PENDING'&&<Button controlSize="compact" variant="pill" disabled={busy||formOpen} onClick={()=>{setNumberChange({handoff:h,review:false,number:h.policyNumberChange?.status==='APPLIED'?h.policyNumberChange.proposedNumber:policyNumbers[h.policyId]||''});setEvidence('');setError('');}}>Propose final policy number</Button>}
+          {!issueOpen&&reviewer&&canUpdate(h,reviewer)&&<Button controlSize="compact" variant="pill" disabled={busy||formOpen} onClick={()=>{setDiscrepancy(h);setEvidence('');setError('');}}>Report discrepancy</Button>}
         </div>
         {h.policyNumberChange&&<div className={h.policyNumberChange.status==='PENDING'?'alert warning':'small muted'}>
           <strong>{h.policyNumberChange.status==='PENDING'?'Policy number awaiting review':h.policyNumberChange.status==='APPLIED'?'Policy number updated':'Policy number returned for correction'}</strong>
