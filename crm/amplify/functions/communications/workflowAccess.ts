@@ -5,7 +5,7 @@ import { batchGet, db, get, type Row } from './store';
 
 const directory = new CognitoIdentityProviderClient();
 
-async function members(group: string) {
+async function members(group: 'OWNER' | 'ADMIN') {
   const ids = new Set<string>(), seen = new Set<string>();
   let token: string | undefined;
   do {
@@ -65,30 +65,21 @@ async function disabledUsers(ids:string[]) {
   return new Set(statuses.filter(r=>r.disabled).map(r=>r.userId));
 }
 
-// Only the agency settings editor needs all producers and staff. Account reads
-// include global roles and the assigned rep, never unrelated salespeople.
-export async function workflowAccess(accountId?: string, candidates?: string[]) {
+// Account handoffs include only global roles and the current assigned rep.
+export async function workflowAccess(accountId:string) {
   const [owners, admins, workflow] = await Promise.all([
     members('OWNER'), members('ADMIN'),
-    accountId ? get<{salespersonId?: string}>(`workflow:${accountId}`) : undefined,
+    get<{salespersonId?: string}>(`workflow:${accountId}`),
   ]);
   const roster=new Set([...owners,...admins]);
   const rep=workflow?.data.salespersonId;
-  if (!accountId) {
-    const agency=await Promise.all([members('PRODUCER'),members('STAFF')]);
-    for(const group of agency) for(const id of group) roster.add(id);
-  } else if (rep && !roster.has(rep) && (!candidates||candidates.includes(rep)) && await assignedMember(rep)) {
-    roster.add(rep);
-  }
-  const ids=candidates ? [...new Set(candidates)].filter(id=>roster.has(id)) : [...roster];
+  if (rep && !roster.has(rep) && await assignedMember(rep)) roster.add(rep);
+  const ids=[...roster];
   const [eligibility,disabled]=await Promise.all([eligibilityRows(ids),disabledUsers(ids)]);
-  const enabled=new Set<string>(), globalIds=new Set<string>(), accountIds=new Set<string>();
+  const accountIds=new Set<string>();
   for (const id of ids) {
     const entry=eligibility.get('eligibility:'+id);
-    if (!entry?.data.enabled || entry.data.userId!==id || disabled.has(id)) continue;
-    enabled.add(id);
-    if (admins.has(id) || owners.has(id)) globalIds.add(id);
-    if (globalIds.has(id) || id===rep) accountIds.add(id);
+    if (entry?.data.enabled && entry.data.userId===id && !disabled.has(id)) accountIds.add(id);
   }
-  return {enabled, globalIds, accountIds, workflow, eligibility, ownerIds:new Set([...owners].filter(id=>enabled.has(id)))};
+  return {accountIds};
 }
