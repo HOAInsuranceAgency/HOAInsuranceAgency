@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FrontHandoffInput, HandoffQueueItem } from '../../../shared/frontLead';
+import { isIndividualThread, type FrontHandoffInput, type HandoffQueueItem } from '../../../shared/frontLead';
 import type { LeadWorkflow, WorkflowContext } from '../../../shared/leadWorkflow';
 import { isAssignableSalesperson } from '../../../shared/salespersonOwnership';
 import { useIsAdmin } from '../lib/auth';
@@ -33,7 +33,8 @@ export function FrontHandoffForm({ workflow, context, conversationId, suggestedS
   };
   const pending = latest?.status === 'PENDING' && latest.from === workflow.salespersonId;
   const selected = eligible.find(m => m.userId === (pending ? latest.to : to));
-  const routing = selected && !selected.frontId ? 'This teammate has no Front mapping. Check the Front assignee separately.'
+  const routing = isIndividualThread(conversationId) ? 'Your inbox and email history stay private.'
+    : selected && !selected.frontId ? 'This teammate has no Front mapping. Check the Front assignee separately.'
     : context.frontContext?.routing === 'MANUAL' ? 'This conversation will keep its manual Front assignment.' : '';
   if (!workflow.salespersonId) return <p>Assign a salesperson in the CRM first.</p>;
   if (pending) return <>
@@ -44,7 +45,9 @@ export function FrontHandoffForm({ workflow, context, conversationId, suggestedS
       <div><dt>Outstanding items</dt><dd>{latest.outstanding}</dd></div>
       <div><dt>Requested next action</dt><dd>{latest.nextAction}</dd></div>
     </dl>
-    {latest.conversationId !== conversationId
+    {latest.conversationId !== conversationId && isIndividualThread(latest.conversationId)
+      ? <p>{admin ? 'Review this request in Handoff requests below.' : 'This request was made from an individual inbox.'}</p>
+      : latest.conversationId !== conversationId
       ? <button className="secondary" onClick={() => open('https://app.frontapp.com/open/' + latest.conversationId)}>Open the original conversation</button>
       : admin ? <>
         <p className="muted small">Approval changes CRM access and keeps the existing follow-up date. {routing}</p>
@@ -88,6 +91,35 @@ export function FrontHandoffForm({ workflow, context, conversationId, suggestedS
   </>;
 }
 
+function IndividualReview({ row, refresh }: { row: HandoffQueueItem; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { accountId, conversationId, review } = row;
+  if (!review) return null;
+  const { version, handoffVersion, from, to, summary, outstanding, nextAction } = review;
+  async function decide(decision: 'APPROVE' | 'DECLINE') {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      await communicationRequest('frontHandoff', { accountId, conversationId, version, handoffVersion, decision }, true);
+      await refresh();
+    } catch {
+      setError('Could not confirm the decision. Refresh requests before trying again.');
+    } finally { setBusy(false); }
+  }
+  return <details>
+    <summary>{row.name} · Individual inbox</summary>
+    <p>{from} → {to}</p>
+    <p>{summary}</p><p>Outstanding items · {outstanding}</p><p>Next action · {nextAction}</p>
+    <p className="muted small">Approval transfers CRM access and keeps the follow-up date. The email stays in the original inbox.</p>
+    <div className="front-sales-buttons">
+      <button disabled={busy} onClick={() => void decide('APPROVE')}>Approve and transfer</button>
+      <button className="secondary" disabled={busy} onClick={() => void decide('DECLINE')}>Decline</button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </details>;
+}
+
 /** Mounted only while an administrator is reviewing requests. */
 function PendingHandoffs({ open }: { open: (url: string) => void }) {
   const [tokens, setTokens] = useState<string[]>([]);
@@ -97,7 +129,8 @@ function PendingHandoffs({ open }: { open: (url: string) => void }) {
   return <>
     {page.loading ? <p role="status">Checking handoffs…</p> : page.error ? <p role="alert">{page.error}</p> :
       rows.length ? rows.map(row => <div key={row.accountId} className="front-queue-item">
-        <button className="link" onClick={() => open('https://app.frontapp.com/open/' + row.conversationId)}>{row.name}</button>
+        {isIndividualThread(row.conversationId) ? <IndividualReview row={row} refresh={page.refetch} /> :
+          <button className="link" onClick={() => open('https://app.frontapp.com/open/' + row.conversationId)}>{row.name}</button>}
         <span className="small muted">{compactDateTime(row.at)}</span>
       </div>) : <p className="muted small">{nextToken || page.data?.nextToken ? 'No current requests on this page.' : 'No handoffs awaiting review.'}</p>}
     <div className="front-sales-buttons">

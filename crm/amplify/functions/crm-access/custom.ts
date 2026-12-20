@@ -1,4 +1,5 @@
 import { validIntegratedCommunicationTransport } from "../../../../shared/apiOperations";
+import { isIndividualThread, sidebarLinkKey } from '../../../../shared/frontLead';
 import { DIRECTORY_READS } from '../../../../shared/relationships';
 import { AccountAccess } from "./access";
 import { AccessDenied, id, object, type RecordData } from "./policy";
@@ -131,10 +132,14 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     return;
   }
   let accountId = id(input.accountId);
+  const threadId = id(input.conversationId);
+  const sidebarKey = sidebarLinkKey(access.actor, threadId);
+  if (isIndividualThread(threadId) && !['context', 'linkConversation', 'frontHandoff', 'updateFrontLead'].includes(op))
+    throw new AccessDenied();
   if (op === 'updateFrontLead' || op === 'frontHandoff') {
     if (op === 'frontHandoff' && !['REQUEST', 'CANCEL'].includes(id(input.decision))) throw new AccessDenied();
     await access.requireAccount(accountId);
-    await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
+    await communicationAccount(access, sidebarKey, accountId);
     return;
   }
   if (accountOperations.has(op) && accountId) await access.requireAccount(accountId);
@@ -142,8 +147,8 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   // treat an existing, inaccessible link as an empty conversation. The handler
   // verifies the inbox and rechecks the canonical link after any Front merge.
   if ((op === 'context' && !accountId || op === 'linkConversation' && accountId)
-    && /^cnv_[a-z0-9]+$/.test(id(input.conversationId))
-    && !await access.get('Communication', `front-link:${id(input.conversationId)}`)) {
+    && (/^cnv_[a-z0-9]+$/.test(threadId) || isIndividualThread(threadId))
+    && !await access.get('Communication', sidebarKey)) {
     if (op === 'context') return;
     // Keep the usual policy-parent check for a first renewal link.
     if (input.policyId) {
@@ -152,8 +157,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     }
     return;
   }
-  if (input.conversationId) accountId ||= await communicationAccount(access, `front-link:${id(input.conversationId)}`);
-  if (input.conversationId) await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
+  if (input.conversationId) accountId = await communicationAccount(access, sidebarKey, accountId || undefined);
   if (op === "context" || op === "routeConversation") { if (!accountId) throw new AccessDenied(); return; }
   if (op === "reviewIssue") { await communicationAccount(access, id(input.id), accountId); return; }
   if (["activity", "refreshSeen", "recordCallOutcome", "linkActivity"].includes(op)) {

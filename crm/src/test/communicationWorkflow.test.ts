@@ -285,6 +285,45 @@ describe('Front sidebar leads', () => {
     return handler({ arguments: read ? { readOperation: operation, input } : { operation, input },
       identity: { sub: admin ? 'admin' : 'brian', groups: [admin ? 'ADMIN' : 'PRODUCER'] } as never });
   }
+  const bookmark = 'pvt_' + '1'.repeat(64);
+  it('creates a personal bookmark without a shared Front link, history import, assignment or provider access', async () => {
+    const { permittedConversation } = await import('../../amplify/functions/communications/providers');
+    vi.mocked(permittedConversation).mockClear();
+    const personal = { ...input, front: { ...input.front, conversationId: bookmark } };
+    const created = await run('createLead', personal);
+    expect(created.ok).toBe(true);
+    expect(await run('createLead', personal)).toEqual(created);
+    expect(record('front-bookmark:brian:' + bookmark)).toMatchObject({ kind: 'FRONT_BOOKMARK', accountId: created.id });
+    expect(record('workflow:' + created.id).data.conversationId).toBeUndefined();
+    expect(await access('context', { conversationId: bookmark }, false, true)).toMatchObject({ workflow: { accountId: created.id } });
+    expect(await access('context', { conversationId: bookmark }, true, true)).toMatchObject({ workflow: null });
+    expect((await run('createLead', { ...personal, requestId: 'duplicate-creation-in-front-1234' })).ok).toBe(false);
+    expect(entries('LINK')).toHaveLength(0);
+    expect(h.records.has('comms:conversation-backfill:' + bookmark)).toBe(false);
+    expect(entries('OPERATION')).toHaveLength(0);
+    expect(permittedConversation).not.toHaveBeenCalled();
+  });
+  it('links an existing lead only for its owner and keeps private mail out of the admin transfer', async () => {
+    const edit = await editable();
+    const link = { accountId: 'a1', conversationId: bookmark };
+    const primary = record('workflow:a1').data.conversationId;
+    expect((await run('linkConversation', link, 'sally')).ok).toBe(false);
+    expect((await run('linkConversation', link)).ok).toBe(true);
+    expect(record('workflow:a1').data.conversationId).toEqual(primary);
+    expect((await run('updateFrontLead', { ...edit, ...link, fields: { unitCount: 21 } }, 'sally')).ok).toBe(false);
+    expect((await run('updateFrontLead', { ...edit, ...link, fields: { unitCount: 21 } })).ok).toBe(true);
+    expect((await run('frontHandoff', { ...transfer, ...link })).ok).toBe(true);
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ items: [
+      { accountId: 'a1', conversationId: bookmark, review: { summary: 'Renewal soon', version: 1, handoffVersion: 1 } },
+    ] });
+    const approve = { ...transfer, ...link, decision: 'APPROVE', handoffVersion: 1 };
+    expect(await access('frontHandoff', { ...approve, conversationId: 'pvt_' + '2'.repeat(64) })).toMatchObject({ ok: false });
+    expect(await access('frontHandoff', approve)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('sally');
+    expect(await access('context', { conversationId: bookmark }, false, true)).toMatchObject({ ok: false });
+    expect(entries('COMMUNICATION').every(r => !r.data.conversationId)).toBe(true);
+    expect(entries('OPERATION')).toHaveLength(0);
+  });
   it('does not hide suggestions or imply more quotes when only unrelated scan results remain', async () => {
     await editable();
     const unrelated = async () => ({ data: [], nextToken: 'another-account' });

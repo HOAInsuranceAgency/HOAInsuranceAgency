@@ -3,12 +3,15 @@ import Front, { type ApplicationMessageId } from "@frontapp/plugin-sdk";
 import LeadWorkflowPanel from "../components/LeadWorkflowPanel";
 import { FrontHandoffQueue } from '../components/FrontHandoff';
 import { blankLead, suggestedLead } from '../lib/frontLead';
+import { individualChannel, individualReference, type ReadIndividualMail } from '../lib/individualFront';
+import { isIndividualThread } from '../../../shared/frontLead';
 import { client, friendlyError } from "../lib/client";
 import { communicationRequest as request } from "../lib/communications";
 import { listAllPages } from "../lib/pagination";
 
 export default function FrontSidebar() {
   const activeId = useRef<string | null>(null);
+  const inboxReader = useRef<ReadIndividualMail>();
   const [seed, setSeed] = useState(blankLead);
   const searchVersion = useRef(0);
   const scope = useRef(0), smsFlight = useRef<object | null>(null), linkFlight = useRef<object | null>(null);
@@ -19,22 +22,49 @@ export default function FrontSidebar() {
   const [searchBusy, setSearchBusy] = useState(false), [searched, setSearched] = useState(false);
   const [revision, setRevision] = useState(0), [purpose, setPurpose] = useState("PROSPECT");
   useEffect(() => {
+    let selected: string | undefined;
     const subscription = Front.contextUpdates.subscribe(context => {
       const conversation = "conversation" in context ? context.conversation : undefined;
       const id = conversation?.id ?? null;
+      const channel = conversation && individualChannel(conversation, context.teammate?.id);
+      const key = channel ? context.teammate.id + ':' + id : id || '';
+      // Front supplies SDK functions through a Proxy. They may not be own properties.
+      inboxReader.current = channel && context.type === 'singleConversation'
+        ? () => context.listMessages() : undefined;
       setSeed(conversation ? suggestedLead(conversation) : blankLead);
-      if (id === activeId.current) return;
+      if (selected === key) return;
+      selected = key;
       scope.current++; smsFlight.current = null; linkFlight.current = null; setLinkBusy(false);
       searchVersion.current++; setSearchBusy(false); setSearched(false);
       setPurpose("PROSPECT"); setSmsBusy(false);
-      activeId.current = id; setConversationId(id); setSmsTo(""); setSmsBody(""); setStatus(id ? "" : "Select one conversation in Front."); setSearch(""); setMatches([]); setError("");
+      activeId.current = channel ? null : id;
+      setConversationId(activeId.current); setSmsTo(""); setSmsBody(""); setStatus(id ? "" : "Select one conversation in Front."); setSearch(""); setMatches([]); setError("");
+      if (id && channel) {
+        const generation = scope.current;
+        void individualReference(context.teammate.id, id).then(ref => {
+          if (generation !== scope.current) return;
+          activeId.current = ref;
+          setConversationId(ref);
+        }).catch(() => {
+          if (generation === scope.current) setError('Could not identify this individual conversation. Reopen the sidebar in Front.');
+        });
+      }
     });
     return () => { scope.current++; searchVersion.current++; smsFlight.current = null; linkFlight.current = null; subscription.unsubscribe(); };
   }, []);
   const open = (url: string) => { void Front.openUrl(url); };
   return <main className="front-crm-sidebar">{status && <div className="card front-empty"><h1>Your lead workspace</h1><p>{status}</p><p className="muted small">Contact details, communication history, and the account salesperson will appear here.</p></div>}
     {error && <p role="alert" className="error-text workflow-notice">{friendlyError(error, "Could not complete that action. Please try again.")}</p>}
-    {conversationId && <><LeadWorkflowPanel key={`${conversationId}:${revision}`} conversationId={conversationId} onOpen={open} seed={seed}
+    {conversationId && <>
+      {isIndividualThread(conversationId) && <p className="card small">Individual agency inbox · Only you see this link. Your team can see saved CRM details and handoff notes. Email history stays in Front.</p>}
+      <LeadWorkflowPanel key={`${conversationId}:${revision}`} conversationId={conversationId} onOpen={open} seed={seed}
+      readIndividual={isIndividualThread(conversationId) ? async () => {
+        if (activeId.current !== conversationId || !inboxReader.current) throw new Error('Reopen the selected conversation.');
+        const generation = scope.current;
+        const page = await inboxReader.current();
+        if (generation !== scope.current) throw new Error('The selected conversation changed.');
+        return page;
+      } : undefined}
       onReplyDraft={async (id, body) => {
         if (activeId.current !== conversationId) throw new Error('Select the original conversation before drafting.');
         await Front.createDraft({ replyOptions: { type: 'reply', originalMessageId: id as ApplicationMessageId },

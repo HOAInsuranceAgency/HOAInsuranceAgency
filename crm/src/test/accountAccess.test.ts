@@ -479,6 +479,21 @@ describe("custom API operations", () => {
     await expect(call("createLead", { salespersonId: "alice" }, admin())).resolves.toBeUndefined();
     await expect(call("setResponsibilities", { accountId: "owned", salespersonId: "alice" }, admin())).resolves.toBeUndefined();
   });
+  it('isolates individual sidebar links by CRM user and never treats them as provider conversations', async () => {
+    const conversationId = 'pvt_' + '1'.repeat(64);
+    const context = () => authorizeCustom(user(), 'communicationRead', { readOperation: 'context', input: { conversationId } });
+    records['Communication:front-bookmark:bob:' + conversationId] = { accountId: 'b' };
+    await expect(context()).resolves.toBeUndefined();
+    await expect(call('linkConversation', { conversationId, accountId: 'b' })).rejects.toThrow(AccessDenied);
+    await expect(call('linkConversation', { conversationId, accountId: 'a' })).resolves.toBeUndefined();
+    await expect(call('updateFrontLead', { conversationId, accountId: 'a' })).rejects.toThrow(AccessDenied);
+    records['Communication:front-bookmark:alice:' + conversationId] = { accountId: 'a' };
+    await expect(call('updateFrontLead', { conversationId, accountId: 'a' })).resolves.toBeUndefined();
+    await expect(call('routeConversation', { conversationId, accountId: 'a' })).rejects.toThrow(AccessDenied);
+    await expect(call('archive', { conversationId, accountId: 'a' })).rejects.toThrow(AccessDenied);
+    records['Communication:workflow:a'] = { data: { salespersonId: 'bob' } };
+    await expect(context()).rejects.toThrow(AccessDenied);
+  });
   it('permits an unlinked Front thread without granting access to another rep’s records', async () => {
     const context = (conversationId: string) => authorizeCustom(user(), 'communicationRead', { readOperation: 'context', input: { conversationId } });
     await expect(context('cnv_new')).resolves.toBeUndefined();

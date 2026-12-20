@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { displayedLeadProgress, LEAD_PROGRESS_LABELS } from '../../../shared/leadProgress';
 import type { Communication, LeadWorkflow, WorkflowContext } from '../../../shared/leadWorkflow';
-import type { FrontLeadUpdate } from '../../../shared/frontLead';
+import { isIndividualThread, type FrontLeadUpdate } from '../../../shared/frontLead';
+import { individualActivity, type ReadIndividualMail } from '../lib/individualFront';
+import { useAsyncResource } from '../lib/useAsyncResource';
 import type { AccountCommunicationSummary } from '../lib/communicationContracts';
 import { compactDateTime, communicationChannelLabels } from '../lib/communicationLabels';
 import { communicationRequest } from '../lib/communications';
@@ -14,6 +16,7 @@ import { FrontHandoffForm } from './FrontHandoff';
 import './FrontSalesTools.css';
 
 export interface SalesThread {
+  readIndividual?: ReadIndividualMail;
   onReplyDraft: (messageId: string, body: string) => Promise<void>;
   context: WorkflowContext;
   workflow: LeadWorkflow;
@@ -45,7 +48,7 @@ function quoteProgress(summary: AccountCommunicationSummary) {
   return (text || 'No quotes recorded') + ((summary.moreQuotes ?? summary.more) ? ' · See CRM for the full list' : '');
 }
 
-export default function FrontSalesTools({ context, workflow, conversationId, summary, seed, open,
+export default function FrontSalesTools({ context, workflow, conversationId, summary, seed, open, readIndividual, refreshKey,
   onDenied, onInteraction, refreshContext, refreshSummary, onReplyDraft }: Props) {
   const [mode, setMode] = useState<Mode>();
   const [selected, setSelected] = useState<string[]>([]);
@@ -56,7 +59,11 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
   const [busy, setBusy] = useState(false);
   const lock = useRef(false), mounted = useMounted();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { response, outreach, email } = customerActivity(context);
+  const individual = isIndividualThread(conversationId);
+  const mail = useAsyncResource(() => individualActivity(context, readIndividual),
+    [conversationId, workflow.accountId, context.frontContext?.purpose, refreshKey],
+    { initialData: [], manual: !individual, clearDataOnError: () => true });
+  const { response, outreach, email } = customerActivity({ ...context, communications: [...mail.data, ...context.communications] });
   const suggestions = email && summary.updatedAt ? emailSuggestions(email, summary, seed) : [];
   const checklist = submissionChecklist(summary);
   const missing = checklist.filter(item => item.state === 'missing');
@@ -118,7 +125,9 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
       accountId: workflow.accountId, conversationId, includeTeam: false,
     });
     if (!mounted.current) return false;
-    const latest = customerActivity(current).email;
+    const preview = await individualActivity(current, readIndividual);
+    if (!mounted.current) return false;
+    const latest = customerActivity({ ...current, communications: [...preview, ...current.communications] }).email;
     if (current.workflow?.accountId !== workflow.accountId || current.workflow.disposition === 'BOUND' ||
         current.frontContext?.conversationId !== conversationId || latest?.providerId !== original.providerId ||
         latest.from !== original.from || latest.version !== original.version || latest.text !== original.text)
@@ -165,6 +174,8 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
     handoff: pending ? 'Pending review' : context.frontHandoff?.status === 'COMPLETED' ? 'View handoff' : '',
   };
   return <section className="front-sales" aria-label="Sales tools">
+    {individual && mail.loading && <p role="status">Checking this conversation in Front…</p>}
+    {individual && mail.error && <p className="front-sales-warning">Front could not load this email. Refresh to try again or copy a reply.</p>}
     {notice && <p className="front-sales-success" role="status">{notice}</p>}
     {!mode ? <>
       <div className="front-sales-menu">
@@ -220,14 +231,15 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
                 <small>{item.evidence}</small></span>
             </label>)}
             <button disabled={!selected.length} onClick={applySuggestions}>Save selected updates ({selected.length})</button>
-          </> : <p>{email ? 'No clear changes found in the latest customer email.' : 'No synced customer email is available for this thread yet.'}</p>}
+          </> : <p>{email ? 'No clear changes found in the latest customer email.' :
+            individual ? 'No customer email is available in this conversation.' : 'No synced customer email is available for this thread yet.'}</p>}
         </>}
         {mode === 'replies' && <>
           <label className="field">Reply template<select value={kind} onChange={e => compose(e.target.value as ReplyKind)}>
             {Object.entries(replyLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
           <p className="small muted">{email ? 'Replying to ' + (email.from || 'the latest customer email') + ' · ' + compactDateTime(email.at)
-            : 'No synced customer email on this thread. Copy the text to review in Front.'}</p>
+            : individual ? 'No customer email available. Copy the text to review in Front.' : 'No synced customer email on this thread. Copy the text to review in Front.'}</p>
           <label className="field">Reply text<textarea rows={9} value={body} maxLength={8000} onChange={e => setBody(e.target.value)} /></label>
           <p className="small muted">Switching templates replaces your edits. Review and send in Front.</p>
           <div className="front-sales-buttons">
@@ -239,7 +251,7 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
           </div>
         </>}
         {mode === 'handoff' && <FrontHandoffForm context={context} workflow={workflow} conversationId={conversationId} open={open}
-          suggestedSummary={[summary.name, progress, quotes, response && activityExcerpt(response)].filter(Boolean).join(' · ').slice(0, 800)}
+          suggestedSummary={[summary.name, progress, quotes, !individual && response && activityExcerpt(response)].filter(Boolean).join(' · ').slice(0, 800)}
           outstanding={outstanding || 'None'} onSave={input => void run(async () => {
             const result = await communicationRequest('frontHandoff', input, true);
             return result.notice || 'Handoff saved.';

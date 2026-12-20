@@ -1,8 +1,17 @@
 import type { TeamEligibility } from '../../../../shared/leadWorkflow';
+import { isIndividualThread, sidebarLinkKey } from '../../../../shared/frontLead';
+import { permittedConversation } from './providers';
 import type { ConversationLink } from './events';
 import { historyStopped, restartHistory, type HistoryJob } from './history';
 import { operationRow } from './outbox';
 import { audit, check, get, put, row, type Row, type Write } from './store';
+
+/** Only sidebar operations accept bookmarks. Provider operations still require
+ * a real Front conversation in an explicitly configured inbox. */
+export async function sidebarThread(id: string) {
+  if (isIndividualThread(id)) return { id, assignee: undefined };
+  return permittedConversation(id);
+}
 
 /** Shared by linking an existing account and creating an already-linked lead.
  * Commit these together with the workflow so racers cannot leave orphan leads. */
@@ -12,6 +21,16 @@ export async function conversationLinkWrites(
 ): Promise<Write[]> {
   const { accountId, conversationId: cnv, purpose, context, policyId } = link;
   const changed = old?.data.purpose !== purpose || old?.data.context !== context || old?.data.policyId !== policyId;
+  if (isIndividualThread(cnv)) {
+    if (old && old.kind !== 'FRONT_BOOKMARK') throw new Error('Refresh this conversation before linking it.');
+    if (!changed) return [];
+    // Never create a LINK, primary conversation, backfill or Front side effect.
+    return [
+      put(row('FRONT_BOOKMARK', sidebarLinkKey(actor, cnv), { accountId, conversationId: cnv, purpose, context, policyId },
+        { accountId, previous: old }), old),
+      audit(accountId, actor, 'Individual Front conversation linked', { purpose }),
+    ];
+  }
   const writes: Write[] = [];
   if (changed) {
     writes.push(put(row("LINK", `front-link:${cnv}`, {

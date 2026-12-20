@@ -27,3 +27,16 @@ Use a test prospect thread with a synced inbound email, an earlier outbound emai
 10. **Warm handoff.** As the assigned rep, select a different eligible salesperson and supply the summary, outstanding items and requested next action. Request the handoff. Verify ownership is unchanged, then cancel once and request again. As an admin, open **Handoff requests**, choose the conversation and open **Warm handoff**. Verify the briefing and choose **Approve and transfer**. Check the new owner can see the briefing and internal history, the old owner loses access, and the original follow-up date remains. Verify automatically routed threads follow a mapped salesperson while manual assignments stay in place. Confirm the queue clears on refresh and no customer message was created. Check **Decline** on a separate request.
 
 Record the release, role, panel width and pass or fail for each step. Use only test record IDs and redact any sign-in links.
+
+## Individual agency email
+
+Open a conversation in your own `@protectmyhoa.com` email inbox. Look for **Individual agency inbox** above the lead tools. The sidebar checks the selected Front teammate, inbox ownership and email channel. The CRM login address can be different. Shared conversations continue to use the configured inbox list. Do not add individual mailboxes to that list for sidebar access.
+
+The link belongs to the signed-in CRM user. The CRM stores an opaque bookmark for that thread. It never uses the bookmark to import mail, assign or archive a Front thread, or post comments. Front supplies the selected thread's recent messages to the sidebar while reviewing a linked prospect. Only fields you save, notes and the handoff briefing enter the CRM. A handoff changes CRM access and leaves the conversation in its original inbox. Admins can review the briefing directly under **Handoff requests**.
+
+For QA, use simulated incoming email and a fictional account. Keep all replies unsent.
+
+1. Check that a personal channel owned by another teammate, another domain, and mixed-domain channels do not enter individual mode. Check that the shared sales inbox still uses its existing link.
+2. Create or link a fictional lead. Reopen the same thread and verify the saved details. Verify the CRM has no primary Front conversation from this link, queued Front action or history import.
+3. Review suggestions from the simulated email. Save a selected field, keep the other fields unchanged, and check that the message text stays out of the CRM history. Switch threads during a draft check and verify the draft stays closed.
+4. Submit a handoff request. An admin should be able to review and decide it from the queue without opening the private email. Verify the original rep loses CRM access after approval, the new rep can see the briefing, and the individual email remains private.

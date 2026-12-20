@@ -9,8 +9,8 @@ import { contactKey, priorCarrierKey } from '../../../src/lib/extractionKeys';
 import { validateAccountFields } from '../../../src/lib/accountValidation';
 import { modelPut } from '../lead-intake/handler';
 import { absent, audit, check, commit, db, get, put, row, type Write } from './store';
-import { permittedConversation } from './providers';
-import { conversationLinkWrites } from './conversationLink';
+import { isIndividualThread, sidebarLinkKey } from '../../../../shared/frontLead';
+import { conversationLinkWrites, sidebarThread } from './conversationLink';
 import type { ConversationLink } from './events';
 
 type Input = Record<string, unknown>;
@@ -94,10 +94,10 @@ export async function frontCreation(raw: unknown, fields: Input, wf: LeadWorkflo
   const front = record(raw);
   accountChanges(fields);
   const accountId = wf.accountId;
-  const conversation = await permittedConversation(text(front.conversationId, 'conversation', 100, true));
+  const conversation = await sidebarThread(text(front.conversationId, 'conversation', 100, true));
   const conversationId = conversation.id;
-  if (await get(`front-link:${conversationId}`)) throw new Error('This conversation is already linked. Refresh to see the account.');
-  wf.conversationId = conversationId;
+  if (await get(sidebarLinkKey(actor, conversationId))) throw new Error('This conversation is already linked. Refresh to see the account.');
+  if (!isIndividualThread(conversationId)) wf.conversationId = conversationId;
   const writes = await conversationLinkWrites({
     accountId, conversationId, purpose: 'PROSPECT', context: 'LEAD',
   }, undefined, wf.salespersonId, actor);
@@ -171,9 +171,9 @@ export async function updateFrontLead(input: Input, actor: string, admin: boolea
   const updatedAt = text(input.updatedAt, 'account revision', 64, true);
   if (!Number.isFinite(Date.parse(updatedAt))) throw new Error(changed);
   const fields = accountChanges(record(input.fields));
-  const conversation = await permittedConversation(text(input.conversationId, 'conversation', 100, true));
+  const conversation = await sidebarThread(text(input.conversationId, 'conversation', 100, true));
   const [link, workflow] = await Promise.all([
-    get<ConversationLink>(`front-link:${conversation.id}`), get<LeadWorkflow>(`workflow:${accountId}`),
+    get<ConversationLink>(sidebarLinkKey(actor, conversation.id)), get<LeadWorkflow>(`workflow:${accountId}`),
   ]);
   if (!link || link.data.accountId !== accountId || link.accountId !== accountId ||
       !workflow || workflow.data.accountId !== accountId || workflow.data.disposition === 'BOUND' ||

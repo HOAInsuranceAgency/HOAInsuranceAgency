@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { webcrypto } from 'node:crypto';
+import { individualChannel, individualReference } from '../lib/individualFront';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { WorkflowContext } from '../../../shared/leadWorkflow';
 import type { AccountCommunicationSummary } from '../lib/communicationContracts';
@@ -57,6 +59,97 @@ beforeEach(() => {
     if (operation === 'updateFrontLead') summary = { ...summary, ...input.fields, updatedAt: '2026-02-01T12:00:00Z' };
     return { notice: 'Saved.' };
   });
+});
+
+const individual = (address = 'Rep@ProtectMyHOA.com', ownerId = 'tea_rep') => {
+  const inbox = { id: 'inb_rep', ownerId };
+  return {
+    id: 'cnv_individual', type: 'email', inboxes: [inbox],
+    channels: [{ id: 'cha_rep', type: 'email', inbox, address }],
+    recipient: { name: 'Jane', type: 'email', handle: 'jane@example.test' },
+  } as unknown as Parameters<typeof individualChannel>[0];
+};
+
+it('recognizes only the active teammate’s exact agency domain and preserves the shared inbox path', () => {
+  expect(individualChannel(individual(), 'tea_rep')?.id).toBe('cha_rep');
+  for (const bad of ['rep@protectmyhoa.com.example', 'rep@sub.protectmyhoa.com', 'rep@getgim.com', 'a@b@protectmyhoa.com'])
+    expect(individualChannel(individual(bad), 'tea_rep')).toBeUndefined();
+  expect(individualChannel(individual(), 'tea_other')).toBeUndefined();
+  expect(individualChannel(individual(undefined, 'tim_team'), 'tea_rep')).toBeUndefined();
+  expect(individualChannel({ ...individual(), type: 'sms' }, 'tea_rep')).toBeUndefined();
+  expect(individualChannel({ ...individual(), channels: [...individual().channels, ...individual('rep@example.test').channels] }, 'tea_rep')).toBeUndefined();
+});
+
+async function openIndividual() {
+  vi.stubGlobal('crypto', webcrypto);
+  const conversation = individual();
+  const ref = await individualReference('tea_rep', conversation.id);
+  context.frontContext!.conversationId = ref;
+  context.communications = [];
+  const message = { id: 'msg_direct', date: new Date(at), status: 'inbound', from: { handle: 'jane@example.test' },
+    content: { type: 'html', body: '<div>We have 23 units.</div><div>Private inquiry</div><blockquote>New contact: Wrong Person &lt;old@example.test&gt;</blockquote>' } };
+  const listMessages = vi.fn().mockResolvedValue({ results: [message, { ...message, id: 'msg_draft', date: undefined }] });
+  render(<AdminContext.Provider value={false}><FrontSidebar /></AdminContext.Provider>);
+  act(() => h.select?.({ conversation, teammate: { id: 'tea_rep' }, type: 'singleConversation', listMessages }));
+  await screen.findByText(/Private inquiry/);
+  return { ref, listMessages, message };
+}
+
+it('uses the SDK email only in the individual sidebar and saves only a reviewed change', async () => {
+  try {
+    const { ref } = await openIndividual();
+    expect(ref).toMatch(/^pvt_[a-f0-9]{64}$/);
+    expect(screen.queryByText('Also post as a Front comment')).toBeNull();
+    await click('Email suggestions');
+    expect(screen.queryByText('Add contact')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Unit count/ }));
+    await click('Save selected updates (1)');
+    await screen.findByText('Selected updates saved to the CRM.');
+    expect(h.request).toHaveBeenCalledWith('updateFrontLead', expect.objectContaining({ conversationId: ref, fields: { unitCount: 23 } }), true);
+    await click('Warm handoff');
+    expect((screen.getByLabelText('Short summary') as HTMLTextAreaElement).value).not.toContain('Private inquiry');
+    await click(/Back to sales tools/);
+    await click('Sales replies');
+    await click('Open reply draft');
+    await waitFor(() => expect(h.draft).toHaveBeenCalledWith(expect.objectContaining({
+      replyOptions: { type: 'reply', originalMessageId: 'msg_direct' },
+    })));
+    expect(JSON.stringify(h.request.mock.calls)).not.toMatch(/cnv_individual|Private inquiry|msg_direct|tea_rep|cha_rep/);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('drops a private draft if the selected Front thread changes during verification', async () => {
+  try {
+    const { listMessages, message } = await openIndividual();
+    await click('Sales replies');
+    let finish!: () => void;
+    listMessages.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ results: [message] }); }));
+    await click('Open reply draft');
+    await waitFor(() => expect(finish).toBeDefined());
+    context.frontContext!.conversationId = 'cnv_other';
+    select('cnv_other');
+    await act(async () => finish());
+    await screen.findByText('Sales summary');
+    expect(h.draft).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Private inquiry/)).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('lets admins review the saved individual briefing without opening a private conversation', async () => {
+  const conversationId = 'pvt_' + '1'.repeat(64);
+  const normal = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (operation, input) => operation === 'frontHandoffQueue' ? {
+    items: [{ name: 'Maple HOA', accountId: 'b', conversationId, at, review: { from: 'Jane', to: 'Pat',
+      summary: 'New board contact', outstanding: 'Application', nextAction: 'Call Pat', version: 4, handoffVersion: 3 } }],
+  } : normal(operation, input));
+  show(true);
+  fireEvent.click(await screen.findByText('Handoff requests'));
+  fireEvent.click(await screen.findByText('Maple HOA · Individual inbox'));
+  await click('Approve and transfer');
+  expect(h.open).not.toHaveBeenCalled();
+  expect(h.request).toHaveBeenCalledWith('frontHandoff', {
+    decision: 'APPROVE', accountId: 'b', conversationId, version: 4, handoffVersion: 3,
+  }, true);
 });
 
 it('summarizes the lead and drafts only the missing items the salesperson selects', async () => {

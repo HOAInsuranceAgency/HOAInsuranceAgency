@@ -1,8 +1,8 @@
-import type { FrontHandoff, HandoffDetails, HandoffQueueItem } from '../../../../shared/frontLead';
+import { isIndividualThread, sidebarLinkKey, type FrontHandoff, type HandoffDetails, type HandoffQueueItem } from '../../../../shared/frontLead';
 import type { LeadWorkflow } from '../../../../shared/leadWorkflow';
 import { activeTeamUserCheck } from '../crm-access/user-status';
 import type { ConversationLink } from './events';
-import { permittedConversation } from './providers';
+import { sidebarThread } from './conversationLink';
 import { absent, audit, batchGet, check, commit, get, put, query, row, type Write } from './store';
 import { expected, setResponsibilities, validRole } from './workflow';
 
@@ -44,8 +44,11 @@ export async function frontHandoffQueue(nextToken?: string) {
     const current = records.get(key(accountId)), wf = records.get('workflow:' + accountId);
     if (item.accountId !== accountId || !wf || wf.data.salespersonId !== from || wf.data.disposition === 'BOUND' ||
         current?.version !== item.version || current.kind !== 'FRONT_HANDOFF_PENDING' ||
-        records.has('deleted-account:' + accountId) || !/^cnv_[a-z0-9]+$/.test(conversationId)) continue;
-    items.push({ accountId, conversationId, at, name: String(wf.data.name || 'Lead') });
+        records.has('deleted-account:' + accountId) || (!/^cnv_[a-z0-9]+$/.test(conversationId) && !isIndividualThread(conversationId))) continue;
+    const { to, summary, outstanding, nextAction } = item.data;
+    items.push({ accountId, conversationId, at, name: String(wf.data.name || 'Lead'),
+      ...(isIndividualThread(conversationId) ? { review: { from, to, summary, outstanding, nextAction,
+        version: wf.version, handoffVersion: current.version } } : {}) });
   }
   return { items, nextToken: page.nextToken };
 }
@@ -57,11 +60,15 @@ export async function frontHandoff(input: Record<string, unknown>, actor: string
   const decision = input.decision;
   if (!admin && decision !== 'REQUEST' && decision !== 'CANCEL')
     throw new Error('Only an admin can change the salesperson.');
-  const { id: conversationId } = await permittedConversation(required(input.conversationId, 'a conversation', 100));
-  const [link, wf, old] = await Promise.all([
-    get<ConversationLink>('front-link:' + conversationId),
+  const { id: conversationId } = await sidebarThread(required(input.conversationId, 'a conversation', 100));
+  const [wf, old] = await Promise.all([
     get<LeadWorkflow>('workflow:' + accountId), get<FrontHandoff>(key(accountId)),
   ]);
+  // Admins review a pending CRM briefing without access to the rep's inbox.
+  const review = admin && isIndividualThread(conversationId) && (decision === 'APPROVE' || decision === 'DECLINE');
+  if (review && (!old || old.data.status !== 'PENDING' || old.data.conversationId !== conversationId ||
+      old.data.requestedBy !== old.data.from)) throw new Error(changed);
+  const link = await get<ConversationLink>(sidebarLinkKey(review ? old!.data.requestedBy : actor, conversationId));
   if (!link || link.accountId !== accountId || link.data.accountId !== accountId ||
       !wf || wf.data.accountId !== accountId || wf.data.disposition === 'BOUND' ||
       !wf.data.salespersonId || (!admin && wf.data.salespersonId !== actor) ||
@@ -97,7 +104,7 @@ export async function frontHandoff(input: Record<string, unknown>, actor: string
       ConditionExpression: '#stage = :lead', ExpressionAttributeNames: { '#stage': 'stage' },
       ExpressionAttributeValues: { ':lead': 'LEAD' } } },
     put(row(next.status === 'PENDING' ? 'FRONT_HANDOFF_PENDING' : 'FRONT_HANDOFF', key(accountId), next, { accountId, previous: old }), old),
-    put(row('COMMUNICATION', noteId, { id: noteId, accountId, conversationId, provider: 'crm', providerId: noteId,
+    put(row('COMMUNICATION', noteId, { id: noteId, accountId, ...(isIndividualThread(conversationId) ? {} : { conversationId }), provider: 'crm', providerId: noteId,
       channel: 'NOTE', direction: 'INTERNAL', at, text: note, actorId: actor, status: 'SAVED', version: 1 }, { accountId })),
     audit(accountId, actor, title, { from, to: next.to, requestedBy: next.requestedBy, conversationId, version }),
   ];

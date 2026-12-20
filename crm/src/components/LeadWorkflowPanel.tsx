@@ -6,6 +6,8 @@ import { communicationRequest as request, type WorkflowContext, type TeamEligibi
 import { useAsyncResource } from "../lib/useAsyncResource";
 import { fmtDateTime, fmtProviderPhone, friendlyError } from "../lib/client";
 import { compactDateTime, communicationChannelLabels } from "../lib/communicationLabels";
+import { isIndividualThread } from '../../../shared/frontLead';
+import type { ReadIndividualMail } from '../lib/individualFront';
 import { isAssignableSalesperson } from "../../../shared/salespersonOwnership";
 import "./LeadWorkflowPanel.css";
 import { LeadSnoozeControl } from './LeadSnoozeControl';
@@ -28,7 +30,8 @@ export function ResponsibilitySelect({ label, value, team, onChange, disabled = 
     {eligible.map(t => <option key={t.userId} value={t.userId}>{t.name}</option>)}
   </select></label>;
 }
-export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, seed, onReplyDraft }: {
+export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, seed, onReplyDraft, readIndividual }: {
+  readIndividual?: ReadIndividualMail;
   accountId?: string; conversationId?: string; onOpen?: (url: string) => void; seed?: LeadDraft;
   onReplyDraft?: (messageId: string, body: string) => Promise<void>;
 }) {
@@ -100,6 +103,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
   const fetchedSnooze = resource.data.snooze;
   const snooze = fetchedSnooze && savedSnooze?.accountId === fetchedSnooze.accountId && savedSnooze.version > fetchedSnooze.version ? savedSnooze : fetchedSnooze;
   const sidebar = !!(compact && conversationId && seed);
+  const individual = isIndividualThread(conversationId);
   const followUp = snooze && <section className={sidebar ? `activity-follow-up front-next-action${snooze.followUpOn && snooze.followUpOn <= today ? ' is-due' : ''}` : 'activity-follow-up'} aria-label={sidebar ? 'Next action' : 'Lead follow-up'}><h3>{sidebar ? 'Next action' : 'Follow-up'}</h3>
     <LeadSnoozeControl nextAction={sidebar} key={snooze.accountId} onInteractionChange={onSnoozeInteractionChange} accountName={workflow?.name ?? 'this lead'} snooze={snooze} today={today} onRefresh={resource.refetch} onSaved={saved => {
       setSavedSnooze(current => current && current.version >= saved.version ? current : saved);
@@ -161,10 +165,10 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
   const noteEditor = <>
     {!compact && <h3>Add an internal note</h3>}<div className="field"><textarea disabled={busy} aria-label="Internal note" placeholder="Add a note for your team…" value={note} onChange={e => setNote(e.target.value)} rows={3} /></div>
     <div className="activity-note-actions">
-    <label className="workflow-note-publish"><input type="checkbox" disabled={busy} checked={publish} onChange={e => setPublish(e.target.checked)} /> Also post as a Front comment</label>
+    {!individual && <label className="workflow-note-publish"><input type="checkbox" disabled={busy} checked={publish} onChange={e => setPublish(e.target.checked)} /> Also post as a Front comment</label>}
     <div className="toolbar"><button className="primary" disabled={busy || !note.trim()} onClick={async () => { if (await run("addNote", { accountId: workflow.accountId, text: note, publishToFront: publish, requestId: noteId.current })) { setNote(""); noteId.current = crypto.randomUUID(); } }}>Save note</button></div></div>  </>;
   const conversationTools = <>
-    <BusinessDraftButton accountId={workflow.accountId} conversationId={conversationId ?? workflow.conversationId} />
+    {!individual && <BusinessDraftButton accountId={workflow.accountId} conversationId={conversationId ?? workflow.conversationId} />}
     {(conversationId ?? workflow.conversationId) && <ConversationContext accountId={workflow.accountId} conversationId={(conversationId ?? workflow.conversationId)!} bound={workflow.disposition === "BOUND"} saved={resource.data.frontContext} onSaved={() => void resource.refetch()} />}
     {workflow.disposition !== "BOUND" && <details className="front-disclosure"><summary>Lead status</summary>
       {workflow.disposition === "ACTIVE" ? <><label className="field">Status<select disabled={busy} value={leadStatus} onChange={e => setLeadStatus(e.target.value)}><option value="LOST">Lost</option><option value="DISQUALIFIED">Not a fit</option></select></label><button className="secondary" disabled={busy} onClick={() => void run("setLeadDisposition", { accountId: workflow.accountId, version: workflow.version, disposition: leadStatus })}>Update lead status</button></>
@@ -172,11 +176,11 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     </details>}
 
     {!workflow.humanTakeover && <div className="front-tool-action"><button className="secondary" disabled={busy} onClick={() => void run("cancelAi", { accountId: workflow.accountId, version: workflow.version })}>{compact ? "Handle personally" : "Handle personally / cancel pending AI reply"}</button>{compact && <p className="muted small">Cancels an AI reply that has not been sent.</p>}</div>}
-    {workflow.conversationId && <>
+    {!individual && workflow.conversationId && <>
       {compact && <h3>Assign Front conversation to</h3>}
       <div className="toolbar"><button className={compact ? "secondary" : "link"} disabled={busy} onClick={() => void run("routeConversation", { conversationId: conversationId ?? workflow.conversationId, role: "SALESPERSON" })}>Use salesperson as Front handler</button></div>
     </>}
-    {compact && conversationId && <SidebarActivityLinker accountId={workflow.accountId} conversationId={conversationId} onSaved={() => void resource.refetch()} />}
+    {!individual && compact && conversationId && <SidebarActivityLinker accountId={workflow.accountId} conversationId={conversationId} onSaved={() => void resource.refetch()} />}
   </>;
   const owner = <section className={compact ? "front-team" : "activity-owner"} aria-label="Account owner">
       <div className="toolbar"><h3>Account owner</h3><div className="grow" />{isAdmin && !editingTeam && <button className="link" onClick={() => setEditingTeam(true)}>Edit salesperson</button>}</div>
@@ -190,7 +194,8 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
           <button className="secondary" disabled={busy} onClick={() => { setSalesperson(workflow.salespersonId ?? ""); setEditingTeam(false); }}>Cancel</button>
         </div>
       </>}
-      {resource.data.frontContext && <p className="muted small front-handler">In Front: {frontAssignee}<span>{resource.data.frontContext.routing === "MANUAL" ? "Manually assigned" : "Follows the account salesperson"}</span></p>}
+      {individual ? <p className="muted small">Changing the CRM salesperson leaves your inbox unchanged.</p>
+        : resource.data.frontContext && <p className="muted small front-handler">In Front: {frontAssignee}<span>{resource.data.frontContext.routing === "MANUAL" ? "Manually assigned" : "Follows the account salesperson"}</span></p>}
     </section>;
   return <section className={`card lead-workflow${compact ? "" : " activity-workspace"}`} aria-label="Account communications">
     <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" /><button className="secondary" disabled={resource.loading || salesInteracting} onClick={() => {
@@ -199,7 +204,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     {sidebar && followUp}
     {onOpen && <CommunicationAccountSummary accountId={workflow.accountId} open={open}
       sales={sidebar && !clientWork && snooze && seed && conversationId && onReplyDraft ? {
-        onReplyDraft,
+        onReplyDraft, readIndividual,
         workflow, context: { ...resource.data, snooze }, seed, conversationId: resource.data.frontContext?.conversationId ?? conversationId,
         onInteraction: setSalesInteracting, onDenied: resource.invalidate, refreshKey: summaryRevision, refreshContext: resource.refetch,
       } : undefined}>

@@ -9,7 +9,8 @@ import { tasksRemoved, currentCommunicationIssues } from "./retiredTasks";
 import { isLeadSource } from "../../../../shared/leadSource";
 import { accountPropertyType, normalizePropertyType } from "../../../../shared/propertyType";
 import { restartHistory, type HistoryJob } from "./history";
-import { conversationLinkWrites } from "./conversationLink";
+import { conversationLinkWrites, sidebarThread } from "./conversationLink";
+import { isIndividualThread, sidebarLinkKey } from "../../../../shared/frontLead";
 import { frontAccountRows, frontCreation, updateFrontLead } from "./frontLead";
 import { frontHandoff, frontHandoffQueue, readFrontHandoff } from "./frontHandoff";
 import { reviewOperation, recordCallOutcome, linkActivity } from "./review";
@@ -139,7 +140,15 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       }
       if (op === "frontHandoffQueue") {
         requireAdmin();
-        return { ok: true, ...await frontHandoffQueue(text(input, 'nextToken', 4000) || undefined) };
+        const page = await frontHandoffQueue(text(input, 'nextToken', 4000) || undefined);
+        if (page.items.some(row => row.review)) {
+          const names = new Map((await displayRoster()).map(user => [user.userId, user.name]));
+          for (const row of page.items) if (row.review) {
+            row.review.from = names.get(row.review.from) || 'Previous salesperson';
+            row.review.to = names.get(row.review.to) || 'Unavailable salesperson';
+          }
+        }
+        return { ok: true, ...page };
       }
       if (op === "accountSummary") {
         const id = text(input, "accountId"), client = await dataClient(), account = await client.models.Account.get({ id });
@@ -190,7 +199,13 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         let accountId = text(input, "accountId");
         let frontContext: import("../../../../shared/leadWorkflow").WorkflowContext["frontContext"] | undefined;
         const conversationId = text(input, "conversationId");
-        if (conversationId) { const conversation = await permittedConversation(conversationId); const link = await get<ConversationLink>(`front-link:${conversation.id}`); accountId = link?.data.accountId ?? ""; frontContext = { conversationId: conversation.id, assigneeId: conversation.assignee?.id, routing: link?.data.routing, purpose: link?.data.purpose, context: link?.data.context, policyId: link?.data.policyId }; }
+        if (conversationId) {
+          const conversation = await sidebarThread(conversationId);
+          const link = await get<ConversationLink>(sidebarLinkKey(actor, conversation.id));
+          accountId = link?.data.accountId ?? "";
+          frontContext = { conversationId: conversation.id, assigneeId: conversation.assignee?.id,
+            routing: link?.data.routing, purpose: link?.data.purpose, context: link?.data.context, policyId: link?.data.policyId };
+        }
         if (!accountId) return { ok: true, workflow: null, tasks: [], communications: [], issues: [], ...(includeTeam ? { team: await displayRoster() } : {}) };
         const [wf, communications, issues, members, settings, health, monitor, syncGap, handoff, { account, snooze }] = await Promise.all([
           get<LeadWorkflow>(`workflow:${accountId}`),
@@ -381,8 +396,8 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       return { ok: true, notice: "The team has taken over and future AI sends are blocked. An email already dispatched may still arrive; this action cannot recall it. Check its delivery state in Front before replying." };
     }
     if (op === "linkConversation") {
-      const accountId = text(input, "accountId"), cnv = (await permittedConversation(text(input, "conversationId"))).id;
-      const wf = await ensureWorkflow(accountId), old = await get<ConversationLink>(`front-link:${cnv}`);
+      const accountId = text(input, "accountId"), cnv = (await sidebarThread(text(input, "conversationId"))).id;
+      const wf = await ensureWorkflow(accountId), old = await get<ConversationLink>(sidebarLinkKey(actor, cnv));
       if (!admin && wf.data.salespersonId !== actor) throw new Error("This record is not available to your account. Contact an administrator if it needs to be assigned to you.");
       if (old && (old.accountId !== accountId || old.data.accountId !== accountId)) throw new Error("This conversation already belongs to another account. Review its link first.");
       const purpose = input.purpose === "CARRIER" ? "CARRIER" : input.purpose === "PROSPECT" ? "PROSPECT" : old?.data.purpose ?? "PROSPECT";
@@ -390,7 +405,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       const policyId = context === "RENEWAL" ? text(input, "policyId") || old?.data.policyId : undefined;
       if (policyId) { const policy = await (await dataClient()).models.Policy.get({ id: policyId }); if (policy.errors?.length || policy.data?.accountId !== accountId) throw new Error("Choose a policy on this account"); }
       if (context === "RENEWAL" && !policyId) throw new Error("Choose the policy this renewal concerns");
-      const makePrimary = !wf.data.conversationId && purpose === "PROSPECT";
+      const makePrimary = !isIndividualThread(cnv) && !wf.data.conversationId && purpose === "PROSPECT";
       const writes = await conversationLinkWrites({ accountId, conversationId: cnv, purpose, context, policyId }, old, wf.data.salespersonId, actor, makePrimary);
       if (makePrimary) {
         writes.push(put(row("WORKFLOW", wf.id, { ...wf.data, conversationId: cnv, version: wf.version + 1 }, { accountId, previous: wf }), wf));

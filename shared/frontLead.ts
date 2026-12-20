@@ -1,3 +1,15 @@
+/** An individual thread is a CRM bookmark owned by the signed-in user.
+ * It is never a provider identifier, evidence of access, or a routing target. */
+export function isIndividualThread(value: unknown): boolean {
+  return typeof value === 'string' && /^pvt_[a-f0-9]{64}$/.test(value);
+}
+
+export function sidebarLinkKey(actor: string, conversationId: string) {
+  return isIndividualThread(conversationId)
+    ? 'front-bookmark:' + actor + ':' + conversationId
+    : 'front-link:' + conversationId;
+}
+
 /** Only fields a rep can change from a single Front conversation. */
 export interface FrontContact {
   name: string;
@@ -55,4 +67,7 @@ export type FrontHandoffInput = {
 } & ({ decision: 'REQUEST' | 'TRANSFER'; details: HandoffDetails } |
      { decision: 'APPROVE' | 'CANCEL' | 'DECLINE' });
 
-export type HandoffQueueItem = Pick<FrontHandoff, 'accountId' | 'conversationId' | 'at'> & { name: string };
+export type HandoffQueueItem = Pick<FrontHandoff, 'accountId' | 'conversationId' | 'at'> & {
+  name: string;
+  review?: HandoffDetails & { from: string; version: number; handoffVersion: number };
+};
