@@ -48,6 +48,7 @@
  * handler rather than passing it down from here. `assertNoEscapingImports`
  * below enforces that, because a note in a comment would not have.
  */
+import { checkCommunicationsEnvironment } from "./check-communications-environment";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -253,11 +254,21 @@ try {
   const receiptIndex = paymentIndexes.find(index => index.indexName === "dashboardPaymentsByDate");
   if (!receiptIndex || JSON.stringify(receiptIndex.keySchema) !== JSON.stringify([{ attributeName: "__typename", keyType: "HASH" }, { attributeName: "postedAt", keyType: "RANGE" }]) || receiptIndex.projection.projectionType !== "INCLUDE" || !["accountId", "interest"].every(field => receiptIndex.projection.nonKeyAttributes?.includes(field))) throw new Error("Dashboard receipts must have a projected date index");
   if (!paymentIndexes.some(index => index.indexName === "crmBy_loanId") || !paymentIndexes.some(index => index.indexName !== "crmBy_loanId" && index.keySchema.some(key => key.attributeName === "loanId"))) throw new Error("Dashboard index must preserve existing payment relation and access indexes");
-  const reportEnv = Stack.of(backend.communications.resources.lambda).resolve((backend.communications.resources.lambda.node.defaultChild as CfnFunction).environment);
+  const communications = backend.communications.resources.lambda.node.defaultChild as CfnFunction;
+  const communicationStack = Stack.of(communications);
+  const template = JSON.parse(readFileSync(join(outdir, communicationStack.templateFile), "utf8"));
+  const variables = template.Resources[communicationStack.getLogicalId(communications)]?.Properties?.Environment?.Variables;
+  const bytes = checkCommunicationsEnvironment(variables);
+  console.log(`Communications Lambda environment: estimated ${bytes} / 4096 bytes.`);
+  const reportEnv = communicationStack.resolve(communications.environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
-  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE"]) {
-    if (reportEnv.variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
+  for (const alias of [
+    "DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE",
+    "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE",
+    "PARTY_TABLE", "PARTY_AFFILIATION_TABLE", "ACCOUNT_RELATIONSHIP_TABLE", "CONTACT_TABLE", "PRIOR_CARRIER_TABLE", "LEAD_REPLY_TABLE",
+  ]) {
+    if (variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
   }
   for (const [model, expectedIndex, hash, range] of [["Quote", "dashboardQuotesByStatus", "status", ""], ["Policy", "dashboardPoliciesByBindDate", "__typename", "datePolicyBound"]]) {
     const table = app.node.findAll().find((node): node is CfnResource => node instanceof CfnResource && node.cfnResourceType === "Custom::AmplifyDynamoDBTable" && node.node.path.endsWith(`/${model}/${model}Table/Default/Default`));
