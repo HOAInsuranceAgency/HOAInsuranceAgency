@@ -1,16 +1,30 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { App, Stack } from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 import { Construct } from 'constructs';
 import { Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
 import { AttributeType, Table } from 'aws-cdk-lib/aws-dynamodb';
 import { Topic } from 'aws-cdk-lib/aws-sns';
 import { Policy } from 'aws-cdk-lib/aws-iam';
-vi.mock('../../amplify/migration-config', () => ({ businessBranch: 'main', migrationExecution: { holdBusinessExecution: false } }));
+const deployment = vi.hoisted(() => ({
+  businessBranch: 'main', steadyStateDeployment: true, migrationSchedulesEnabled: true,
+  migrationExecution: { workersEnabled: true, holdBusinessExecution: false },
+}));
+vi.mock('../../amplify/migration-config', () => deployment);
 import { installCommissions } from '../../amplify/commissions';
 
-it('limits payroll worker writes to delivery/audit while allowing archived PDFs and Owner lookup', () => {
+it.each([
+  { name: 'released main', branch: 'main', steady: true, schedules: true, workers: true, enabled: true },
+  { name: 'staging', branch: 'staging', steady: true, schedules: true, workers: true, enabled: false },
+  { name: 'migration', branch: 'main', steady: false, schedules: true, workers: true, enabled: false },
+  { name: 'held schedules', branch: 'main', steady: true, schedules: false, workers: true, enabled: false },
+  { name: 'held workers', branch: 'main', steady: true, schedules: true, workers: false, enabled: false },
+])('gates payroll mail and limits worker writes to delivery and audit on $name', ({ branch, steady, schedules, workers, enabled }) => {
+  deployment.businessBranch = branch;
+  deployment.steadyStateDeployment = steady;
+  deployment.migrationSchedulesEnabled = schedules;
+  deployment.migrationExecution = { workersEnabled: workers, holdBusinessExecution: !workers };
   const app = new App(), stack = new Stack(app, 'PayrollTest');
   const api = Object.assign(new Construct(stack, 'Api'), { apiId: 'test-api' });
   const fn = (name: string) => { const lambda = new Function(stack, name, { code: Code.fromInline('exports.handler=async()=>{}'), handler: 'index.handler', runtime: Runtime.NODEJS_22_X }); return { resources: { lambda }, addEnvironment: (k: string, v: string) => lambda.addEnvironment(k,v) }; };
@@ -19,7 +33,12 @@ it('limits payroll worker writes to delivery/audit while allowing archived PDFs 
   const accessStack = new Stack(app, 'BusinessDeliveryPermissions');
   const accessPolicy = new Policy(accessStack, 'BindQuoteLinks', { roles: [backend.commissions.resources.lambda.role!] });
   installCommissions(backend,communicationTable,accessPolicy,new Topic(stack,'Alerts'),'insurance@example.test','https://crm.example.test');
-  Template.fromStack(stack).hasResourceProperties('AWS::Scheduler::Schedule', { State: 'DISABLED' });
+  Template.fromStack(stack).hasResourceProperties('AWS::Scheduler::Schedule', {
+    State: enabled ? 'ENABLED' : 'DISABLED',
+    StartDate: enabled ? '2027-01-01T05:00:00.000Z' : Match.absent(),
+    ScheduleExpression: 'cron(0 8-17 * * ? *)',
+    ScheduleExpressionTimezone: 'America/New_York',
+  });
   const template = Template.fromStack(stack).toJSON();
   const policies = Object.values(template.Resources).filter((r:any)=>r.Type==='AWS::IAM::Policy') as any[];
   const worker = policies.find(p=>JSON.stringify(p.Properties.Roles).includes('Worker'));
@@ -32,6 +51,8 @@ it('limits payroll worker writes to delivery/audit while allowing archived PDFs 
   expect(directory.Resource).toBe('arn:aws:cognito-idp:us-east-1:123456789012:userpool/pool');
   expect(statements.some((s:any)=>JSON.stringify(s.Action).includes('AdminAddUserToGroup'))).toBe(false);
   const lambda = Object.values(template.Resources).find((r:any)=>r.Type==='AWS::Lambda::Function'&&r.Properties.Environment?.Variables.COMMISSION_PAYROLL_FROM) as any;
+  expect(template.Outputs?.CommissionPayrollStart?.Value).toBe(enabled ? '2027-01-01T05:00:00Z' : undefined);
+  expect(lambda.Properties.Environment.Variables.COMMISSION_PAYROLL_FIRST_MONTH).toBe(enabled ? '2027-01' : undefined);
   expect(lambda.Properties.Environment.Variables.USER_POOL_ID).toBe('pool');
   expect(lambda.Properties.ReservedConcurrentExecutions).toBe(1);
   const sourceTemplate=Template.fromStack(accessStack).toJSON();
