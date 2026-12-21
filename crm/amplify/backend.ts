@@ -501,13 +501,16 @@ for (const model of ["Account", "Contact", "PriorCarrier", "LeadReply"] as const
   const modelTable = backend.data.resources.tables[model];
   const envName = `${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`;
   for (const fn of [backend.leadIntake, backend.communications, backend.communicationWorker, backend.leadReply]) {
-    modelTable.grantReadWriteData(fn.resources.lambda); fn.addEnvironment(envName, modelTable.tableName);
+    modelTable.grantReadWriteData(fn.resources.lambda);
+    // The CRM writes Account directly. Web intake and delivery keep their own table settings.
+    if (fn !== backend.communications || model === "Account") fn.addEnvironment(envName, modelTable.tableName);
   }
 }
 for (const model of ["Party", "PartyAffiliation", "AccountRelationship", "UploadPortal"] as const) {
   const target = backend.data.resources.tables[model];
   target.grantReadWriteData(backend.communications.resources.lambda);
-  backend.communications.addEnvironment(`${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`, target.tableName);
+  // Relationship tables use the API ID verified in account-access.ts. Portal creation still uses modelPut.
+  if (model === 'UploadPortal') backend.communications.addEnvironment('UPLOAD_PORTAL_TABLE', target.tableName);
 }
 for (const model of ["Quote", "Certificate", "Document"] as const) for (const fn of [backend.communications, backend.communicationWorker]) {
   backend.data.resources.tables[model].grantReadWriteData(fn.resources.lambda);
