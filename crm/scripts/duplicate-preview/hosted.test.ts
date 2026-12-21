@@ -39,14 +39,15 @@ const example = {
 function local(t: TestContext) {
   const env = { ...process.env };
   const table = 'Communication-' + testApi + '-NONE';
-  delete process.env.ACCESS_INDEXES;
   Object.assign(process.env, {
     CRM_LIVE_ENDPOINT: '',
     ACCESS_API_ID: testApi,
-    CONTACT_ACCOUNT_INDEX: 'contactsByAccount',
-    LEAD_DELETION_POLICY_INDEX: 'gsi-Account.policies',
-    DASHBOARD_QUOTE_ACCOUNT_INDEX: 'gsi-Account.quotes',
-    DOCUMENT_ENTITY_INDEX: 'configured-document-index',
+    ACCESS_INDEXES: JSON.stringify({
+      'Contact.accountId': 'contactsByAccount',
+      'Policy.accountId': 'gsi-Account.policies',
+      'Quote.accountId': 'gsi-Account.quotes',
+      'Document.entityId': 'configured-document-index',
+    }),
     ACCOUNT_TABLE: testAccounts,
     COMMUNICATION_TABLE: table,
     ACTIVITY_TABLE: 'fictional-activities',

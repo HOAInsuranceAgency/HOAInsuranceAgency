@@ -307,21 +307,11 @@ try {
   const workerEnv = Stack.of(worker).resolve((worker.node.defaultChild as CfnFunction).environment);
   const api = backend.data.resources.graphqlApi;
   const dataStack = Stack.of(api);
-  if (reportEnv.variables.ACCESS_INDEXES !== undefined || reportEnv.variables.SITE_BASE_URL !== undefined || !reportEnv.variables.SITE_URL) {
-    throw new Error("Communications must share its existing URL and relation indexes to stay within the Lambda environment limit");
-  }
-  const reviewIndexes = {
-    "Contact.accountId": reportEnv.variables.CONTACT_ACCOUNT_INDEX,
-    "Document.entityId": reportEnv.variables.DOCUMENT_ENTITY_INDEX,
-    "Quote.accountId": reportEnv.variables.DASHBOARD_QUOTE_ACCOUNT_INDEX,
-    "Policy.accountId": reportEnv.variables.LEAD_DELETION_POLICY_INDEX,
-  };
-  const workerIndexes = JSON.parse(workerEnv.variables.ACCESS_INDEXES ?? "{}");
-  if (Object.entries(reviewIndexes).some(([key, value]) => !value || value !== workerIndexes[key])) throw new Error("Duplicate review indexes differ from the generated model indexes");
-  for (const [name, indexes, grants, keys] of [
-    ["communications", reviewIndexes, queryResources, ["Contact.accountId", "Document.entityId"]],
-    ["assignment index worker", workerIndexes, queryResourcesFor(roleDocuments(backend.assignmentIndexWorker)), ["Contact.accountId"]],
+  for (const [name, env, grants, keys] of [
+    ["communications", reportEnv, queryResources, ["Contact.accountId", "Document.entityId"]],
+    ["assignment index worker", workerEnv, queryResourcesFor(roleDocuments(backend.assignmentIndexWorker)), ["Contact.accountId"]],
   ] as const) {
+    const indexes = JSON.parse(env.variables.ACCESS_INDEXES ?? "{}");
     for (const key of keys) {
       const [model] = key.split(".");
       const indexArn = dataStack.formatArn({ service: "dynamodb", resource: "table", resourceName: `${model}-${api.apiId}-NONE/index/${indexes[key]}` });

@@ -120,14 +120,7 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     [backend.communications, ['Contact.accountId', 'Document.entityId']],
     [backend.assignmentIndexWorker, ['Contact.accountId']],
   ] as const) {
-    // The communications Lambda is near 4 KiB. Reuse its Quote and Policy
-    // bindings and supply only the two missing index names without a JSON map.
-    if (fn === backend.communications) {
-      fn.addEnvironment('CONTACT_ACCOUNT_INDEX', indexes['Contact.accountId']!);
-      fn.addEnvironment('DOCUMENT_ENTITY_INDEX', indexes['Document.entityId']!);
-    } else {
-      fn.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(reviewIndexes.map(key => [key, indexes[key]]))));
-    }
+    fn.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(reviewIndexes.map(key => [key, indexes[key]]))));
     fn.resources.lambda.addToRolePolicy(new PolicyStatement({
       actions: ['dynamodb:Query'],
       resources: queryKeys.map(key => {
