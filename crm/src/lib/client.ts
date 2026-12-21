@@ -1,3 +1,4 @@
+import { isDuplicateLookup } from '../../../shared/apiOperations';
 import { formatUsdDollars } from '../../../shared/money';
 import { liveUpdates } from "./liveUpdates";
 import { assertGraphqlErrors } from './apiResponse';
@@ -90,7 +91,7 @@ function isReadOnlyMutation(field: string, argument: unknown): boolean {
   if (field === 'brokerFeeAction' || (field === 'communicationWrite' && input.operation === 'duplicateReview')) {
     try {
       const value = typeof input.input === 'string' ? JSON.parse(input.input) : input.input;
-      return field === 'brokerFeeAction' ? value?.op === 'status' : ['summary', 'check', 'audit', 'flags'].includes(value?.op);
+      return field === 'brokerFeeAction' ? value?.op === 'status' : isDuplicateLookup(value?.op);
     } catch { return false; }
   }
   return false;

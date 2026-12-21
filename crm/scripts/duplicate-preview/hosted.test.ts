@@ -2,7 +2,7 @@ import {
   backfillDuplicates,
   runDuplicateMaintenance,
 } from '../../amplify/functions/communications/duplicateMaintenance';
-import { stateKey, auditKey } from '../../amplify/functions/communications/duplicateIndex';
+import { stateKey, auditKey, webKey } from '../../amplify/functions/communications/duplicateIndex';
 import { duplicateBuckets, detect } from '../../../shared/duplicateRules';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,7 +60,7 @@ function local(t: TestContext) {
   const data = new Map<string, Item>();
   const queries: string[] = [];
   let scans = 0;
-  const hook: { beforeWrite?: () => void } = {};
+  const hook: { beforeWrite?: () => void; failContacts?: string } = {};
   // Only a local mock is used. Check conditions against the entire pre-transaction state.
   const send = async (cmd: any) => {
     const p = cmd.input;
@@ -68,10 +68,21 @@ function local(t: TestContext) {
       const key = p.ExpressionAttributeValues[':id'];
       if (p.TableName === table) {
         assert.equal(p.IndexName, 'kind');
-        return { Items: [...data.values()].filter((r) => r.kind === 'DUPLICATE_INTAKE') };
+        const pending = [...data.values()]
+          .filter(
+            (r) => r.kind === 'DUPLICATE_INTAKE' && (!p.ExclusiveStartKey || r.id > p.ExclusiveStartKey.id),
+          )
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const items = pending.slice(0, p.Limit);
+        return {
+          Items: items,
+          LastEvaluatedKey:
+            items.length < pending.length ? { kind: 'DUPLICATE_INTAKE', id: items.at(-1)!.id } : undefined,
+        };
       }
       if (p.TableName === 'Contact-' + testApi + '-NONE') {
         assert.equal(p.IndexName, 'contactsByAccount');
+        if (hook.failContacts && hook.failContacts === key) throw Error('Simulated lookup outage');
         return { Items: [] };
       }
       queries.push(key);
@@ -574,4 +585,112 @@ test('indexed candidate keys retain fuzzy spelling, transpositions, aliases and 
     { name: 'One', address: '12 Maple Dr', city: 'Testville', state: 'RI' },
     { name: 'Two', address: '12 Mapple Drive', city: 'Testville', state: 'RI' },
   );
+});
+
+test('nullable CRM fields are normalized before both initial indexing and a manual scan', async (t) => {
+  const { accounts } = local(t);
+  accounts.set('other', {
+    ...example,
+    id: 'other',
+    name: 'Fictional Juniper HOA',
+    legalName: null,
+    fein: null,
+    address: null,
+    city: null,
+    state: null,
+    zip: null,
+    source: null,
+    leadSource: 'PHONE',
+  });
+  assert.equal(await backfillDuplicates(Infinity), true);
+  const checked = await run<Check>({
+    op: 'check',
+    draft: fromRecord({ name: 'Fictional Juniper HOA', leadSource: 'PHONE' }),
+  });
+  assert.equal(checked.matches[0]?.record?.id, 'other');
+  await run({ op: 'scan' });
+});
+
+test('a failed website inquiry is retried without starving later pages or dropping its marker', async (t) => {
+  const { accounts, data, hook } = local(t);
+  const first = 'a-first',
+    last = 'z-last';
+  await backfillDuplicates(Infinity);
+  accounts.set(first, {
+    ...example,
+    id: first,
+    stage: 'LEAD',
+    source: 'website-quote',
+    name: 'Fictional Alpine View',
+    address: '305 Mountain Lane',
+    fein: '',
+  });
+  accounts.set(last, { ...example, id: last, stage: 'LEAD', source: 'website-quote', fein: '' });
+  const marker = (id: string, retryAt?: number) =>
+    data.set(webKey(id), { id: webKey(id), kind: 'DUPLICATE_INTAKE', data: { id, retryAt }, version: 1 });
+  marker(first);
+  for (let n = 0; n < 10; n++) marker('b-' + n, Date.now() + 600000);
+  marker(last);
+  hook.failContacts = first;
+  await runDuplicateMaintenance(Infinity);
+  const failed = data.get(webKey(first))!;
+  assert.equal(failed.data.failures, 1);
+  assert.ok(failed.data.retryAt > Date.now());
+  assert.ok(failed.data.lastFailedAt);
+  assert.ok(data.has(webKey(last)));
+  await runDuplicateMaintenance(Infinity);
+  assert.equal(data.has(webKey(last)), false);
+  assert.equal((await run<Summary>({ op: 'summary' })).reviews.length, 1);
+  await runDuplicateMaintenance(Infinity);
+  assert.equal(data.get(webKey(first))?.version, failed.version);
+  hook.failContacts = undefined;
+  failed.data.retryAt = 0;
+  await runDuplicateMaintenance(Infinity);
+  await runDuplicateMaintenance(Infinity);
+  assert.equal(data.has(webKey(first)), false);
+  assert.equal((await run<Summary>({ op: 'summary' })).reviews.length, 1);
+});
+
+test('an Owner can add an unlisted third account by current version and reload all three pairs', async (t) => {
+  const { accounts } = local(t);
+  const third = {
+    ...example,
+    id: 'example-c',
+    name: 'Fictional North Cove',
+    fein: '',
+    address: '9 Somewhere Lane',
+  };
+  accounts.set('example-b', {
+    ...example,
+    id: 'example-b',
+    name: 'Quills Rech HOA',
+    stage: 'LEAD',
+    fein: '',
+  });
+  accounts.set(third.id, third);
+  const before = structuredClone(accounts);
+  await backfillDuplicates(Infinity);
+  await run({ op: 'scan' });
+  const queue = () => run<Summary>({ op: 'summary', queue: true });
+  const pair = await queue();
+  assert.equal(pair.reviews.length, 1);
+  assert.equal(
+    pair.accounts.some((a) => a.id === third.id),
+    false,
+  );
+  const selected = await run<Summary>({ op: 'summary', queue: false, focus: [third.id] });
+  const version = selected.accounts.find((a) => a.id === third.id)!.version;
+  const request = {
+    op: 'extend',
+    items: pair.reviews.map(({ id, version }) => ({ id, version })),
+    accountId: third.id,
+    accountVersion: version,
+    note: 'Verify fictional ownership filing',
+  };
+  await assert.rejects(run(request, staff));
+  await assert.rejects(run({ ...request, accountVersion: version - 1 }));
+  const result = await run<Result>(request);
+  assert.equal(result.group?.length, 3);
+  assert.equal((await queue()).reviews.length, 3);
+  assert.deepEqual(accounts, before);
 });

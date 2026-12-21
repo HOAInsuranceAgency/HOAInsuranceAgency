@@ -23,11 +23,12 @@ import {
   type Change,
 } from './duplicateIndex';
 import { seeds } from './duplicateMaintenance';
+import { fromRecord } from './duplicateAccount';
+export { fromRecord } from './duplicateAccount';
 import type { DatabaseSync } from 'node:sqlite';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ReviewEngine, InputError } from '../duplicates/review';
 import {
-  blank,
   attributes,
   keys,
   categories,
@@ -59,7 +60,6 @@ const ensure = (ok: unknown, message: string) => {
   if (!ok) throw new InputError(message);
 };
 const string = (v: unknown) => (v == null ? '' : String(v));
-const ts = (v: unknown) => Date.parse(string(v)) || 1;
 
 function context(identity: Identity, request?: RoleRequest): Context {
   const role = activeRole(identity, request);
@@ -88,20 +88,6 @@ const accountFields = [
   ...keys,
   ...attributes,
 ];
-export function fromRecord(value: Fields) {
-  const a = blank();
-  for (const k of keys) a[k] = string(value[k]);
-  a.id = string(value.id);
-  a.stage = value.stage === 'CLIENT' ? 'CLIENT' : 'LEAD';
-  a.type = value.type === 'PERSONAL' || value.type === 'COMMERCIAL_OTHER' ? value.type : 'ASSOCIATION';
-  a.createdAt = string(value.createdAt);
-  a.updatedAt = string(value.updatedAt);
-  a.version = ts(a.updatedAt);
-  a.source = string(value.source || value.leadSource || 'CRM');
-  a.fein = normalizedFein(a.fein) ?? a.fein;
-  a.attributes = Object.fromEntries(attributes.filter((k) => value[k] != null).map((k) => [k, value[k]]));
-  return a;
-}
 // Use the existing account relationship indexes and only fetch the records
 // being reviewed. In particular, never scan the document or policy tables.
 const indexes = {
@@ -617,7 +603,7 @@ async function scanBatch(ctx: Context) {
   for (let i = 0; i < 40 && Date.now() < stop; i++) {
     const prior = await get<{ cursor?: string }>(scanKey);
     const page = await seeds(prior?.data.cursor);
-    const targets = page.accounts.map((a) => fromRecord({ ...a }));
+    const targets = page.accounts;
     const tx = await session(ctx, { op: 'scan' }, undefined, targets);
     try {
       const result = tx.store.scanAccounts(

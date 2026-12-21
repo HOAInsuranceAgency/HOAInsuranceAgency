@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { assertPreviewRead } from '../migration-readonly';
 import { tableName } from '../crm-access/access';
-import { commit, db, get, put, row, query, type Write, type Row } from './store';
+import { commit, db, get, put, row, query, save, conflict, type Write, type Row } from './store';
 import {
   references,
   reviewKey,
@@ -18,9 +18,8 @@ import {
   type Meta,
   type Change,
 } from './duplicateIndex';
-import type { Identity } from '../../../../shared/duplicateRules';
+import { fromRecord } from './duplicateAccount';
 
-type Seed = Identity & { id: string };
 type Bookmark = { cursor?: string; done?: boolean };
 const checkpoint = prefix + 'backfill';
 export async function seeds(cursor?: string) {
@@ -48,7 +47,7 @@ export async function seeds(cursor?: string) {
     }),
   );
   return {
-    accounts: (result.Items ?? []) as Seed[],
+    accounts: (result.Items ?? []).map(fromRecord),
     next: result.LastEvaluatedKey?.id as string | undefined,
   };
 }
@@ -131,13 +130,50 @@ export async function runDuplicateMaintenance(deadline: number) {
   if (!process.env.ACCESS_API_ID || tableName('Account') !== process.env.ACCOUNT_TABLE)
     throw Error('Duplicate index is not configured');
   if (!(await backfillDuplicates(deadline)) || Date.now() >= deadline) return;
-  const candidates = await query<{ id: string }>('kind', 'DUPLICATE_INTAKE', undefined, 10);
-  if (!candidates.items.length) return;
-  const { processInquiry } = await import('./duplicates');
-  for (const item of candidates.items) {
-    if (Date.now() >= deadline) break;
-    const pending = await get<{ id: string }>(item.id);
-    if (!pending) continue;
+  // Save the next position before attempting each inquiry. A slow item,
+  // timeout or failure must not monopolize the next scheduled invocation.
+  const cursorKey = prefix + 'intake-cursor';
+  let cursor = await get<{ token?: string }>(cursorKey);
+  for (let n = 0; n < 10 && Date.now() < deadline; n++) {
+    const page = await query<Inquiry>('kind', 'DUPLICATE_INTAKE', cursor?.data.token, 1);
+    if (page.nextToken || cursor?.data.token)
+      cursor = await save(
+        row('DUPLICATE_INDEX', cursorKey, { token: page.nextToken }, { previous: cursor }),
+        cursor,
+      );
+    const item = page.items[0];
+    if (item) await attemptInquiry(item);
+    if (!page.nextToken) break;
+  }
+}
+
+type Inquiry = { id: string; failures?: number; retryAt?: number; lastFailedAt?: string };
+async function attemptInquiry(candidate: Row<Inquiry>) {
+  let pending: Row<Inquiry> | undefined;
+  try {
+    pending = await get<Inquiry>(candidate.id);
+    if (!pending || pending.kind !== 'DUPLICATE_INTAKE' || (pending.data.retryAt ?? 0) > Date.now()) return;
+    const { processInquiry } = await import('./duplicates');
     await processInquiry(pending);
+  } catch (error) {
+    // Never include record contents in operational logs. A concurrent edit
+    // has its own marker, and a conditional write must not replace it.
+    if (!pending || conflict(error)) return;
+    const failures = (pending.data.failures ?? 0) + 1;
+    const retryAt = Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(6, failures - 1));
+    try {
+      await save(
+        row(
+          'DUPLICATE_INTAKE',
+          pending.id,
+          { id: pending.data.id, failures, retryAt, lastFailedAt: new Date().toISOString() },
+          { previous: pending },
+        ),
+        pending,
+      );
+      console.warn('Duplicate inquiry deferred for retry', { failures });
+    } catch (writeError) {
+      if (!conflict(writeError)) console.error('Could not record duplicate inquiry retry');
+    }
   }
 }

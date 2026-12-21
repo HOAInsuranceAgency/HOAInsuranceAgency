@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { maskFein } from '../../../../shared/duplicateRules';
 import { useLiveRefresh, useLiveUpdateBlock } from '../../lib/useLiveUpdates';
 import { client } from '../../lib/client';
+import AccountPicker from '../../components/AccountPicker';
 import { Button } from '../../components/ui/Button';
 import { DuplicateContext, type DuplicateIntegration } from './integration';
 import { ReviewData } from './ReviewTools';
@@ -169,6 +170,9 @@ function Connected({ children }: { children: ReactNode }) {
     ),
     flagged: new Set(data?.flagged),
     watchAccounts,
+    pickAccount: (value, onChange, disabled) => (
+      <AccountPicker value={value} onChange={onChange} disabled={disabled} />
+    ),
     version: (account) => ({
       duplicateVersion: Date.parse(String((account as { updatedAt?: string }).updatedAt)) || 1,
     }),

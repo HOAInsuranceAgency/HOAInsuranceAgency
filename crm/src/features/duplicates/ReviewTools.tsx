@@ -1,4 +1,5 @@
 import { createContext, useContext, useState } from 'react';
+import { useDuplicates } from './integration';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -205,6 +206,9 @@ export function AddAccount({
   disabled: boolean;
 }) {
   const data = useContext(ReviewData);
+  const pickAccount = useDuplicates()?.pickAccount;
+  const [lookup, setLookup] = useState('');
+  const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [selected, select] = useState<Account>();
   const [note, setNote] = useState('');
@@ -226,7 +230,30 @@ export function AddAccount({
   if (items.length === 1 && reviewGroups(data.reviews).some((g) => g.some((r) => r.id === items[0].id)))
     return <p className="du-muted">Use Review group to add another account to the full comparison.</p>;
   const exclude = new Set(members(items).map((a) => a.id));
-  const results = additionalAccounts(data.accounts, exclude, query);
+  const results = pickAccount ? [] : additionalAccounts(data.accounts, exclude, query);
+  async function lookupAccount(accountId: string) {
+    setLookup(accountId);
+    select(undefined);
+    setNote('');
+    setError('');
+    if (!accountId) return;
+    if (exclude.has(accountId)) {
+      setError('This account is already in the review.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const summary = await call<Summary>({ op: 'summary', queue: false, focus: [accountId] });
+      const fresh = summary.accounts.find((a) => a.id === accountId);
+      if (!fresh) throw Error('Account unavailable. Choose another record.');
+      select(fresh);
+    } catch (e) {
+      setError((e as Error).message);
+      setLookup('');
+    } finally {
+      setLoading(false);
+    }
+  }
   async function add() {
     if (!selected || busy || !note.trim()) return;
     setBusy(true);
@@ -253,58 +280,74 @@ export function AddAccount({
         Adding an account records new comparisons and opens the expanded group. Finish adding accounts before
         choosing preview values. Unsaved selections reset.
       </p>
-      <Input
-        type="search"
-        placeholder="Search by name, address or account ID"
-        aria-label="Find account to add"
-        disabled={busy}
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          select(undefined);
-          setNote('');
-          setError('');
-        }}
-      />
-      {query.trim() && !results.length && <p>No additional accounts match.</p>}
-      {results.some((r) => r.basis === 'Address only') && (
-        <p className="du-muted">
-          Some results match only on address. Check the insured name before adding another account.
-        </p>
-      )}
-      <div className="du-extend-options">
-        {results.map(({ account: a, basis }) => (
-          <label key={a.id}>
-            <Input
-              type="radio"
-              name="additional-account"
-              disabled={busy}
-              checked={a.id === selected?.id}
-              onChange={() => {
-                select(a);
-                setNote('');
-                setError('');
-              }}
-            />
-            <span>
-              <strong>{a.name}</strong> · {label(a)} · {a.id} · <b>{basis}</b>
-              {basis === 'Legal name' && (
-                <>
+      {pickAccount ? (
+        <>
+          <p>Search all leads and clients by name or exact account ID.</p>
+          {pickAccount(lookup, (id) => void lookupAccount(id), busy || loading || disabled)}
+          {loading && <p role="status">Loading account…</p>}
+        </>
+      ) : (
+        <>
+          <Input
+            type="search"
+            placeholder="Search by name, address or account ID"
+            aria-label="Find account to add"
+            disabled={busy}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              select(undefined);
+              setNote('');
+              setError('');
+            }}
+          />
+          {query.trim() && !results.length && <p>No additional accounts match.</p>}
+          {results.some((r) => r.basis === 'Address only') && (
+            <p className="du-muted">
+              Some results match only on address. Check the insured name before adding another account.
+            </p>
+          )}
+          <div className="du-extend-options">
+            {results.map(({ account: a, basis }) => (
+              <label key={a.id}>
+                <Input
+                  type="radio"
+                  name="additional-account"
+                  disabled={busy}
+                  checked={a.id === selected?.id}
+                  onChange={() => {
+                    select(a);
+                    setNote('');
+                    setError('');
+                  }}
+                />
+                <span>
+                  <strong>{a.name}</strong> · {label(a)} · {a.id} · <b>{basis}</b>
+                  {basis === 'Legal name' && (
+                    <>
+                      <br />
+                      {a.legalName}
+                    </>
+                  )}
                   <br />
-                  {a.legalName}
-                </>
-              )}
-              <br />
-              {locationText(a)}
-              {!a.detailDate ? ' · Identity fields only' : ''}
-            </span>
-          </label>
-        ))}
-      </div>
+                  {locationText(a)}
+                  {!a.detailDate ? ' · Identity fields only' : ''}
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
       {selected && (
         <>
           <p>
             Selected <strong>{selected.name}</strong> · {selected.id}
+            {pickAccount && (
+              <>
+                {' '}
+                · {label(selected)} · {locationText(selected)}
+              </>
+            )}
           </p>
           <label>
             Reason for adding

@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { blank } from './model';
+import { useEffect } from 'react';
+import { blank, type Review } from './model';
+import { call, changedEvent } from './service';
+import { AddAccount, ReviewData } from './ReviewTools';
 import { useDuplicates } from './integration';
 import { HostedDuplicates } from './HostedDuplicates';
 
@@ -105,4 +108,86 @@ it('reports a duplicate FEIN and never offers a bypass', async () => {
   expect(blocked.queryByText('Create separate lead')).toBeNull();
   fireEvent.click(blocked.getByRole('button', { name: 'Return to editing' }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(null));
+});
+
+it('fetches visible badges once without broadcasting any change until a write', async () => {
+  function Badges() {
+    const duplicates = useDuplicates();
+    const watch = duplicates?.watchAccounts;
+    useEffect(() => watch?.(['example']), [watch]);
+    return <p>{duplicates?.flagged.has('example') ? 'Flagged' : 'Waiting'}</p>;
+  }
+  const notify = vi.fn();
+  window.addEventListener(changedEvent, notify);
+  try {
+    mocks.request
+      .mockResolvedValueOnce({ result: ['example'] })
+      .mockRejectedValueOnce(new Error('Unexpected repeat read'));
+    const view = render(
+      <MemoryRouter initialEntries={['/clients']}>
+        <HostedDuplicates>
+          <Badges />
+        </HostedDuplicates>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Flagged')).toBeInTheDocument();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(mocks.request).toHaveBeenCalledWith('duplicateReview', { op: 'flags', ids: ['example'] }, true);
+    expect(notify).not.toHaveBeenCalled();
+    view.unmount();
+    mocks.request.mockReset().mockResolvedValue({ result: {} });
+    await call({ op: 'scan' });
+    expect(notify).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener(changedEvent, notify);
+  }
+});
+
+it('lets an Owner page beyond the loaded review, fetch a third account and submit its current version', async () => {
+  const a = { ...account, stage: 'CLIENT' as const },
+    b = { ...a, id: 'b', name: 'Second' },
+    c = { ...a, id: 'third', name: 'Other Fictional Account', version: 33 };
+  const review = { id: 'pair', a, b, version: 3, status: 'Pending', reason: 'both' } as Review;
+  const added = vi.fn();
+  mocks.request.mockImplementation(async (op, input) => {
+    if (op === 'searchAccounts')
+      return input.nextToken === 'second'
+        ? { items: [{ id: c.id, name: c.name }] }
+        : { items: [], nextToken: 'second' };
+    if (input.op === 'summary') return { result: { accounts: [c], reviews: [], flagged: [] } };
+    if (input.op === 'extend') return { result: { group: [review] } };
+    throw Error('Unexpected operation');
+  });
+  render(
+    <MemoryRouter initialEntries={['/leads/new']}>
+      <HostedDuplicates>
+        <ReviewData.Provider value={{ accounts: [a, b], reviews: [review], flagged: [] }}>
+          <AddAccount items={[review]} call={call} onAdded={added} disabled={false} />
+        </ReviewData.Provider>
+      </HostedDuplicates>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText('Add account to review'));
+  fireEvent.change(screen.getByRole('textbox', { name: /Find insured account/ }), {
+    target: { value: c.id },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Search accounts' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue searching accounts' }));
+  const option = await screen.findByRole('option', { name: c.name });
+  fireEvent.change(option.closest('select')!, { target: { value: c.id } });
+  fireEvent.change(await screen.findByLabelText(/Reason for adding/), {
+    target: { value: 'Owner checked filing' },
+  });
+  expect(mocks.request).toHaveBeenCalledWith(
+    'duplicateReview',
+    { op: 'summary', queue: false, focus: [c.id] },
+    true,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Add to group' }));
+  await waitFor(() => expect(added).toHaveBeenCalledWith([review]));
+  expect(mocks.request).toHaveBeenCalledWith(
+    'duplicateReview',
+    expect.objectContaining({ op: 'extend', accountId: c.id, accountVersion: 33 }),
+    true,
+  );
 });

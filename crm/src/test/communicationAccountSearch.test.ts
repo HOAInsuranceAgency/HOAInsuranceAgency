@@ -11,6 +11,11 @@ const rows = (count: number, name = "Cypress", prefix = "a") => Array.from({ len
 beforeEach(() => { h.query.mockReset(); h.query.mockResolvedValue({ data: [] }); });
 
 describe("bounded communication account search", () => {
+  it("matches an exact account ID even if the name is different", async () => {
+    h.query.mockResolvedValueOnce({ data: [{ id: "third", name: "Fictional Arbor" }, { id: "third-1", name: "Hill" }] });
+    expect(await searchAccounts({ query: "THIRD" }, actor)).toEqual({ items: [{ id: "third", name: "Fictional Arbor" }] });
+  });
+
   it("finds mixed-case substrings in both stage partitions and only reads result fields", async () => {
     h.query.mockResolvedValueOnce({ data: [{ id: "a", name: "The CYPRESS Community" }, { id: "b", name: "Palm" }] })
       .mockResolvedValueOnce({ data: [{ id: "c", name: "cypress Townhomes" }], nextToken: null });
