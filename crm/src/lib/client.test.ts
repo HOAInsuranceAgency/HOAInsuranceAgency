@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // than the whole ./client module keeps client.ts's real exports intact and
 // makes the module-scope call harmless.
 vi.mock("aws-amplify/data", () => ({
-  generateClient: () => ({ models: {} }),
+  generateClient: () => ({ models: {}, mutations: { communicationWrite: vi.fn(async () => ({ data: {} })) } }),
 }));
 
 import {
+  client,
   EMAIL_RE,
   TEMPLATE_MISSING_MESSAGE,
   assertNoErrors,
@@ -25,6 +26,18 @@ import {
   validatePositiveInt,
   validateYear,
 } from "./client";
+import { liveUpdates } from "./liveUpdates";
+
+it("keeps duplicate lookups from triggering their own live refreshes", async () => {
+  const invalidate = vi.spyOn(liveUpdates, "invalidate");
+  const request = (op: string) => client.mutations.communicationWrite({operation: "duplicateReview", input: JSON.stringify({op})});
+  try {
+    for (const op of ["summary", "audit", "check", "flags"]) await request(op);
+    expect(invalidate).not.toHaveBeenCalled();
+    await request("decide");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  } finally { invalidate.mockRestore(); }
+});
 
 /**
  * `client.ts`'s `daysUntilDate` verbatim, as it stood before Wave 4 deleted

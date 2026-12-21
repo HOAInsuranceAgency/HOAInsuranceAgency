@@ -17,6 +17,7 @@ import { inputValue, num, str } from "../../lib/formCodec";
 import { DateInput, FeinInput, MoneyInput } from "../../components/inputs";
 import { LEGAL_ENTITY_OPTIONS } from "../../../../shared/enums";
 import "./OverviewTab.css";
+import { useDuplicates } from "../../features/duplicates/integration";
 
 export function OverviewTab({
   account,
@@ -30,6 +31,7 @@ export function OverviewTab({
   // `useFormState`'s own `saved` is deliberately not destructured: two flags
   // answering "is the confirmation still true" is the bug this replaces.
   const fieldId = useId();
+  const duplicates = useDuplicates();
   const saveStatus = useSaveStatus();
   const { form, setF, dirty, markSaved, reset } = useFormState({
     name: account.legalName?.trim() || account.name,
@@ -59,27 +61,26 @@ export function OverviewTab({
     await saveStatus.run(
       async () => {
         const submitted = { ...form };
-        onChange(
-          unwrap(
-            await client.models.Account.update({
-              id: account.id,
-              name,
-              legalName: name,
-              fein: str(form.fein),
-              sicCode: str(form.sicCode),
-              naicsCode: str(form.naicsCode),
-              legalEntityType: str(
-                form.legalEntityType
-              ) as Account["legalEntityType"],
-              annualRevenue: num(form.annualRevenue),
-              totalInsuredValue: num(form.totalInsuredValue),
-              currentAgent: str(form.currentAgent),
-              currentPolicyExpiration: str(form.currentPolicyExpiration),
-              notes: str(form.notes),
-            })
-          )
-        );
-        // Only the submitted snapshot is saved; edits made while waiting stay dirty.
+        const changes = {
+          id: account.id,
+          ...duplicates?.version(account),
+          name: duplicates && name === account.legalName?.trim() ? account.name : name,
+          legalName: duplicates && !account.legalName && name === account.name ? null : name,
+          fein: str(form.fein),
+          sicCode: str(form.sicCode),
+          naicsCode: str(form.naicsCode),
+          legalEntityType: str(
+            form.legalEntityType
+          ) as Account["legalEntityType"],
+          annualRevenue: num(form.annualRevenue),
+          totalInsuredValue: num(form.totalInsuredValue),
+          currentAgent: str(form.currentAgent),
+          currentPolicyExpiration: str(form.currentPolicyExpiration),
+          notes: str(form.notes),
+        };
+        const result = duplicates?.update ? await duplicates.update(changes) : await client.models.Account.update(changes);
+        onChange(unwrap(result));
+        // Only the submitted snapshot is saved. Edits made while waiting stay dirty.
         markSaved(submitted);
       },
       { errorMessage: "Save failed" }
@@ -116,6 +117,7 @@ export function OverviewTab({
           <label htmlFor={`${fieldId}-fein`}>FEIN</label>
           <FeinInput id={`${fieldId}-fein`} value={form.fein} onChange={(v) => setF("fein", v)} />
         </div>
+        {dirty && duplicates?.check(account.id, form)}
         <div className="field">
           <label htmlFor={`${fieldId}-sic`}>SIC</label>
           <Input id={`${fieldId}-sic`} value={form.sicCode} onChange={(e) => setF("sicCode", e.target.value)} />

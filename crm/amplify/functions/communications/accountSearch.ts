@@ -56,7 +56,7 @@ export async function searchAccounts(input: Record<string, unknown>, identity: {
       if (!account || typeof account.id !== "string" || !account.id || typeof account.name !== "string") {
         throw new Error("Could not search accounts. Try again.");
       }
-      if (account.name.toLowerCase().includes(query) && !seen.has(account.id)) {
+      if ((account.name.toLowerCase().includes(query) || account.id.toLowerCase() === query) && !seen.has(account.id)) {
         items.push({ id: account.id, name: account.name });
         seen.add(account.id);
       }

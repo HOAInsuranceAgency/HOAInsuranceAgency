@@ -31,12 +31,17 @@ it.each(["ADMIN", "OWNER"])("lets %s finish deleting a lead whose automated work
   await expect(handler({ mode: "write", model: "Account", operation: "delete", identity, request, arguments: { input: { id: "a" } }, previous: "allowed" })).resolves.toBe("allowed");
   await expect(handler({ mode: "admin", identity, request: { headers: { "x-crm-role": "PRODUCER" } } })).rejects.toThrow("not available");
 });
-it.each(["ADMIN", "OWNER", "PRODUCER", "STAFF"])("keeps normal account edits available to %s without acquisition fields", async role => {
+it.each(["ADMIN", "OWNER", "PRODUCER", "STAFF"])("allows %s to edit non-identity fields and requires duplicate checking for names", async role => {
   await expect(handler({
     mode: "write", model: "Account", operation: "update",
     identity: { sub: "alice", groups: [role] },
-    arguments: { input: { id: "a", name: "Updated association", notes: null } }, previous: "allowed",
+    arguments: { input: { id: "a", currentAgent: "Updated agency", notes: null } }, previous: "allowed",
   })).resolves.toBe("allowed");
+  await expect(handler({
+    mode: "write", model: "Account", operation: "update",
+    identity: { sub: "alice", groups: [role] },
+    arguments: { input: { id: "a", name: "Updated association", notes: null } },
+  })).rejects.toThrow("duplicate-checked");
 });
 it.each(['dashboardAssignments', 'dashboardInterestPage', 'dashboardPolicyAnchors', 'dashboardLeadPlansPage', 'dashboardOpenQuotesPage', 'dashboardBoundPoliciesPage', 'dashboardQuotesPage', 'dashboardQuoteStates', 'dashboardInvoiceAnchors'])('keeps %s admin-only at the custom resolver boundary', async readOperation => {
   await expect(handler({ mode: 'custom-pre', field: 'communicationRead', identity, arguments: { readOperation, input: '{}' } })).rejects.toThrow();

@@ -59,7 +59,7 @@ applications:
             - NODE_OPTIONS=--max-old-space-size=6144 npm run build
             - node ../crm/scripts/prepare-migration-preview.mjs
             # Serve the commission entry directly in retained CRM staging.
-            # Keep the app-wide rewrite rules and all production artifacts unchanged.
+            # The commission entry is scoped to the retained staging branch.
             - |
               node --input-type=module <<'NODE'
               import {mkdirSync,copyFileSync} from 'node:fs';
@@ -69,6 +69,14 @@ applications:
                 }
                 mkdirSync('dist/commissions', {recursive:true});
                 copyFileSync('dist/index.html', 'dist/commissions/index.html');
+              }
+              // Keep direct CRM links working after a reload without changing app-wide redirects.
+              if (process.env.AWS_APP_ID === 'd1nuh9rw1hcuxo' && ['main','codex-hoa-staging-migration'].includes(process.env.AWS_BRANCH)
+                && process.env.HOA_DEPLOYMENT_MODE === 'steady-state' && process.env.HOA_MIGRATION_PREVIEW === 'false') {
+                for (const route of ['duplicate-review','leads','leads/new','clients','settings']) {
+                  mkdirSync('dist/' + route, {recursive:true});
+                  copyFileSync('dist/index.html', 'dist/' + route + '/index.html');
+                }
               }
               NODE
       artifacts:

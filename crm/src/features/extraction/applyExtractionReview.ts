@@ -3,8 +3,10 @@ import { assertGraphqlErrors } from '../../lib/apiResponse';
 import { client, type Account, type Building, type Contact, type Loss } from "../../lib/client";
 import type { ExtractionResult } from './extractionModel';
 import { ExtractedField, coerce, fieldDefsFor, isEmpty } from './extractionModel';
+import type { DuplicateIntegration } from '../duplicates/integration';
 import type { ExtractionCandidates } from './useExtractionCandidates';
 interface ReviewedExtraction {
+  duplicates?: DuplicateIntegration | null;
   account: Account;
   result: ExtractionResult;
   alreadyApplied: boolean;
@@ -25,6 +27,7 @@ interface ReviewedExtraction {
 /** The account marker and matching child writes form one reviewed apply operation. */
 export async function applyExtractionReview({
   account,
+  duplicates,
   result,
   alreadyApplied,
   force,
@@ -78,7 +81,7 @@ export async function applyExtractionReview({
       .join("\n");
   }
 
-  const { data, errors } = await client.models.Account.update({
+  const changes = {
     id: account.id,
     ...patch,
     // Marks *this* result as applied. Written with the patch rather
@@ -87,7 +90,10 @@ export async function applyExtractionReview({
     // "already applied" instead of silently re-writing the half that
     // did land.
     ...(result.extractedAt ? { aiExtractionAppliedAt: result.extractedAt } : {}),
-  });
+  };
+  const { data, errors } = duplicates?.update
+    ? await duplicates.update({ ...changes, ...duplicates.version(account) })
+    : await client.models.Account.update(changes);
   assertGraphqlErrors({ errors });
   if (!data) throw new Error(errors?.[0]?.message);
 

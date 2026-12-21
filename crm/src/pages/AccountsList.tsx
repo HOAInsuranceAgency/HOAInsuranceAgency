@@ -8,6 +8,7 @@ import {
   displayedLeadProgress,
 } from "../../../shared/leadProgress";
 import AccountInlineField from "../components/AccountInlineField";
+import { useDuplicates } from "../features/duplicates/integration";
 import type { ReactNode } from "react";
 import { accountPath, newLeadPath } from "../../../shared/crmRoutes";
 import { Button } from "../components/ui/Button";
@@ -64,6 +65,7 @@ export default function AccountsList(props: AccountsListProps) {
 }
 
 function AccountList({ stage, viewScope }: AccountsListProps) {
+  const duplicates = useDuplicates();
   const isAdmin = useIsAdmin();
   const view = useAccountListView(stage, isAdmin, viewScope);
   const { leadView } = view;
@@ -74,6 +76,9 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
 
   const resource = useAccountsListData(stage);
   const { accounts, contacts, policies } = resource.data;
+  const watchAccounts = duplicates?.watchAccounts;
+  const accountIds = JSON.stringify(accounts.map(a => a.id));
+  useEffect(() => { watchAccounts?.(JSON.parse(accountIds)); }, [watchAccounts, accountIds]);
   const {
     loading,
     loaded,
@@ -533,6 +538,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
                         >
                           {a.name}
                         </Link>
+                        {duplicates?.flagged.has(a.id) && <div><span className="badge amber">Owner review</span></div>}
                         {stage === "LEAD" && a.stage === "CLIENT" && (
                           <div>
                             <span className="badge amber">

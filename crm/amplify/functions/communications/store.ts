@@ -62,7 +62,7 @@ export async function commit(writes: Write[]) {
   assertTransactionEnvelope(writes, { keyFields: name => name === table() ? ['id'] : undefined,
     error: () => new Error('Too many changes in one operation') });
   if (writes.length) {
-    const internalKinds = new Set(['BUDGET', 'AUTH_HOLD', 'QUEUE_CURSOR', 'MIGRATION', 'CONTACT_FENCE']);
+    const internalKinds = new Set(['DUPLICATE_INDEX', 'DUPLICATE_INTAKE', 'DUPLICATE_STATE', 'DUPLICATE_WARNING', 'DUPLICATE_AUDIT', 'BUDGET', 'AUTH_HOLD', 'QUEUE_CURSOR', 'MIGRATION', 'CONTACT_FENCE']);
     const visible = writes.some(write => {
       if (write.Put) return write.Put.TableName !== table() || !internalKinds.has(String(write.Put.Item?.kind));
       return !!write.Update || !!write.Delete;

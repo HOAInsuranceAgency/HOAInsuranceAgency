@@ -26,6 +26,8 @@ test('both offline synth environments match the retained deployment contracts', 
 test('all verification includes both apps and scopes cannot silently skip their checks', () => {
   const all = verificationPlan().map(task => task.name);
   assert.ok(all.includes('crm: preview:check'));
+  assert.ok(all.includes('crm: test:duplicates'));
+  assert.ok(verificationPlan('crm').some(task => task.name === 'crm: test:duplicates'));
   assert.deepEqual(verificationPlan('crm').find(task => task.name === 'crm: test:run').args.slice(-3), ['--', '--pool=forks', '--maxWorkers=2']);
   assert.ok(verificationPlan().find(task => task.name === 'verification tooling tests').args.includes('--experimental-test-isolation=none'));
   const crm = JSON.parse(readFileSync(new URL('../crm/package.json', import.meta.url), 'utf8'));

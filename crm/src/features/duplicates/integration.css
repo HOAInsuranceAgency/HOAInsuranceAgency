@@ -1,0 +1,172 @@
+.crm-match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.crm-duplicates {
+  --muted: #52667d;
+  --accent: #216bb4;
+  --border: #dce3ec;
+  --radius: 12px;
+  color: #19304d;
+  font-size: 14px;
+  min-width: 0;
+  line-height: 1.45;
+}
+.crm-duplicates :is(h1, h2, p) {
+  margin: 0;
+}
+.crm-duplicates .du-title h1 {
+  font-size: 24px;
+}
+.crm-duplicates .du-alert,
+.crm-duplicates .du-error {
+  color: #972d28;
+}
+.crm-duplicates .du-alert {
+  background: #fff0ee;
+  border: 1px solid #ffd9d5;
+  margin: 10px 0;
+}
+.crm-duplicates .preview-overlay {
+  z-index: 1100;
+}
+.crm-duplicates .preview-head {
+  padding: 12px 20px;
+}
+.crm-duplicates .preview-title {
+  font-size: 17px;
+}
+.crm-duplicates .ui-table-scroll {
+  overflow-x: auto;
+}
+.crm-duplicates td {
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 330px;
+  vertical-align: middle;
+}
+.crm-duplicates td:last-child {
+  white-space: nowrap;
+}
+.crm-duplicates .du-card table {
+  min-width: 740px;
+}
+.crm-duplicates .du-card .ui-table-scroll {
+  max-width: 100%;
+}
+.crm-duplicates .du-card {
+  min-width: 0;
+}
+.crm-check {
+  margin-bottom: 14px;
+  grid-column: 1/-1;
+}
+.crm-check-status {
+  font-size: 13px;
+  color: #45617d;
+}
+.crm-matches {
+  background: #fff9ed;
+  border: 1px solid #f5d090;
+  border-radius: 10px;
+  padding: 12px 16px;
+  max-height: 315px;
+  overflow: auto;
+}
+.crm-matches > strong {
+  color: #80510a;
+}
+.crm-matches.crm-blocked {
+  background: #fff6f5;
+  border-color: #ffc5bf;
+}
+.crm-blocked > strong {
+  color: #972d28;
+}
+.crm-match {
+  padding: 8px 0 2px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.crm-match + .crm-match {
+  border-top: 1px solid #e8ddc8;
+  margin-top: 8px;
+}
+.crm-match-caption {
+  font-weight: 600;
+  font-size: 13px;
+}
+.crm-match-address {
+  color: #475c72;
+  font-size: 13px;
+}
+.crm-check .crm-matches.crm-shared {
+  color: #234b68;
+  background: #f2f7fc;
+  border-color: #c3d9ec;
+}
+.crm-manual {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #235c95;
+}
+.crm-manual summary,
+.crm-more summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.crm-more {
+  border-top: 1px solid #f2dba7;
+  margin-top: 6px;
+  padding-top: 6px;
+  font-size: 13px;
+}
+.crm-match > div {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.crm-manual select {
+  max-width: 100%;
+  margin-top: 6px;
+}
+.preview-modal.crm-save-prompt {
+  width: min(580px, 96vw);
+  height: auto;
+  max-height: 90dvh;
+}
+.crm-save-prompt .preview-body {
+  display: block;
+  overflow: auto;
+  background: white;
+}
+.crm-save-body {
+  padding: 16px 22px 22px;
+}
+.crm-save-body .du-actions {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+.crm-inquiry-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 10px;
+}
+.crm-inquiry-row .field {
+  min-width: 0;
+}
+.crm-inquiry-row input {
+  width: 100%;
+}
+.crm-save-body .field {
+  margin-top: 16px;
+}
+.new-lead-grid .crm-check-status {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.crm-save-body p.du-confirm {
+  margin: 0 0 12px;
+}

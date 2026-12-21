@@ -72,6 +72,10 @@ export const handler = async (event: { arguments: { operation?: string; readOper
     const input = object(event.arguments.input), op = event.arguments.readOperation ?? event.arguments.operation;
     const transport = communicationOperationMode(op);
     if (transport && transport !== (event.arguments.readOperation ? 'read' : 'write')) throw new Error('This operation uses a different API transport.');
+    if (op === 'duplicateReview') {
+      const { duplicateOperation } = await import('./duplicates');
+      return { ok: true, result: await duplicateOperation(identity, event.request, input) };
+    }
     if (retiredTaskOperation(op ?? "", input)) tasksRemoved();
     if ((event.arguments.readOperation ? RELATIONSHIP_READS : RELATIONSHIP_WRITES).has(op ?? "")) {
       return { ok: true, ...await relationshipOperation(op!, input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request) };
@@ -473,7 +477,9 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       for (const field of ["unitCount", "totalInsuredValue"]) if (fields[field] != null && fields[field] !== "") {
         const value = Number(fields[field]); if (!Number.isFinite(value) || value < 0 || field === "unitCount" && !Number.isInteger(value)) throw new Error("Enter valid units and insured value"); account[field] = value;
       }
-      try { await commit([modelPut("Account", id, account), put(row("WORKFLOW", `workflow:${id}`, wf, { accountId: id })), ...(wf.salespersonId && !wf.assignmentIssue ? [activeTeamUserCheck(wf.salespersonId)] : []), put(row("MANUAL_REQUEST", key, { accountId: id })), audit(id, actor, "Lead created", { name })]); }
+      const { duplicateCreate } = await import('./duplicates');
+      const reviewWrites = await duplicateCreate(identity, event.request, account, id, requestId, object(input.duplicateCheck));
+      try { await commit([...reviewWrites, modelPut("Account", id, account), put(row("WORKFLOW", `workflow:${id}`, wf, { accountId: id })), ...(wf.salespersonId && !wf.assignmentIssue ? [activeTeamUserCheck(wf.salespersonId)] : []), put(row("MANUAL_REQUEST", key, { accountId: id })), audit(id, actor, "Lead created", { name })]); }
       catch(e) { if (conflict(e)) { const winner = await get<{ accountId: string }>(key); if (winner) return { ok: true, id: winner.data.accountId }; } throw e; }
       return { ok: true, id };
     }
