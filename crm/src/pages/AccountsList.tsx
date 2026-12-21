@@ -76,6 +76,9 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
 
   const resource = useAccountsListData(stage);
   const { accounts, contacts, policies } = resource.data;
+  const watchAccounts = duplicates?.watchAccounts;
+  const accountIds = JSON.stringify(accounts.map(a => a.id));
+  useEffect(() => { watchAccounts?.(JSON.parse(accountIds)); }, [watchAccounts, accountIds]);
   const {
     loading,
     loaded,

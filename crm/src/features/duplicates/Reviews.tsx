@@ -596,7 +596,9 @@ export function DuplicateAuditLog({ call }: { call: Call }) {
   function older() {
     if (page?.nextBefore === undefined) return;
     // Pin the first page too, so new events cannot shift it when going back.
-    const previous = cursors.length ? cursors : [page.events[0].seq + 1];
+    const previous = cursors.length
+      ? cursors
+      : [page.pageBefore ?? (page.events[0]?.seq ?? page.nextBefore) + 1];
     setCursors([...previous, page.nextBefore]);
   }
   return (
@@ -703,7 +705,13 @@ export function DuplicateAuditLog({ call }: { call: Call }) {
             Loading audit history…
           </p>
         )}
-        {page && !page.events.length && <p className="du-section">No events match your search.</p>}
+        {page && !page.events.length && (
+          <p className="du-section">
+            {page.nextBefore
+              ? 'No matches on this page. Choose Older to continue searching.'
+              : 'No events match your search.'}
+          </p>
+        )}
         <div className="du-section">
           <Button disabled={cursors.length < 2} onClick={() => setCursors(cursors.slice(0, -1))}>
             Newer

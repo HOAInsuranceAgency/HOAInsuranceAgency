@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { Communication, IntegrationConfig, LeadWorkflow } from "../../../shared/leadWorkflow";
 const h = vi.hoisted(() => ({ records: new Map<string, Record<string, any>>(), transactions: [] as any[][], inFlight: 0, maxInFlight: 0, fail: false, failAt: undefined as number | undefined, writeError: undefined as Error | undefined, writeErrors: [] as Error[], accountError: false, userEnabled: true, disabledUsers: new Set<string>(), nonProducers: new Set<string>(), deactivatedUsers: new Set<string>(),
@@ -2605,6 +2606,8 @@ describe("paged Team settings and targeted saves", () => {
 describe("creation-only lead acquisition", () => {
   beforeEach(() => {
     vi.stubEnv("ACCESS_API_ID", "fictional-api");
+    const state = "duplicate-review:v1:state";
+    h.records.set("comms:" + state, { id: state, kind: "DUPLICATE_STATE", version: 1, data: { ready: true, seq: 0, secret: "test", actions: [], actors: [] } });
     vi.stubEnv("ACCESS_TABLES", JSON.stringify({ Account: "Account", Contact: "Contact" }));
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -2613,9 +2616,10 @@ describe("creation-only lead acquisition", () => {
     const create = (propertyType: unknown, requestId: string) => handler({ arguments: { operation: "createLead", input: { requestId, fields: { name: propertyType ? "Property group test" : "Second fictional association", type: "ASSOCIATION", leadSource: "PHONE", propertyType } } }, identity: { sub: "brian", groups: ["ADMIN"] } as never });
     expect(await create("apartment", "manual-property-bad-123456789")).toMatchObject({ ok: false, error: "Choose a valid property type" });
     const classified = await create("CONDO", "manual-property-good-123456789") as { id: string };
-    expect(h.records.get(`Account:${classified.id}`)).toMatchObject({ propertyType: "CONDO" });
+    expect(classified).toMatchObject({ ok: true, id: expect.any(String) });
+    expect(h.records.get("Account:" + classified.id)).toMatchObject({ propertyType: "CONDO" });
     const unknown = await create(undefined, "manual-property-unknown-123456789") as { id: string };
-    expect(unknown.id).toBeTruthy();
+    expect(unknown).toMatchObject({ ok: true, id: expect.any(String) });
     expect(h.records.get("Account:" + unknown.id)?.propertyType).toBeUndefined();
   });
   it.each([
@@ -2636,7 +2640,8 @@ describe("creation-only lead acquisition", () => {
     expect(await create({ leadSource: "REFERRAL" })).toMatchObject({ ok: false });
     expect([...h.records.keys()].filter(k => k.startsWith("Account:"))).toHaveLength(0);
     const result = await create({ leadSource: "PHONE", source: "pretend-google" }) as { id: string };
-    expect(h.records.get(`Account:${result.id}`)).toMatchObject({ leadSource: "PHONE" });
+    expect(result).toMatchObject({ ok: true, id: expect.any(String) });
+    expect(h.records.get("Account:" + result.id)).toMatchObject({ leadSource: "PHONE" });
     expect(h.records.get(`Account:${result.id}`)?.source).toBeUndefined();
     // An idempotent retry never changes the already-created acquisition.
     expect(await create({ leadSource: "EMAIL" })).toMatchObject({ id: result.id });
@@ -2646,14 +2651,14 @@ describe("creation-only lead acquisition", () => {
     await save(row("ELIGIBILITY", "eligibility:sally", { userId: "sally", name: "Sally", enabled: true, salesperson: true }));
     const { handler } = await import("../../amplify/functions/communications/handler");
     const result = await handler({ arguments: { operation: "createLead", input: { requestId: "manual-own-lead-123456789", fields: { name: "Sally's lead", leadSource: "PHONE" } } }, identity: { sub: "sally", groups: ["PRODUCER"] } as never }) as { ok: boolean; id: string };
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true, id: expect.any(String) });
     expect(record(`workflow:${result.id}`).data.salespersonId).toBe("sally");
   });
   it("assigns a dual-role administrator's new lead to them while using the producer view", async () => {
     await save(row("ELIGIBILITY", "eligibility:sally", { userId: "sally", name: "Sally", enabled: true, salesperson: true }));
     const { handler } = await import("../../amplify/functions/communications/handler");
     const result = await handler({ arguments: { operation: "createLead", input: { requestId: "dual-role-own-lead-123456789", fields: { name: "Sally's lead", leadSource: "PHONE" } } }, identity: { sub: "sally", groups: ["ADMIN", "PRODUCER"] } as never, request: { headers: { "x-crm-role": "PRODUCER" } } }) as { ok: boolean; id: string };
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true, id: expect.any(String) });
     expect(record(`workflow:${result.id}`).data.salespersonId).toBe("sally");
   });
   it("requires a dual-role user to select ADMIN before accessing integration settings", async () => {

@@ -113,6 +113,15 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
   }));
   guard.addEnvironment("ACCESS_API_ID", api.apiId);
   guard.addEnvironment("ACCESS_INDEXES", JSON.stringify(indexes));
+  const reviewIndexes = ['Document.entityId', 'Quote.accountId', 'Policy.accountId', 'Contact.accountId'] as const;
+  for (const fn of [backend.communications, backend.assignmentIndexWorker]) {
+    fn.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(reviewIndexes.map(key => [key, indexes[key]]))));
+  }
+  const indexer = backend.assignmentIndexWorker;
+  indexer.addEnvironment('DUPLICATE_MAINTENANCE', 'true');
+  indexer.addEnvironment('ACCESS_API_ID', api.apiId);
+  indexer.addEnvironment('ACCOUNT_TABLE', backend.data.resources.tables.Account.tableName);
+  for (const model of ['Account', 'Contact'] as const) backend.data.resources.tables[model].grantReadData(indexer.resources.lambda);
   backend.brokerFees.addEnvironment("ACCESS_INDEXES", JSON.stringify(indexes));
   backend.sendInvoice.addEnvironment("ACCESS_INDEXES", JSON.stringify(Object.fromEntries(INVOICE_INDEX_KEYS.map(key=>[key,indexes[key]]))));
   guard.addEnvironment("COMMUNICATION_TABLE", communicationTable.tableName);

@@ -638,7 +638,7 @@ export class ReviewEngine {
       'Verify legal identity and record your evidence before confirming. ' + warnings.join(' '),
     );
   }
-  scanAccounts(user: User, websiteOnly: boolean) {
+  scanAccounts(user: User, websiteOnly: boolean, targetIds: string[]) {
     requireInput(this.live && user === 'owner', 'Only Owners can scan accounts.');
     return this.transaction(() => {
       const accounts = this.all().sort((a, b) => a.id.localeCompare(b.id));
@@ -647,9 +647,11 @@ export class ReviewEngine {
         "SELECT fingerprint,json_extract(body,'$.status') AS status FROM reviews WHERE pair=? AND json_extract(body,'$.status') NOT IN ('Reopened','Reclassified') ORDER BY rowid DESC LIMIT 1",
       );
       let added = 0;
-      for (let i = 0; i < accounts.length && added < 12; i++)
-        for (const b of accounts.slice(i + 1)) {
-          const a = accounts[i];
+      const targets = new Set(targetIds);
+      for (const a of accounts.filter((a) => targets.has(a.id))) {
+        if (added >= 12) break;
+        for (const b of accounts) {
+          if (a.id === b.id || (targets.has(b.id) && a.id > b.id)) continue;
           if (websiteOnly && ![a, b].some((x) => x.source.toLowerCase().includes('website'))) continue;
           const rating = assess(a, b, sites);
           if (!rating || rating.priority === 'info') continue;
@@ -672,7 +674,8 @@ export class ReviewEngine {
           );
           if (++added >= 12) break;
         }
-      if (!websiteOnly) this.log(user, 'Account scan', 'CRM accounts', { checked: accounts.length, added });
+      }
+      if (!websiteOnly) this.log(user, 'Account scan', 'CRM accounts', { checked: targetIds.length, added });
       return {
         added,
         message:
@@ -1413,7 +1416,8 @@ export class ReviewEngine {
       if (req.op === 'decide') return this.decide(user, req);
       if (req.op === 'group') return this.decideGroup(user, req);
       if (req.op === 'extend') return this.extend(user, req);
-      if (req.op === 'scan' || req.op === 'edit') throw new InputError('This action is disabled.');
+      if (req.op === 'scan' || req.op === 'edit' || req.op === 'flags')
+        throw new InputError('This action is disabled.');
       requireInput(
         ['save', 'website', 'check', 'propose', 'report'].includes(req.op),
         'This action is disabled.',

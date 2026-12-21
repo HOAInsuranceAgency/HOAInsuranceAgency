@@ -70,12 +70,13 @@ function nameKey(value?: string) {
   };
 }
 
+const editLimit = (n: number) => (n < 5 ? 0 : n < 11 ? 1 : 2);
 // Banded edit distance with adjacent transpositions. Avoid quadratic work for long addresses.
 function close(a: string, b: string) {
   if (!a || !b) return false;
   if (a === b) return true;
   const length = Math.min(a.length, b.length);
-  const limit = length < 5 ? 0 : length < 11 ? 1 : 2;
+  const limit = editLimit(length);
   if (!limit || Math.abs(a.length - b.length) > limit) return false;
   let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
   let older = previous;
@@ -387,4 +388,41 @@ export function assess(
     basis += ' Contact name, email and phone match.';
   if (facts.expiration) basis += ' Policy expiration matches.';
   return { reason, priority, basis, inquiry };
+}
+
+// Candidate lookup must include every possible result of detect(). Exact
+// qualifiers are mandatory. Split a name into one more block than the allowed
+// errors, leaving a gap between blocks so a transposition cannot spoil two.
+// The ends stay anchored. The middle block can move by up to two characters.
+export function duplicateBuckets(a: Identity, lookup = false): string[] {
+  const keys = new Set<string>();
+  const fein = normalizedFein(a.fein);
+  if (fein) keys.add('fein:' + fein);
+  const number = street(a.address).number;
+  const zip = a.zip?.trim().slice(0, 5);
+  if (/^\d/.test(number)) {
+    if (zip && /^\d{5}$/.test(zip)) keys.add('zip:' + zip + ':' + number);
+    if (clean(a.state) && clean(a.city))
+      keys.add('city:' + clean(a.state) + ':' + clean(a.city) + ':' + number);
+  }
+  for (const value of [a.name, a.legalName]) {
+    const { text, qualifiers } = nameKey(value);
+    if (!text) continue;
+    const n = text.length;
+    const radius = lookup ? editLimit(n) : 0;
+    for (let len = n - radius; len <= n + radius; len++) {
+      if (Math.abs(n - len) > editLimit(Math.min(n, len))) continue;
+      const limit = editLimit(len),
+        width = Math.floor((len - limit) / (limit + 1));
+      const group = 'name:' + qualifiers + ':' + len + ':';
+      keys.add(group + 'left:' + text.slice(0, width));
+      if (limit) keys.add(group + 'right:' + text.slice(-width));
+      if (limit === 2)
+        for (let delta = -radius; delta <= radius; delta++) {
+          const offset = width + 1 + delta;
+          keys.add(group + 'middle:' + text.slice(offset, offset + width));
+        }
+    }
+  }
+  return [...keys];
 }

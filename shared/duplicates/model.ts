@@ -253,6 +253,7 @@ export type AuditRequest = {
 export type AuditPage = {
   events: Audit[];
   nextBefore?: number;
+  pageBefore?: number;
   filters?: { actors: string[]; actions: string[] };
 };
 export const people = {
@@ -263,6 +264,7 @@ export const people = {
 };
 export type User = keyof typeof people;
 export type Summary = {
+  nextBefore?: number;
   accounts: Account[];
   reviews: Review[];
   flagged: string[];
@@ -284,7 +286,8 @@ export type Request =
       note: string;
     }
   | { op: 'directory' }
-  | { op: 'summary'; queue?: boolean; focus?: string[] }
+  | { op: 'summary'; queue?: boolean; focus?: string[]; before?: number }
+  | { op: 'flags'; ids: string[] }
   | { op: 'scan' }
   | { op: 'edit'; values: Record<string, unknown>; proof?: string; requestId: string }
   | { op: 'check'; draft: Account; compareId?: string; session?: string }

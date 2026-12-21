@@ -4,13 +4,20 @@ import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/Select';
 import { label, locationText, type Account, type Match, type Check, type Result } from './model';
 import { priorities, reasons } from '../../../../shared/duplicateRules';
-import { call, type Pending } from './service';
+import type { Pending } from './warningFlow';
+import type { Call } from './model';
+import AccountPicker from '../../components/AccountPicker';
 import { ReviewData, RetentionPreview } from './ReviewTools';
 
 export type Selection = { draft: Account; hit: Match; compareId?: string; session?: string };
-type Actions = { select: (s: Selection) => void; feedback: (message: string) => void; session?: string };
+type Actions = {
+  call: Call;
+  select: (s: Selection) => void;
+  feedback: (message: string) => void;
+  session?: string;
+};
 type MatchesProps = Actions & { draft: Account; check: Check; compareId?: string };
-function Matches({ draft, check, compareId, select, feedback, session }: MatchesProps) {
+function Matches({ call, draft, check, compareId, select, feedback, session }: MatchesProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function flag(hit: Match) {
@@ -92,8 +99,14 @@ function Matches({ draft, check, compareId, select, feedback, session }: Matches
     </>
   );
 }
-type PanelProps = Actions & { accounts: Account[]; draft: Account; editing: boolean; revision: number };
-export function CheckPanel({ accounts, draft, editing, revision, ...actions }: PanelProps) {
+type PanelProps = Actions & {
+  hosted?: boolean;
+  accounts: Account[];
+  draft: Account;
+  editing: boolean;
+  revision: number;
+};
+export function CheckPanel({ hosted, accounts, draft, editing, revision, ...actions }: PanelProps) {
   const reviews = useContext(ReviewData)?.reviews ?? [];
   const relatedIds = new Set(
     reviews
@@ -142,7 +155,8 @@ export function CheckPanel({ accounts, draft, editing, revision, ...actions }: P
     if (empty) return;
     const timer = setTimeout(
       () => {
-        call<Check>({ op: 'check', draft: current.current, session, compareId })
+        actions
+          .call<Check>({ op: 'check', draft: current.current, session, compareId })
           .then((check) => {
             if (active) setChecked({ key, check });
           })
@@ -156,7 +170,7 @@ export function CheckPanel({ accounts, draft, editing, revision, ...actions }: P
       active = false;
       clearTimeout(timer);
     };
-  }, [key, empty, editing, compareId, session]);
+  }, [key, empty, editing, compareId, session, actions.call]);
   const check = checked?.key === key ? checked.check : undefined;
   const hard = check?.matches.some((hit) => hit.reason === 'fein');
   const show = check && (!editing || check.changed) && !!check.matches.length;
@@ -225,20 +239,24 @@ export function CheckPanel({ accounts, draft, editing, revision, ...actions }: P
       {!editing && (
         <details className="crm-manual">
           <summary>Compare with another lead or client</summary>
-          <Select
-            aria-label="Choose account to compare"
-            value={compareId}
-            onChange={(event) => setCompareId(event.target.value)}
-          >
-            <option value="">Choose a record</option>
-            {accounts
-              .filter((a) => a.id !== draft.id)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {label(a)} · {a.city}
-                </option>
-              ))}
-          </Select>
+          {hosted ? (
+            <AccountPicker value={compareId} onChange={setCompareId} disabled={false} />
+          ) : (
+            <Select
+              aria-label="Choose account to compare"
+              value={compareId}
+              onChange={(event) => setCompareId(event.target.value)}
+            >
+              <option value="">Choose a record</option>
+              {accounts
+                .filter((a) => a.id !== draft.id)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {label(a)} · {a.city}
+                  </option>
+                ))}
+            </Select>
+          )}
         </details>
       )}
     </section>

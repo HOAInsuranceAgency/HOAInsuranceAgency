@@ -27,6 +27,8 @@ function Connected({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Pending>();
   const [selected, setSelected] = useState<Selection>();
   const [revision, refresh] = useState(0);
+  const [cursors, setCursors] = useState<number[]>([]);
+  const [visible, watchAccounts] = useState<string[]>([]);
   const [loadedRevision, setLoadedRevision] = useState(0);
   useEffect(() => attachGate(setPending), []);
   const active = /^\/(leads|clients|duplicate-review|accounts)(\/|$)/.test(location.pathname);
@@ -53,11 +55,29 @@ function Connected({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!active) return;
     let current = true;
-    call<Summary>({
-      op: 'summary',
-      queue: /^\/duplicate-review\/?$/.test(location.pathname),
-      focus: selected ? [selected.draft.id, selected.hit.record?.id ?? ''].filter(Boolean) : undefined,
-    })
+    const page = async (): Promise<Summary> => {
+      const account = location.pathname.match(/^\/accounts\/([^/]+)/)?.[1];
+      const queue = /^\/duplicate-review\/?$/.test(location.pathname);
+      if (!queue && !account && !selected) {
+        const flagged: string[] = [];
+        if (/^\/(leads|clients)\/?$/.test(location.pathname))
+          for (let i = 0; i < visible.length && current; i += 100) {
+            flagged.push(...(await call<string[]>({ op: 'flags', ids: visible.slice(i, i + 100) })));
+          }
+        return { accounts: [], flagged, reviews: [] };
+      }
+      return call<Summary>({
+        op: 'summary',
+        queue,
+        before: queue ? cursors.at(-1) : undefined,
+        focus: selected
+          ? [selected.draft.id, selected.hit.record?.id ?? ''].filter(Boolean)
+          : account
+            ? [account]
+            : [],
+      });
+    };
+    page()
       .then((next) => {
         if (current) {
           setData(next);
@@ -74,9 +94,10 @@ function Connected({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [location.key, active, revision, selected]);
+  }, [location.key, active, revision, selected, visible, cursors]);
   useEffect(() => {
     setMessage('');
+    setCursors([]);
     setSelected(undefined);
   }, [location.key]);
   function finish(allow: boolean) {
@@ -86,6 +107,7 @@ function Connected({ children }: { children: ReactNode }) {
   }
   async function scan() {
     setBusy(true);
+    setCursors([]);
     setMessage('');
     try {
       setMessage((await call<Result>({ op: 'scan' })).message);
@@ -117,6 +139,20 @@ function Connected({ children }: { children: ReactNode }) {
           <Button disabled={busy || !data} onClick={scan}>
             {busy ? 'Checking accounts…' : 'Scan accounts'}
           </Button>
+          {(cursors.length > 0 || !!data?.nextBefore) && (
+            <>
+              <Button disabled={busy || !cursors.length} onClick={() => setCursors((c) => c.slice(0, -1))}>
+                Newer cases
+              </Button>
+              <span>Page {cursors.length + 1} · Counts include cases linked to this page.</span>
+              <Button
+                disabled={busy || !data?.nextBefore}
+                onClick={() => data?.nextBefore && setCursors((c) => [...c, data.nextBefore!])}
+              >
+                Older cases
+              </Button>
+            </>
+          )}
           <span className="du-muted">Decisions are recorded. Merging is disabled.</span>
         </div>
         {data ? (
@@ -132,13 +168,14 @@ function Connected({ children }: { children: ReactNode }) {
       </div>
     ),
     flagged: new Set(data?.flagged),
+    watchAccounts,
     version: (account) => ({
       duplicateVersion: Date.parse(String((account as { updatedAt?: string }).updatedAt)) || 1,
     }),
     update: async (values) => {
       let base = accounts.find((a) => a.id === values.id);
       if (!base || base.version !== values.duplicateVersion) {
-        const fresh = await call<Summary>({ op: 'summary' });
+        const fresh = await call<Summary>({ op: 'summary', queue: false, focus: [values.id] });
         base = fresh.accounts.find((a) => a.id === values.id);
       }
       if (!base || base.version !== values.duplicateVersion)
@@ -155,6 +192,8 @@ function Connected({ children }: { children: ReactNode }) {
       if (id && !base) return null;
       return (
         <CheckPanel
+          call={call}
+          hosted
           accounts={accounts}
           draft={edits ? buildDraft(base, edits, salesperson) : base!}
           session={session}
@@ -175,6 +214,7 @@ function Connected({ children }: { children: ReactNode }) {
         <div className="crm-duplicates">
           {pending && !selected && (
             <SavePrompt
+              call={call}
               pending={pending}
               select={setSelected}
               finish={finish}

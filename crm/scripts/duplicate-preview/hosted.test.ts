@@ -1,3 +1,9 @@
+import {
+  backfillDuplicates,
+  runDuplicateMaintenance,
+} from '../../amplify/functions/communications/duplicateMaintenance';
+import { stateKey, auditKey } from '../../amplify/functions/communications/duplicateIndex';
+import { duplicateBuckets, detect } from '../../../shared/duplicateRules';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +42,12 @@ function local(t: TestContext) {
   Object.assign(process.env, {
     CRM_LIVE_ENDPOINT: '',
     ACCESS_API_ID: testApi,
+    ACCESS_INDEXES: JSON.stringify({
+      'Contact.accountId': 'contactsByAccount',
+      'Policy.accountId': 'gsi-Account.policies',
+      'Quote.accountId': 'gsi-Account.quotes',
+      'Document.entityId': 'configured-document-index',
+    }),
     ACCOUNT_TABLE: testAccounts,
     COMMUNICATION_TABLE: table,
     ACTIVITY_TABLE: 'fictional-activities',
@@ -47,15 +59,24 @@ function local(t: TestContext) {
   const accounts = new Map<string, Item>([[example.id, { ...example }]]);
   const data = new Map<string, Item>();
   const queries: string[] = [];
+  let scans = 0;
   const hook: { beforeWrite?: () => void } = {};
   // Only a local mock is used. Check conditions against the entire pre-transaction state.
   const send = async (cmd: any) => {
     const p = cmd.input;
     if (cmd.constructor.name === 'QueryCommand') {
       const key = p.ExpressionAttributeValues[':id'];
+      if (p.TableName === table) {
+        assert.equal(p.IndexName, 'kind');
+        return { Items: [...data.values()].filter((r) => r.kind === 'DUPLICATE_INTAKE') };
+      }
+      if (p.TableName === 'Contact-' + testApi + '-NONE') {
+        assert.equal(p.IndexName, 'contactsByAccount');
+        return { Items: [] };
+      }
       queries.push(key);
       if (p.TableName === 'Document-' + testApi + '-NONE') {
-        assert.equal(p.IndexName, 'documentsByEntityId');
+        assert.equal(p.IndexName, 'configured-document-index');
         return {
           Items: [
             { entityType: 'ACCOUNT', entityId: key, name: 'Example filing' },
@@ -84,7 +105,9 @@ function local(t: TestContext) {
         : { Items: [], LastEvaluatedKey: { id: 'next' } };
     }
     if (cmd.constructor.name === 'ScanCommand') {
-      assert.match(p.TableName, /^(Account|Contact)-/);
+      scans++;
+      assert.equal(p.TableName, testAccounts);
+      assert.equal(p.Limit, 6);
       assert.ok(p.TableName.endsWith('-' + testApi + '-NONE'));
       if (p.TableName !== testAccounts) return { Items: [] };
       if (!p.ExclusiveStartKey) return { Items: [], LastEvaluatedKey: { id: 'cursor' } };
@@ -93,14 +116,20 @@ function local(t: TestContext) {
     if (cmd.constructor.name === 'GetCommand')
       return { Item: structuredClone((p.TableName === table ? data : accounts).get(p.Key.id)) };
     if (cmd.constructor.name === 'BatchGetCommand') {
-      const keys = p.RequestItems[table].Keys;
+      const name = Object.keys(p.RequestItems)[0];
+      const keys = p.RequestItems[name].Keys;
+      const records = name === testAccounts ? accounts : data;
       return {
-        Responses: { [table]: structuredClone(keys.map((k: Item) => data.get(k.id)).filter(Boolean)) },
+        Responses: { [name]: structuredClone(keys.map((k: Item) => records.get(k.id)).filter(Boolean)) },
       };
     }
     assert.equal(cmd.constructor.name, 'TransactWriteCommand');
     hook.beforeWrite?.();
-    for (const { Put, Update, ConditionCheck } of p.TransactItems) {
+    for (const { Put, Update, ConditionCheck, Delete } of p.TransactItems) {
+      if (Delete) {
+        assert.equal(data.get(Delete.Key.id)?.version, Delete.ExpressionAttributeValues[':v']);
+        continue;
+      }
       if (ConditionCheck) {
         assert.equal(ConditionCheck.TableName, table);
         const old = data.get(ConditionCheck.Key.id);
@@ -125,7 +154,11 @@ function local(t: TestContext) {
         assert.equal(accounts.get(Update.Key.id)?.updatedAt, Update.ExpressionAttributeValues[':old']);
       }
     }
-    for (const { Put, Update } of p.TransactItems) {
+    for (const { Put, Update, Delete } of p.TransactItems) {
+      if (Delete) {
+        data.delete(Delete.Key.id);
+        continue;
+      }
       if (Put) (Put.TableName === testAccounts ? accounts : data).set(Put.Item.id, structuredClone(Put.Item));
       else if (Update)
         for (const [key, field] of Object.entries(Update.ExpressionAttributeNames))
@@ -137,11 +170,12 @@ function local(t: TestContext) {
   };
   t.mock.method(db, 'send', send);
   t.mock.method(accessDb, 'send', send);
-  return { accounts, data, table, hook, queries };
+  return { accounts, data, table, hook, queries, scans: () => scans };
 }
 const run = async <T>(input: Item, who = owner) => (await duplicateOperation(who, undefined, input)) as T;
 test('Account table binding, active role and assignment protect review detail, audit and FEIN writes', async (t) => {
   const { accounts } = local(t);
+  await backfillDuplicates(Infinity);
   const draft = fromRecord({ name: 'Restricted example', fein: '00-0009326' });
   const check = await run<Check>({ op: 'check', draft }, staff);
   assert.equal(check.matches[0].reason, 'fein');
@@ -167,6 +201,7 @@ test('Account table binding, active role and assignment protect review detail, a
 });
 test('FEIN check and manual creation use authoritative data, an atomic receipt and one winning transaction', async (t) => {
   const { accounts, table, data } = local(t);
+  await backfillDuplicates(Infinity);
   const requestId = randomUUID();
   const fields = {
     name: 'Fictional Ashcrest Circle',
@@ -218,6 +253,7 @@ test('CRM edits require current proof and version, protect FEIN and retain audit
     fein: '',
   };
   accounts.set(b.id, b);
+  await backfillDuplicates(Infinity);
   const edit = (patch: Item, proof?: string) =>
     run<Result>({
       op: 'edit',
@@ -252,6 +288,7 @@ test('Owner scans, draft, decision, reopening and audit survive new sessions wit
     address: '18 Bayveiw Rd',
   };
   accounts.set(b.id, b);
+  await backfillDuplicates(Infinity);
   const before = structuredClone(accounts);
   await run({ op: 'scan' });
   const summary = () => run<Summary>({ op: 'summary', queue: true });
@@ -290,6 +327,7 @@ test('Owner scans, draft, decision, reopening and audit survive new sessions wit
 
 test('the CRM mutation accepts a reviewed lead, preserves its receipt, and refuses a mismatched warning or FEIN', async (t) => {
   const { accounts } = local(t);
+  await backfillDuplicates(Infinity);
   const { handler } = await import('../../amplify/functions/communications/handler');
   const submit = async (operation: string, input: Item) => {
     const args = { operation, input: JSON.stringify(input) };
@@ -326,7 +364,7 @@ test('the CRM mutation accepts a reviewed lead, preserves its receipt, and refus
 });
 
 test('website matches surface for Owner review once, without changing the submitted account', async (t) => {
-  const { accounts, queries } = local(t);
+  const { accounts, queries, scans, data } = local(t);
   accounts.set('unrelated', {
     ...example,
     id: 'unrelated',
@@ -336,7 +374,15 @@ test('website matches surface for Owner review once, without changing the submit
   });
   accounts.set('inquiry', { ...example, id: 'inquiry', stage: 'LEAD', source: 'website-quote', fein: '' });
   const before = structuredClone(accounts);
+  await backfillDuplicates(Infinity);
+  const pages = scans();
+  const size = data.size;
+  assert.equal((await run<Summary>({ op: 'summary' })).reviews.length, 0);
+  assert.equal(data.size, size);
   assert.equal((await run<Summary>({ op: 'summary' }, admin)).reviews.length, 0);
+  await runDuplicateMaintenance(Infinity);
+  await runDuplicateMaintenance(Infinity);
+  assert.equal(scans(), pages);
   assert.equal(queries.length, 0);
   const first = await run<Summary>({ op: 'summary', queue: true });
   assert.deepEqual(new Set(queries), new Set([example.id, 'inquiry']));
@@ -353,6 +399,8 @@ test('website matches surface for Owner review once, without changing the submit
 
 test('an assignment change during an edit prevents both the account write and its audit receipt', async (t) => {
   const { accounts, data, hook } = local(t);
+  await backfillDuplicates(Infinity);
+  const initial = data.size;
   const key = 'workflow:' + example.id;
   const assign = (salespersonId: string) => data.set(key, { id: key, data: { salespersonId } });
   assign(staff.sub);
@@ -370,7 +418,7 @@ test('an assignment change during an edit prevents both the account write and it
   };
   await assert.rejects(edit(), /denied|unauthorized|access|permission/i);
   assert.deepEqual(accounts.get(example.id), example);
-  assert.equal(data.size, 1);
+  assert.equal(data.size, initial + 1);
   hook.beforeWrite = undefined;
   assign(staff.sub);
   assert.equal((await edit()).id, example.id);
@@ -379,6 +427,7 @@ test('an assignment change during an edit prevents both the account write and it
 test('a database page returning the same matches in reverse order keeps the confirmation valid', async (t) => {
   const { accounts } = local(t);
   accounts.set('example-b', { ...example, id: 'example-b', fein: '' });
+  await backfillDuplicates(Infinity);
   const draft = fromRecord({ name: 'Quills Rech HOA', leadSource: 'PHONE' });
   const first = await run<Check>({ op: 'check', draft });
   assert.equal(first.matches.length, 2);
@@ -412,5 +461,117 @@ test('direct account identity mutations cannot bypass the duplicate workflow', a
       arguments: { input: { name: 'Demo' } },
     }),
     /duplicate-checked/,
+  );
+});
+
+test('checks and saving never scan the book, and a partially built index fails closed', async (t) => {
+  const { data, scans, accounts } = local(t);
+  const draft = fromRecord({ name: 'Quills Rech HOA', leadSource: 'PHONE' });
+  assert.equal(await backfillDuplicates(0), false);
+  await assert.rejects(run({ op: 'check', draft }), /preparing/);
+  await assert.rejects(
+    duplicateCreate(owner, undefined, { name: draft.name, leadSource: 'PHONE' }, 'next', randomUUID(), {
+      draft,
+    }),
+    /preparing/,
+  );
+  assert.equal(accounts.size, 1);
+  await backfillDuplicates(Infinity);
+  const prior = scans();
+  const check = await run<Check>({ op: 'check', draft });
+  assert.equal(check.matches.length, 1);
+  const edited = await run<Result>({
+    op: 'edit',
+    values: { id: example.id, name: 'Fictional Arbor Residence', duplicateVersion: Date.parse(stamp) },
+    requestId: randomUUID(),
+  });
+  assert.equal(edited.id, example.id);
+  assert.equal((await run<Check>({ op: 'check', draft })).matches.length, 0);
+  const similar = fromRecord({ name: 'Fictional Arbor Residnce', leadSource: 'PHONE' });
+  assert.equal((await run<Check>({ op: 'check', draft: similar })).matches[0].record?.id, example.id);
+  assert.equal(scans(), prior);
+  assert.doesNotMatch(JSON.stringify([...data.values()]), /000009326/);
+});
+test('bounded audit search can continue past a page with no matches', async (t) => {
+  const { data } = local(t);
+  await backfillDuplicates(Infinity);
+  data.get(stateKey)!.data.seq = 125;
+  for (let i = 1; i <= 125; i++)
+    data.set(auditKey(i), {
+      id: auditKey(i),
+      data: { seq: i, action: 'Sample', actor: i === 2 ? 'Earlier' : 'Tester' },
+    });
+  const first = await run<AuditPage>({ op: 'audit', actor: 'Earlier' }, admin);
+  assert.equal(first.events.length, 0);
+  assert.equal(first.nextBefore, 6);
+  assert.equal(first.pageBefore, 126);
+  const next = await run<AuditPage>({ op: 'audit', actor: 'Earlier', before: first.nextBefore }, admin);
+  assert.deepEqual(
+    next.events.map((event) => event.seq),
+    [2],
+  );
+  assert.equal(next.nextBefore, undefined);
+});
+test('a staging case list is migrated without losing the case, badge or audit', async (t) => {
+  const { data, accounts } = local(t);
+  accounts.set('second', { ...example, id: 'second', fein: '' });
+  await backfillDuplicates(Infinity);
+  await run({ op: 'scan' });
+  const result = await run<Summary>({ op: 'summary', queue: true });
+  const old = data.get(stateKey)!;
+  const key = result.reviews[0].id;
+  const before = (await run<AuditPage>({ op: 'audit' })).events;
+  for (const [id, r] of data) if (r.kind === 'DUPLICATE_INDEX') data.delete(id);
+  old.data.ids = [key];
+  delete old.data.ready;
+  delete old.data.count;
+  await backfillDuplicates(Infinity);
+  assert.equal(data.get(stateKey)?.data.ids, undefined);
+  assert.equal(data.get(stateKey)?.data.count, 1);
+  assert.deepEqual((await run<Summary>({ op: 'summary', queue: true })).reviews, result.reviews);
+  assert.deepEqual(await run<string[]>({ op: 'flags', ids: [example.id] }), [example.id]);
+  assert.deepEqual(await run<string[]>({ op: 'flags', ids: [example.id] }, staff), []);
+  assert.deepEqual((await run<AuditPage>({ op: 'audit' })).events, before);
+});
+test('indexed candidate keys retain fuzzy spelling, transpositions, aliases and FEIN matches', () => {
+  const verify = (left: Parameters<typeof detect>[0], right: Parameters<typeof detect>[1]) => {
+    if (!detect(left, right)) return;
+    const query = new Set(duplicateBuckets(left, true));
+    assert.ok(
+      duplicateBuckets(right).some((key) => query.has(key)),
+      left.name + ' / ' + right.name,
+    );
+  };
+  for (let n = 3; n <= 24; n++) {
+    const text = 'abcdefghijklmnopqrstuvwx'.slice(0, n);
+    const variants = (s: string, i: number) => [
+      s.slice(0, i) + 'z' + s.slice(i),
+      s.slice(0, i) + s.slice(i + 1),
+      s.slice(0, i) + 'x' + s.slice(i + 1),
+      s.slice(0, i) +
+        s
+          .slice(i, i + 2)
+          .split('')
+          .reverse()
+          .join('') +
+        s.slice(i + 2),
+    ];
+    for (let i = 0; i < n; i++)
+      for (const changed of variants(text, i)) {
+        for (const name of [changed, ...variants(changed, Math.floor(changed.length / 2))]) {
+          verify({ name: text }, { name });
+          verify({ name }, { name: text });
+        }
+      }
+  }
+  verify({ name: 'One', legalName: 'Quills Reach HOA' }, { name: 'Quills Rech Association' });
+  verify({ name: 'One', fein: '00-0009326' }, { name: 'Two', fein: '000009326' });
+  verify(
+    { name: 'One', address: '12 Maple Dr', zip: '12345' },
+    { name: 'Two', address: '12 Mapple Drive', zip: '12345-0010' },
+  );
+  verify(
+    { name: 'One', address: '12 Maple Dr', city: 'Testville', state: 'RI' },
+    { name: 'Two', address: '12 Mapple Drive', city: 'Testville', state: 'RI' },
   );
 });

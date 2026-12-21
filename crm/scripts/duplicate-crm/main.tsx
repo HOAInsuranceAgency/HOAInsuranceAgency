@@ -92,7 +92,7 @@ function IntegratedCRM() {
   const accounts = data?.accounts ?? [];
   const pendingCount = data?.reviews.filter((review) => review.status === 'Pending').length ?? 0;
   const duplicates: DuplicateIntegration = {
-    offline:true,
+    offline: true,
     notice: (
       <>
         <div className="crm-local-note">
@@ -147,6 +147,7 @@ function IntegratedCRM() {
       if (id && !base) return null;
       return (
         <CheckPanel
+          call={call}
           accounts={accounts}
           draft={edits ? buildDraft(base, edits, salesperson) : base!}
           session={session}
@@ -176,6 +177,7 @@ function IntegratedCRM() {
               <div className="crm-duplicates">
                 {pending && !selected && (
                   <SavePrompt
+                    call={call}
                     pending={pending}
                     select={setSelected}
                     finish={finish}

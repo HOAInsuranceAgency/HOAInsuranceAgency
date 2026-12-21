@@ -1,6 +1,30 @@
-import { randomUUID } from 'node:crypto';
+import { parseAccessIndexes, resolveAccessIndex } from '../storage/index-config';
+import { batchGetComplete } from '../storage/batchGet';
+import {
+  caseAccounts,
+  pendingKey,
+  references,
+  buckets,
+  membership,
+  prefix,
+  unique,
+  links,
+  indexWrites,
+  membersOf,
+  rowsById,
+  stateKey,
+  reviewKey,
+  auditKey,
+  slotKey,
+  scanKey,
+  webKey,
+  type Meta,
+  type Stored,
+  type Change,
+} from './duplicateIndex';
+import { seeds } from './duplicateMaintenance';
 import type { DatabaseSync } from 'node:sqlite';
-import { QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ReviewEngine, InputError } from '../duplicates/review';
 import {
   blank,
@@ -19,7 +43,7 @@ import {
   type Retention,
 } from '../../../../shared/duplicates/model';
 import { policyHistory } from '../../../../shared/duplicates/master';
-import { normalizedFein } from '../../../../shared/duplicateRules';
+import { normalizedFein, maskFein, detect } from '../../../../shared/duplicateRules';
 import { validCalendarDate } from '../../../../shared/renewalPolicy';
 import { normalizePropertyType } from '../../../../shared/propertyType';
 import { AccountAccess, tableName } from '../crm-access/access';
@@ -30,13 +54,7 @@ import { assertPreviewRead } from '../migration-readonly';
 import { db, get, put, row, batchGet, commit, conflict, table, absent, type Row, type Write } from './store';
 
 type Fields = Record<string, unknown>;
-type Meta = { secret: string; ids: string[]; seq: number; actors: string[]; actions: string[] };
-type Stored = { id: string; pair: string; fingerprint: string; body: string };
 type Context = { access: AccountAccess; user: User; name: string };
-const prefix = 'duplicate-review:v1:';
-const stateKey = prefix + 'state';
-const reviewKey = (key: string) => prefix + 'case:' + key;
-const auditKey = (seq: number) => prefix + 'audit:' + seq;
 const ensure = (ok: unknown, message: string) => {
   if (!ok) throw new InputError(message);
 };
@@ -58,27 +76,7 @@ function context(identity: Identity, request?: RoleRequest): Context {
   return { access, user: role.toLowerCase() as User, name: typeof email === 'string' ? email : access.actor };
 }
 
-// Match the whole book consistently, independent of the caller. Never use
-// a list filtered down to the caller's visibility. Mask restricted hits afterwards.
-async function scan(model: 'Account' | 'Contact', columns: string[]) {
-  const names = Object.fromEntries([...new Set(columns)].map((field, i) => ['#f' + i, field]));
-  const rows: Fields[] = [];
-  let key: Fields | undefined;
-  do {
-    const page = await db.send(
-      new ScanCommand({
-        TableName: tableName(model),
-        ConsistentRead: true,
-        ExclusiveStartKey: key,
-        ExpressionAttributeNames: names,
-        ProjectionExpression: Object.keys(names).join(','),
-      }),
-    );
-    rows.push(...(page.Items ?? []));
-    key = page.LastEvaluatedKey;
-  } while (key);
-  return rows;
-}
+// Only these projected columns enter the in-memory matching engine.
 const accountFields = [
   'id',
   'type',
@@ -107,13 +105,28 @@ export function fromRecord(value: Fields) {
 // Use the existing account relationship indexes and only fetch the records
 // being reviewed. In particular, never scan the document or policy tables.
 const indexes = {
-  Policy: ['gsi-Account.policies', 'accountId', 'status', 'effectiveDate', 'expirationDate'],
-  Quote: ['gsi-Account.quotes', 'accountId', 'status', 'expirationDate'],
-  Document: ['documentsByEntityId', 'entityId', 'entityType', 'name', 'category', 'createdAt'],
+  Contact: [
+    'Contact.accountId',
+    'accountId',
+    'id',
+    'name',
+    'email',
+    'phone',
+    'isPrimary',
+    'type',
+    'validUntil',
+  ],
+  Policy: ['Policy.accountId', 'accountId', 'status', 'effectiveDate', 'expirationDate'],
+  Quote: ['Quote.accountId', 'accountId', 'status', 'expirationDate'],
+  Document: ['Document.entityId', 'entityId', 'entityType', 'name', 'category', 'createdAt'],
 } as const;
 
 async function relatedRows(model: keyof typeof indexes, accountId: string) {
-  const [IndexName, partition, ...columns] = indexes[model];
+  const [configKey, partition, ...columns] = indexes[model];
+  const error = () => new Error('Missing duplicate review index for ' + configKey);
+  const IndexName = resolveAccessIndex(parseAccessIndexes(process.env.ACCESS_INDEXES, error), configKey, {
+    error,
+  });
   const names = Object.fromEntries([partition, ...columns].map((field, i) => ['#f' + i, field]));
   const rows: Fields[] = [];
   let key: Fields | undefined;
@@ -130,6 +143,7 @@ async function relatedRows(model: keyof typeof indexes, accountId: string) {
       }),
     );
     rows.push(...(page.Items ?? []));
+    if (rows.length > 500) throw Error('Too many related records. Please review this account separately.');
     key = page.LastEvaluatedKey;
   } while (key);
   return rows;
@@ -156,21 +170,29 @@ function reviewIds(input: Fields, stored: Map<string, Row<Stored>>) {
   return ids;
 }
 
-async function directory(ctx: Context, details: Set<string>) {
-  const [records, contacts] = await Promise.all([
-    scan('Account', accountFields),
-    scan('Contact', ['id', 'accountId', 'name', 'email', 'phone', 'isPrimary', 'type', 'validUntil']),
-  ]);
-  // DynamoDB scan order can change between checking and saving a draft.
-  contacts.sort((a, b) => string(a.id).localeCompare(string(b.id)));
-  const accounts = records.map(fromRecord).sort((a, b) => a.id.localeCompare(b.id));
+async function directory(
+  ctx: Context | null,
+  details: Set<string>,
+  accounts: Account[],
+  relevant: Set<string>,
+) {
+  accounts.sort((a, b) => a.id.localeCompare(b.id));
+  const contactByAccount = new Map<string, Fields[]>();
   const policies: Fields[] = [],
     quotes: Fields[] = [],
     documents: Fields[] = [];
-  const relatedIds = accounts.filter((a) => details.has(a.id));
-  for (let i = 0; i < relatedIds.length; i += 4) {
+  const relatedIds = accounts.filter((a) => relevant.has(a.id));
+  if (relatedIds.length > 100)
+    throw new Error('Too many linked accounts to verify. Ask the Owner to investigate.');
+  for (let i = 0; i < relatedIds.length; i += 8) {
     await Promise.all(
-      relatedIds.slice(i, i + 4).map(async (a) => {
+      relatedIds.slice(i, i + 8).map(async (a) => {
+        const contacts = await relatedRows('Contact', a.id);
+        contactByAccount.set(
+          a.id,
+          contacts.sort((a, b) => string(a.id).localeCompare(string(b.id))),
+        );
+        if (!details.has(a.id)) return;
         const [p, q, d] = await Promise.all([
           relatedRows('Policy', a.id),
           relatedRows('Quote', a.id),
@@ -183,13 +205,15 @@ async function directory(ctx: Context, details: Set<string>) {
     );
   }
   const baseline = new Map(accounts.map((a) => [a.id, a]));
-  await ctx.access.prefetchAccounts([...baseline.keys()]);
   const allowed = new Set<string>();
-  await Promise.all(
-    accounts.map(async (a) => {
-      if (await ctx.access.canAccount(a.id)) allowed.add(a.id);
-    }),
-  );
+  if (ctx) {
+    await ctx.access.prefetchAccounts(relatedIds.map((a) => a.id));
+    await Promise.all(
+      relatedIds.map(async (a) => {
+        if (await ctx.access.canAccount(a.id)) allowed.add(a.id);
+      }),
+    );
+  }
   const empty = () => Object.fromEntries(categories.map((k) => [k, [] as string[]])) as Retention;
   const retention: NonNullable<Summary['retention']> = {
     asOf: new Date().toISOString(),
@@ -199,7 +223,7 @@ async function directory(ctx: Context, details: Set<string>) {
     contacts: {},
   };
   for (const a of accounts) {
-    const related = contacts.filter((c) => c.accountId === a.id);
+    const related = contactByAccount.get(a.id) ?? [];
     const current = related.filter((c) => !c.validUntil);
     const c = current.find((x) => x.isPrimary) ?? current[0];
     if (c) {
@@ -257,8 +281,9 @@ async function auditPage(ctx: Context, req: AuditRequest): Promise<AuditPage> {
   const query = string(req.query).trim().toLowerCase();
   const limit = req.export ? 100 : 30;
   let bytes = 0;
-  while (seq > 0) {
-    const ids = Array.from({ length: Math.min(seq, 40) }, (_, i) => auditKey(seq - i));
+  const stop = Math.max(0, seq - 120);
+  while (seq > stop) {
+    const ids = Array.from({ length: Math.min(seq - stop, 40) }, (_, i) => auditKey(seq - i));
     const batch = await batchGet<Audit>(ids);
     for (const key of ids) {
       const event = batch.get(key)?.data;
@@ -269,28 +294,116 @@ async function auditPage(ctx: Context, req: AuditRequest): Promise<AuditPage> {
         (!query || JSON.stringify(event).toLowerCase().includes(query))
       ) {
         bytes += Buffer.byteLength(JSON.stringify(event));
-        if (events.length >= limit || bytes > 2000000) return { events, nextBefore: seq + 1, filters };
+        if (events.length >= limit || bytes > 2000000)
+          return { events, nextBefore: seq + 1, pageBefore: before, filters };
         events.push(event);
       }
       seq--;
     }
   }
-  return { events, filters };
+  return { events, filters, pageBefore: before, ...(seq > 0 ? { nextBefore: seq + 1 } : {}) };
 }
 
 // The SQLite engine is request-local. Only the CRM DynamoDB transaction
 // can publish results. The conditional metadata version serializes identity
 // changes, including two saves that both saw the same FEIN as unassigned.
-async function session(ctx: Context, input: Fields, accountId?: string) {
-  const prior = await get<Meta>(stateKey);
-  const meta: Meta = prior?.data ?? { secret: randomUUID(), ids: [], seq: 0, actors: [], actions: [] };
-  const stored = new Map<string, Row<Stored>>();
-  for (let i = 0; i < meta.ids.length; i += 80) {
-    const items = await batchGet<Stored>(meta.ids.slice(i, i + 80).map(reviewKey));
-    for (const record of items.values()) stored.set(record.data.id, record);
+// Always re-read the current account after looking up a candidate. An index
+// hit by itself never authorizes the caller or establishes a duplicate.
+async function readAccounts(ids: string[]) {
+  const names = Object.fromEntries(unique(accountFields).map((field, i) => ['#c' + i, field]));
+  const rows = await batchGetComplete<Fields>({
+    table: tableName('Account'),
+    send: (command) => db.send(command),
+    keys: unique(ids).map((id) => ({ id })),
+    read: {
+      ConsistentRead: true,
+      ExpressionAttributeNames: names,
+      ProjectionExpression: Object.keys(names).join(','),
+    },
+    maxKeys: 720,
+    attempts: 4,
+    concurrency: 3,
+    sizeError: () => new Error('Too many accounts in this case. Ask an Owner to review it.'),
+    incompleteError: () => new Error('Duplicate check incomplete. Try again.'),
+  });
+  return rows.map(fromRecord);
+}
+async function loadCaseData(ctx: Context | null, input: Fields, meta: Meta, targets: Account[]) {
+  const op = id(input.op);
+  const focus = op === 'summary' && Array.isArray(input.focus) ? input.focus.slice(0, 2).map(id) : [];
+  const search = [...targets];
+  let current: Account | undefined;
+  if (['check', 'report', 'propose', 'create', 'edit'].includes(op)) {
+    const value = op === 'edit' ? object(input.values) : object(input.draft);
+    if (id(value.id)) {
+      current = (await readAccounts([id(value.id)]))[0];
+      if (!current || !ctx || !(await ctx.access.canAccount(current.id))) throw new AccessDenied();
+    }
+    const lookup = fromRecord({ ...current, ...value });
+    if (current && value.fein === maskFein(current.fein)) lookup.fein = current.fein;
+    search.push(lookup);
   }
-  if (stored.size !== meta.ids.length) throw new Error('Incomplete review history. Please refresh.');
-  const records = await directory(ctx, ctx.user === 'owner' ? reviewIds(input, stored) : new Set());
+  const matched = await membersOf(unique(search.flatMap((a) => buckets(meta.secret, a, true))));
+  const direct = unique([...focus, ...search.map((a) => a.id), id(input.compareId), id(input.accountId)]);
+  const candidates = await readAccounts([...direct, ...matched]);
+  const relevant = unique([
+    ...direct,
+    ...candidates.filter((b) => search.some((a) => detect(a, b))).map((a) => a.id),
+  ]);
+  const stored = new Map<string, Row<Stored>>();
+  const load = async (keys: string[]) => {
+    const missing = unique(keys).filter((key) => !stored.has(key));
+    if (missing.length + stored.size > 240)
+      throw new Error('Too many linked reviews for this operation. Investigate this group separately.');
+    const batch = await rowsById<Stored>(missing.map(reviewKey));
+    if (batch.size !== missing.length) throw Error('Incomplete review history. Please refresh.');
+    for (const key of missing) stored.set(key, batch.get(reviewKey(key))!);
+  };
+  let nextBefore: number | undefined;
+  if (op === 'summary' && ctx?.user === 'owner' && input.queue !== false) {
+    const total = meta.count ?? 0;
+    const before = typeof input.before === 'number' ? input.before : total + 1;
+    ensure(Number.isSafeInteger(before) && before > 0, 'Invalid queue cursor.');
+    const end = Math.min(total, before - 1);
+    const keys = Array.from({ length: Math.min(20, end) }, (_, i) => slotKey(end - i));
+    const slots = await rowsById<{ id: string }>(keys);
+    ensure(slots.size === keys.length, 'Review history changed. Please reload.');
+    await load(keys.map((k) => slots.get(k)!.data.id));
+    if (end > keys.length) nextBefore = end - keys.length + 1;
+  }
+  const deciding = ['decide', 'reopen', 'group', 'extend'].includes(op);
+  if (deciding)
+    await load([
+      id(input.id),
+      ...(Array.isArray(input.items) ? input.items.map((v) => id(object(v).id)) : []),
+    ]);
+  // Only expand the graph for comparisons and Owner decisions. Ordinary
+  // saves and account reads only require the history of their own candidates.
+  const linked = () => unique([...stored.values()].flatMap((item) => caseAccounts(item.data)));
+  let frontier = unique([...relevant, ...linked()]);
+  const seen = new Set<string>();
+  for (let depth = 0; frontier.length; depth++) {
+    if (depth >= 12) throw new Error('Review links are too deep. Ask an Owner to investigate.');
+    frontier.forEach((a) => seen.add(a));
+    await load(await membersOf(frontier.map(membership)));
+    if (!deciding && op !== 'summary') break;
+    frontier = linked().filter((key) => !seen.has(key));
+  }
+  const detail = ctx?.user === 'owner' ? reviewIds(input, stored) : new Set<string>();
+  const directoryIds = unique([...relevant, ...(op === 'summary' || deciding ? linked() : []), ...detail]);
+  const known = new Map(candidates.map((a) => [a.id, a]));
+  const more = await readAccounts(directoryIds.filter((key) => !known.has(key)));
+  const selected = [...candidates, ...more];
+  const records = await directory(ctx, detail, selected, new Set(directoryIds));
+  return { records, stored, nextBefore };
+}
+
+async function session(ctx: Context | null, input: Fields, accountId?: string, targets: Account[] = []) {
+  const prior = await get<Meta>(stateKey);
+  if (!prior?.data.ready)
+    throw new InputError('The CRM is preparing its duplicate index. Please try again shortly.');
+  const meta = prior.data;
+  const { records, stored, nextBefore } = await loadCaseData(ctx, input, meta, targets);
   const savedAt = new Date().toISOString();
   const writes: Write[] = [];
   let engineDb!: DatabaseSync;
@@ -298,8 +411,8 @@ async function session(ctx: Context, input: Fields, accountId?: string) {
     kind: 'hosted',
     baseline: records.baseline,
     retention: records.retention,
-    actor: ctx.access.actor,
-    displayName: ctx.name,
+    actor: ctx?.access.actor ?? 'system',
+    displayName: ctx?.name ?? 'Website intake',
     canRead: (key) => records.allowed.has(key),
     accountId,
     savedAt,
@@ -307,22 +420,29 @@ async function session(ctx: Context, input: Fields, accountId?: string) {
       engineDb = local;
       local.prepare('INSERT INTO metadata VALUES (1,?)').run(meta.secret);
       const insert = local.prepare('INSERT INTO reviews VALUES (?,?,?,?)');
-      for (const key of meta.ids) {
-        const item = stored.get(key)!.data;
+      for (const { data: item } of [...stored.values()].sort(
+        (a, b) => (a.data.order ?? 0) - (b.data.order ?? 0),
+      )) {
         insert.run(item.id, item.pair, item.fingerprint, item.body);
       }
     },
   });
-  async function changes() {
-    const ids: string[] = [];
+  async function changes(next?: Account, previous?: Account) {
+    let count = meta.count ?? 0;
+    const changes: Change[] = next
+      ? links(next.id, previous ? buckets(meta.secret, previous) : [], buckets(meta.secret, next))
+      : [];
     const after = engineDb.prepare('SELECT * FROM reviews ORDER BY rowid').all() as unknown as Stored[];
     for (const entry of after) {
       const old = stored.get(entry.id);
-      ids.push(entry.id);
       if (old?.data.body !== entry.body || old.data.pair !== entry.pair) {
+        entry.order = old?.data.order ?? ++count;
+        if (!old) writes.push(put(row('DUPLICATE_INDEX', slotKey(entry.order), { id: entry.id })));
+        changes.push(...links(entry.id, references(old?.data), references(entry)));
         writes.push(put(row('DUPLICATE_REVIEW', reviewKey(entry.id), { ...entry }, { previous: old }), old));
       }
     }
+    writes.push(...(await indexWrites(changes)));
     const log = engineDb.prepare('SELECT * FROM audit ORDER BY seq').all();
     const actors = new Set(meta.actors),
       actions = new Set(meta.actions);
@@ -343,7 +463,7 @@ async function session(ctx: Context, input: Fields, accountId?: string) {
         subject,
         detail: {
           ...JSON.parse(String(event.detail)),
-          actorId: role === 'System' ? 'system' : ctx.access.actor,
+          actorId: role === 'System' ? 'system' : ctx?.access.actor,
         },
       };
       writes.push(put(row('DUPLICATE_AUDIT', auditKey(seq), data)));
@@ -356,7 +476,14 @@ async function session(ctx: Context, input: Fields, accountId?: string) {
           row(
             'DUPLICATE_STATE',
             stateKey,
-            { ids, seq, secret: meta.secret, actors: [...actors].sort(), actions: [...actions].sort() },
+            {
+              count,
+              seq,
+              ready: true,
+              secret: meta.secret,
+              actors: [...actors].slice(-200).sort(),
+              actions: [...actions].sort(),
+            },
             { previous: prior },
           ),
           prior,
@@ -365,7 +492,7 @@ async function session(ctx: Context, input: Fields, accountId?: string) {
     }
     return writes;
   }
-  return { store, records, changes, savedAt };
+  return { store, records, changes, savedAt, nextBefore };
 }
 const editable = new Set([
   'name',
@@ -482,9 +609,83 @@ async function editGuards(ctx: Context, base: Account): Promise<Write[]> {
   return checks;
 }
 
+async function scanBatch(ctx: Context) {
+  const stop = Date.now() + 6000;
+  let added = 0,
+    more = false,
+    checked = 0;
+  for (let i = 0; i < 40 && Date.now() < stop; i++) {
+    const prior = await get<{ cursor?: string }>(scanKey);
+    const page = await seeds(prior?.data.cursor);
+    const targets = page.accounts.map((a) => fromRecord({ ...a }));
+    const tx = await session(ctx, { op: 'scan' }, undefined, targets);
+    try {
+      const result = tx.store.scanAccounts(
+        ctx.user,
+        false,
+        targets.map((a) => a.id),
+      );
+      added += result.added;
+      checked += targets.length;
+      const limited = result.added === 12;
+      const cursor = limited ? prior?.data.cursor : page.next;
+      more = limited || !!cursor;
+      const writes = await tx.changes();
+      writes.push(put(row('DUPLICATE_INDEX', scanKey, { cursor }, { previous: prior }), prior));
+      await commit(writes);
+      if (!more || added >= 12) break;
+    } finally {
+      tx.store.close();
+    }
+  }
+  return {
+    added,
+    message:
+      added +
+      (added === 1 ? ' new review pair. ' : ' new review pairs. ') +
+      checked +
+      ' accounts checked. ' +
+      (more ? 'Scan again to continue.' : 'Scan complete.'),
+  };
+}
+
+export async function processInquiry(pending: Row<{ id: string }>) {
+  const account = (await readAccounts([pending.data.id]))[0];
+  const tx = await session(null, { op: 'website' }, undefined, account ? [account] : []);
+  try {
+    const result = tx.store.scanAccounts('owner', true, account ? [account.id] : []);
+    const writes = await tx.changes(account ? { ...account } : undefined);
+    if (result.added < 12)
+      writes.push({
+        Delete: {
+          TableName: table(),
+          Key: { id: pending.id },
+          ConditionExpression: '#v = :v',
+          ExpressionAttributeNames: { '#v': 'version' },
+          ExpressionAttributeValues: { ':v': pending.version },
+        },
+      });
+    await commit(writes);
+  } finally {
+    tx.store.close();
+  }
+}
+
+async function visibleFlags(ctx: Context, input: Fields) {
+  const ids = unique(Array.isArray(input.ids) ? input.ids.map(id) : []);
+  ensure(ids.length <= 100, 'Check up to 100 accounts at once.');
+  const flagged = await rowsById<{ ids: string[] }>(ids.map(pendingKey));
+  const matches = ids.filter((key) => flagged.get(pendingKey(key))?.data.ids.length);
+  await ctx.access.prefetchAccounts(matches);
+  return (
+    await Promise.all(matches.map(async (key) => ((await ctx.access.canAccount(key)) ? key : '')))
+  ).filter(Boolean);
+}
+
 async function review(ctx: Context, input: Fields) {
   const op = id(input.op);
   if (op === 'audit') return auditPage(ctx, input as AuditRequest);
+  if (op === 'flags') return visibleFlags(ctx, input);
   const owner = ctx.user === 'owner';
   if (
     ![
@@ -502,6 +703,7 @@ async function review(ctx: Context, input: Fields) {
   )
     throw new AccessDenied();
   if (!owner && ['scan', 'group', 'reopen', 'extend', 'decide'].includes(op)) throw new AccessDenied();
+  if (op === 'scan') return scanBatch(ctx);
   const raw = object(input.draft);
   if (op === 'check' && raw.id === '' && input.session && !input.compareId) {
     const previous = await get<{ accountId: string; frontFingerprint?: string }>(
@@ -513,7 +715,7 @@ async function review(ctx: Context, input: Fields) {
     }
   }
   const tx = await session(ctx, input);
-  let newWebsitePairs = 0;
+  let saved: Account | undefined, previous: Account | undefined;
   try {
     let response: unknown;
     let update: Write | undefined;
@@ -538,28 +740,23 @@ async function review(ctx: Context, input: Fields) {
       }) as Result;
       if (!result.blocked && result.id) {
         if (Object.hasOwn(patch, 'fein')) patch.fein = normalizedFein(draft.fein) || null;
+        saved = draft;
+        previous = base;
         guards = await editGuards(ctx, base);
         update = updateWrite(base, patch, ctx.access.actor, tx.savedAt);
       }
       response = result;
-    } else if (op === 'scan') {
-      response = tx.store.scanAccounts(ctx.user, false);
     } else {
-      if (op === 'summary' && owner) newWebsitePairs = tx.store.scanAccounts(ctx.user, true).added;
       response = tx.store.run(ctx.user, input as Request);
+      if (op === 'summary') return { ...(response as Summary), nextBefore: tx.nextBefore };
     }
-    const writes = await tx.changes();
+    const writes = await tx.changes(saved, previous);
+    if (saved && previous && /website/i.test(saved.source)) {
+      const old = await get(webKey(saved.id));
+      writes.push(put(row('DUPLICATE_INTAKE', webKey(saved.id), { id: saved.id }, { previous: old }), old));
+    }
     if (update) writes.push(...guards, update);
     await commit(writes);
-    if (newWebsitePairs && input.queue === true) {
-      // The first queue load may have discovered new web inquiries after the relationship queries ran.
-      const fresh = await session(ctx, input);
-      try {
-        return fresh.store.run(ctx.user, { op: 'summary' });
-      } finally {
-        fresh.store.close();
-      }
-    }
     return response;
   } finally {
     tx.store.close();
@@ -603,7 +800,7 @@ export async function duplicateCreate(
     contactPhone: submitted.contactPhone,
   });
   draft.version = 0;
-  const tx = await session(ctx, {}, accountId);
+  const tx = await session(ctx, { op: 'create', draft }, accountId);
   try {
     const checked = tx.store.run(ctx.user, {
       op: 'save',
@@ -612,7 +809,7 @@ export async function duplicateCreate(
       channel: 'New lead',
       proof: id(check.proof),
     }) as Result;
-    const writes = await tx.changes();
+    const writes = await tx.changes(checked.blocked || !checked.id ? undefined : { ...draft, id: accountId });
     if (checked.blocked || !checked.id) {
       await commit(writes);
       throw new InputError(checked.message);

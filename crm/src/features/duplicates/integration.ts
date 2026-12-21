@@ -8,6 +8,7 @@ export interface DuplicateIntegration {
   queue: ReactNode;
   audit: ReactNode;
   flagged: ReadonlySet<string>;
+  watchAccounts?: (ids:string[])=>void;
   update?: (
     input: Record<string, unknown> & { id: string },
   ) => Promise<{ data: import('../../lib/client').Account | null; errors?: { message: string }[] }>;
