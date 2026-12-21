@@ -9,7 +9,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 const portal = { id: 'portal-1', accountId: 'a', token: 'private-upload-token', expiresAt: '2027-01-01T00:00:00.000Z', uploadCount: 6 };
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));
-  vi.stubEnv('SITE_BASE_URL', 'https://example.test'); vi.stubEnv('UPLOAD_PORTAL_TABLE', 'portals'); vi.stubEnv('UPLOAD_PORTAL_ACCOUNT_INDEX', 'crmBy_accountId');
+  vi.stubEnv('SITE_URL', 'https://example.test'); vi.stubEnv('UPLOAD_PORTAL_TABLE', 'portals'); vi.stubEnv('UPLOAD_PORTAL_ACCOUNT_INDEX', 'crmBy_accountId');
   h.account.mockResolvedValue({ data: { id: 'a' } }); h.get.mockResolvedValue(undefined); h.list.mockResolvedValue({ Items: [portal] }); h.commit.mockResolvedValue(undefined);
 });
 it('returns the exact existing link and expiration without a write', async () => {

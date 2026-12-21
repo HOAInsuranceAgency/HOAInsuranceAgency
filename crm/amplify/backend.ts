@@ -940,7 +940,7 @@ backend.storage.resources.bucket.grantPut(
 backend.leadReply.addEnvironment("AGENCY_MAILBOX", leadReplyMailbox);
 // Where a lead's document-upload link points: the marketing site, not the CRM.
 backend.leadReply.addEnvironment("SITE_BASE_URL", siteBaseUrl);
-backend.communications.addEnvironment("SITE_BASE_URL", siteBaseUrl);
+// Communications already receives this same address as SITE_URL via installBrokerFees.
 
 /**
  * The document-upload notification sweep.

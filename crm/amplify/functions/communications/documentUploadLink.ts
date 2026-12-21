@@ -15,7 +15,7 @@ export async function documentUploadLinkOperation(operation: string, input: Reco
   const client = await dataClient();
   const account = await client.models.Account.get({ id: accountId });
   if (account.errors?.length || !account.data) throw new Error('Could not load this account.');
-  const site = process.env.SITE_BASE_URL;
+  const site = process.env.SITE_URL;
   if (!site || new URL(site).protocol !== 'https:') throw new Error('The public document portal needs configuration.');
   const table = process.env.UPLOAD_PORTAL_TABLE, index = process.env.UPLOAD_PORTAL_ACCOUNT_INDEX;
   if (!table || !index) throw new Error('The public document portal needs configuration.');

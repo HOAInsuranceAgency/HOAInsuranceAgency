@@ -110,9 +110,15 @@ const indexes = {
 async function relatedRows(model: keyof typeof indexes, accountId: string) {
   const [configKey, partition, ...columns] = indexes[model];
   const error = () => new Error('Missing duplicate review index for ' + configKey);
-  const IndexName = resolveAccessIndex(parseAccessIndexes(process.env.ACCESS_INDEXES, error), configKey, {
-    error,
-  });
+  const bindings = process.env.ACCESS_INDEXES !== undefined
+    ? parseAccessIndexes(process.env.ACCESS_INDEXES, error)
+    : {
+        'Contact.accountId': process.env.CONTACT_ACCOUNT_INDEX,
+        'Document.entityId': process.env.DOCUMENT_ENTITY_INDEX,
+        'Quote.accountId': process.env.DASHBOARD_QUOTE_ACCOUNT_INDEX,
+        'Policy.accountId': process.env.LEAD_DELETION_POLICY_INDEX,
+      };
+  const IndexName = resolveAccessIndex(bindings, configKey, { error });
   const names = Object.fromEntries([partition, ...columns].map((field, i) => ['#f' + i, field]));
   const rows: Fields[] = [];
   let key: Fields | undefined;
