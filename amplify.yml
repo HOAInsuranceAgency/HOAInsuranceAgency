@@ -64,7 +64,7 @@ applications:
                 node scripts/check-staging-commission-ui.mjs build
               fi
             - node ../crm/scripts/prepare-migration-preview.mjs
-            # Serve the commission entry directly in retained CRM staging.
+            # Serve direct workflow links in the retained CRM staging app.
             # Keep the app-wide rewrite rules and all production artifacts unchanged.
             - |
               node --input-type=module <<'NODE'
@@ -75,6 +75,10 @@ applications:
                 }
                 mkdirSync('dist/commissions', {recursive:true});
                 copyFileSync('dist/index.html', 'dist/commissions/index.html');
+                for (const route of ['duplicate-review','leads','leads/new','clients','settings']) {
+                  mkdirSync('dist/' + route, {recursive:true});
+                  copyFileSync('dist/index.html', 'dist/' + route + '/index.html');
+                }
               }
               NODE
       artifacts:

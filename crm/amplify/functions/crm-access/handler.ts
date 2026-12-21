@@ -1,3 +1,4 @@
+import { duplicateStage } from './duplicate-stage';
 import { deleteQuoteAtomically } from './quote-atomic-delete';
 import { assertPreviewRead } from "../migration-readonly";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
@@ -36,6 +37,11 @@ export async function handler(event: Event) {
   }
   if (event.mode === "quote-delete") { await assertUserSession(event.identity); return deleteQuoteAtomically(access, event); }
   if (event.mode === "quote-financial") { await assertUserSession(event.identity); return updateFeeQuoteAtomically(access, event); }
+  // Native model updates cannot bypass the atomic staging FEIN guard.
+  if (event.mode === "write" && event.model === 'Account' && duplicateStage() &&
+      (event.operation === 'create' || event.operation === 'update' && Object.hasOwn(object(args.input),'fein'))) {
+    throw new Error('Use the duplicate-checked CRM form to save the account FEIN.');
+  }
   if (event.mode === "write") { await access.write(id(event.model), id(event.operation), object(args.input)); return event.previous; }
   if (event.mode === "custom-pre") { await authorizeCustom(access, id(event.field), args); return event.previous; }
   if (event.mode === "custom-post") return filterCustom(access, id(event.field), args, event.previous);

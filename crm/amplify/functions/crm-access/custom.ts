@@ -1,3 +1,4 @@
+import { duplicateStage } from './duplicate-stage';
 import { validIntegratedCommunicationTransport } from "../../../../shared/apiOperations";
 import { isIndividualThread, sidebarLinkKey } from '../../../../shared/frontLead';
 import { DIRECTORY_READS } from '../../../../shared/relationships';
@@ -54,6 +55,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   }
   if (!["communicationRead", "communicationWrite"].includes(field)) throw new AccessDenied();
   const op = id(args.readOperation ?? args.operation), input = object(args.input);
+  if (field === 'communicationWrite' && op === 'duplicateReview' && duplicateStage()) return; // Handler verifies active role and record access.
   if ((field === 'communicationRead' && op === 'accountViews') || (field === 'communicationWrite' && op === 'saveAccountViews')) return; // Preferences use the verified caller identity and role.
   if (field === 'communicationRead' && op === 'accountPermissions') { await access.requireAccount(id(input.accountId)); return; }
   if (op === 'proposalFormData') {

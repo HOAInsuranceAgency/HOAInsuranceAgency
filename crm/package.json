@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "sandbox": "ampx sandbox",
     "test": "vitest",
+    "test:duplicates": "node --import tsx --test scripts/duplicate-preview/review.test.ts scripts/duplicate-preview/staging.test.ts",
     "test:run": "vitest run && npm run test:commission-payroll",
     "test:commission-payroll": "node --test scripts/check-commission-payroll.mjs",
     "typecheck:backend": "tsc -p amplify/tsconfig.json --noEmit",

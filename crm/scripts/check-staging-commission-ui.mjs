@@ -48,7 +48,8 @@ if (diagnostics) execFileSync("aws", ["logs", "create-log-stream", "--region", "
   "--log-group-name", group, "--log-stream-name", stream], { stdio: "pipe" });
 if (mode === "check" && staging) {
   run("npx", ["ampx", "generate", "outputs", "--app-id", process.env.AWS_APP_ID, "--branch", "staging"]);
-  run("npx", ["vitest", "run", "src/pages/Commissions.test.tsx",
+  run("npm", ["run", "test:duplicates"]);
+  run("npx", ["vitest", "run", "src/features/duplicates", "src/pages/NewLead.test.tsx", "src/pages/Commissions.test.tsx",
     "src/lib/commissionWorkspaceApi.test.ts", "src/features/commissions/connected",
     "src/test/commissionPaymentEvidence.test.ts", "src/components/CommissionBatchIntake.test.tsx", "src/lib/commissionSetupReview.test.tsx", "src/components/CommissionPolicyLink.test.tsx",
     "src/components/CommissionMonthlyWorkspace.test.tsx", "src/test/commissionRun.test.ts", "src/test/commissionStatementIndex.test.ts", "src/test/commissionSettlementReview.test.ts",

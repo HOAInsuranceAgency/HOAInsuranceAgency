@@ -1,3 +1,4 @@
+import { duplicateStage } from '../crm-access/duplicate-stage';
 import { validIntegratedCommunicationTransport } from "../../../../shared/apiOperations";
 import { AccountAccess } from "../crm-access/access";
 import { assertPreviewRead } from "../migration-readonly";
@@ -67,6 +68,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
     const admin = isActiveAdmin(event.identity, event.request);
     const input = object(event.arguments.input), op = event.arguments.readOperation ?? event.arguments.operation;
     if (!validIntegratedCommunicationTransport(op ?? '', !!event.arguments.readOperation)) throw new Error('This operation is not available through this request.');
+    if (op === 'duplicateReview') {
+      if (event.arguments.readOperation || !duplicateStage()) throw new Error('Duplicate review is only available in CRM staging.');
+      const {duplicateOperation}=await import('./duplicates');
+      const result=await duplicateOperation({sub:actor,groups:event.identity?.groups??undefined,claims:event.identity?.claims},event.request,input);
+      return {ok:true,result};
+    }
     if (retiredTaskOperation(op ?? "", input)) tasksRemoved();
     if ((event.arguments.readOperation ? RELATIONSHIP_READS : RELATIONSHIP_WRITES).has(op ?? "")) {
       return { ok: true, ...await relationshipOperation(op!, input, { sub: actor, groups: event.identity?.groups ?? undefined, claims: event.identity?.claims }, event.request) };
@@ -481,6 +488,12 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         const value = Number(fields[field]); if (!Number.isFinite(value) || value < 0 || field === "unitCount" && !Number.isInteger(value)) throw new Error("Enter valid units and insured value"); account[field] = value;
       }
       const extra = input.front === undefined ? [] : await frontCreation(input.front, fields, wf, actor);
+      // Website and Front intake retain their normal assignment and follow-up.
+      // They don't accept a FEIN. CRM form saves use a single transaction.
+      if (duplicateStage() && input.front === undefined) {
+        const {duplicateCreate}=await import('./duplicates');
+        extra.push(...await duplicateCreate({sub:actor,groups:event.identity?.groups??undefined,claims:event.identity?.claims},event.request,account,id,requestId,object(input.duplicateCheck)));
+      }
       try {
         await commit([
           modelPut("Account", id, account), put(row("WORKFLOW", `workflow:${id}`, wf, { accountId: id })),

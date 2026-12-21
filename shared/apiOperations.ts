@@ -1,5 +1,6 @@
 /** Client-visible names and transport classification, not authorization policy. */
 export const COMMUNICATION_OPERATION_MODES = {
+  duplicateReview: 'write',
   packageProgress: 'read',
   handoffResources: 'read',
   policyHandoffs: 'read',
@@ -198,7 +199,7 @@ export const isCommissionOperationName = (operation: unknown): operation is Comm
 /** Newly integrated workflow operations must retain their read/write boundary
  * even on staging's older dispatcher. Other staging operations keep their existing routing. */
 export const PR229_COMMUNICATION_OPERATIONS = new Set<string>([
-  'createLead', 'updateFrontLead', 'linkConversation', 'context',
+  'duplicateReview', 'createLead', 'updateFrontLead', 'linkConversation', 'context',
   'frontHandoff', 'frontHandoffQueue',
   'carrierWork', 'updateCarrierWork', 'accountPermissions', 'accountViews', 'saveAccountViews',
   'documentUploadLink', 'renewDocumentUploadLink', 'leadProgress', 'saveLeadProgress',

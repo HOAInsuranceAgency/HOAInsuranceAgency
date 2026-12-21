@@ -123,6 +123,7 @@ export interface CommunicationReadContracts {
   lastContacts: Operation<{ accounts: { accountId: string; nextToken?: string }[] }, { items: { accountId: string; contact: ContactStamp | null; complete: boolean; nextToken?: string }[] }>;
 }
 export interface CommunicationWriteContracts {
+  duplicateReview: Operation<import('../features/duplicates/model').Request, {result: unknown}>;
   preparePaperProposal: Operation<{accountId:string;proposalId:string;signerId:string;intent:import('../../../shared/proposalAcceptance').ProposalSignedRecord['intent'];blankDecisions?:boolean;decision:import('../../../shared/proposalAcceptance').ProposalDecision},{packetId:string;url:string}>;
   verifyPaperProposal: Operation<{accountId:string;proposalId:string;packetId:string;documentId:string;documentVersion:string;name:string;title:string;signedAt:string;evidence:string;decision?:import('../../../shared/proposalAcceptance').ProposalDecision;exactVersionReviewed:boolean;signatureReviewed:boolean;authorityReviewed:boolean;decisionsReviewed:boolean},{recordId:string}>;
   updatePolicyHandoff: Operation<{accountId:string;policyId:string;version:number;action:'TASK'|'REQUEST_OWNER'|'ACCEPT_OWNER'|'REQUEST_TASK_OWNER'|'ACCEPT_TASK_OWNER'|'TASK_BACKUPS'|'TASK_RESPONSIBILITY'|'REPORT_DISCREPANCY'|'PROPOSE_POLICY_NUMBER';missingNumberVersion?:string;policyNumber?:string;userId?:string;backupIds?:string[];taskId?:string;status?:string;evidence?:string;nextFollowUpAt?:string;carrierPromisedAt?:string},{version:number}>;

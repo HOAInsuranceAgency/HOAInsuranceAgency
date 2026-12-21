@@ -1,0 +1,107 @@
+import { blank, type Account } from '../../src/features/duplicates/model';
+
+function account(id: string, extras: Partial<Account>): Account {
+  return {
+    ...blank(),
+    id,
+    version: 1,
+    producer: 'Jamie Chen',
+    state: 'RI',
+    city: 'Warwick',
+    zip: '02886',
+    ...extras,
+  };
+}
+export const seed = [
+  account('client-101', {
+    stage: 'CLIENT',
+    name: 'Quill’s Reach HOA',
+    legalName: 'Quill’s Reach Homeowners Association',
+    fein: '012345678',
+    address: '125 Maple Street',
+    unitCount: '42',
+    totalInsuredValue: '8500000',
+    currentAgent: 'Harbor Group',
+    contactName: 'Jordan Park',
+    contactEmail: 'jordan@example.test',
+    source: 'Property manager',
+    related: '2 policies · 3 invoices · 5 documents',
+    notes: 'Renewal review in April.',
+  }),
+  account('lead-102', {
+    name: 'Qulils Reach HOA',
+    address: '125 Mapel St',
+    unitCount: '46',
+    totalInsuredValue: '9200000',
+    contactName: 'Jordan Park',
+    contactPhone: '401-555-0112',
+    source: 'Website',
+    related: '1 quote · 2 documents',
+  }),
+  account('client-103', {
+    stage: 'CLIENT',
+    name: 'Cedar Ridge Condominiums',
+    address: '36 Forest Avenue',
+    producer: 'Casey Reed',
+    fein: '023456789',
+    contactName: 'Taylor Quinn',
+    source: 'Email',
+    unitCount: '18',
+    related: '1 policy · 1 invoice',
+  }),
+  account('lead-104', {
+    name: 'Harbor Pointe Phase II HOA',
+    address: '78 Harbor Drive E',
+    producer: 'Casey Reed',
+    source: 'Website',
+  }),
+  account('client-105', {
+    name: 'Harbor Pointe Phase III HOA',
+    address: '78 Harbor Drive W',
+    stage: 'CLIENT',
+    source: 'Email',
+    related: '2 policies',
+  }),
+  account('lead-106', {
+    name: 'Riverwalk Association',
+    address: '22 Water Street',
+    unitCount: '78',
+    source: 'Phone',
+  }),
+];
+export const examples: Record<string, Partial<Account>> = {
+  'Name variation': { name: 'Quills Rech H.O.A.' },
+  'Address typo': {
+    name: 'Maple Court Community',
+    address: '125 Mapel St',
+    city: 'Warwick',
+    state: 'RI',
+    zip: '02886',
+  },
+  'Both fields': {
+    name: 'Quills Reach Association',
+    address: '125 Maple St.',
+    city: 'Warwick',
+    state: 'RI',
+    zip: '02886',
+    unitCount: '48',
+    totalInsuredValue: '9700000',
+    currentAgent: 'Ocean State Insurance',
+  },
+  'FEIN conflict': {
+    name: 'Lake Park Condominium',
+    address: '92 Park Lane',
+    city: 'Bristol',
+    state: 'RI',
+    zip: '02809',
+    fein: '01-2345678',
+  },
+  'Shared building': {
+    name: 'Casey Ellis',
+    type: 'PERSONAL',
+    address: '125 Maple Street',
+    city: 'Warwick',
+    state: 'RI',
+    zip: '02886',
+  },
+};

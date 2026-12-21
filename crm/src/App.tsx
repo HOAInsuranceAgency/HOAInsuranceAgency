@@ -1,3 +1,5 @@
+import { StagingDuplicates } from "./features/duplicates/StagingDuplicates";
+import { useDuplicates } from "./features/duplicates/integration";
 import Relationships from "./pages/Relationships";
 import RelationshipDetail from "./pages/RelationshipDetail";
 import FrontSidebar from "./pages/FrontSidebar";
@@ -215,7 +217,9 @@ function ProfileGate({ user, signOut }: { user: AuthUser; signOut: () => void })
     <OwnerContext.Provider value={activeRole === "OWNER" && groups.includes("OWNER")}>
       <AdminContext.Provider value={(activeRole === "OWNER" || activeRole === "ADMIN") && groups.includes(activeRole)}>
         <LeadDraftScope key={`${user.userId}:${activeRole}`} userId={user.userId} role={activeRole}>
-          <Shell key={activeRole} profile={profile} signOut={guardedSignOut} activeRole={activeRole} roles={rolesFromGroups(groups)} onRoleChange={switchRole} />
+          <StagingDuplicates>
+            <Shell key={activeRole} profile={profile} signOut={guardedSignOut} activeRole={activeRole} roles={rolesFromGroups(groups)} onRoleChange={switchRole} />
+          </StagingDuplicates>
         </LeadDraftScope>
       </AdminContext.Provider>
     </OwnerContext.Provider>
@@ -368,6 +372,7 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
   const location = useLocation();
   const isAdmin = useIsAdmin();
   const isOwner = useIsOwner();
+  const duplicates = useDuplicates();
   const homePath = isAdmin ? "/" : "/leads";
   const [menuOpen, setMenuOpen] = useState(false);
   const navItems = [
@@ -376,6 +381,7 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
     { to: "/commissions", label: "Commissions", icon: <IconCoin /> },
     ...NAV_ITEMS.slice(1, 4),
     { to: "/relationships", label: "Relationships", icon: <IconUsers /> },
+    ...(duplicates && isOwner ? [{ to: "/duplicate-review", label: "Duplicate review", icon: <IconGrid /> }] : []),
     ...NAV_ITEMS.slice(4),
   ].filter((item) => item.to !== "/" || isAdmin);
 
@@ -423,8 +429,10 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
       </aside>
       <main className="main">
         <UniversalSearch />
+        {duplicates?.notice}
         <AccountsListDataProvider>
           <Routes>
+            {duplicates && isOwner && <Route path="/duplicate-review" element={duplicates.queue} />}
             <Route
               path="/"
               element={isAdmin ? <Dashboard /> : <Navigate to="/leads" replace />}

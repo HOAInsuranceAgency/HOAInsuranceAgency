@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const crm = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const commands = [
+  ['--import', 'tsx', '--test', 'scripts/duplicate-preview/review.test.ts', 'scripts/duplicate-preview/staging.test.ts'],
   ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=2', '--testTimeout=15000'],
   ['--test', 'scripts/check-commission-payroll.mjs'],
   ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', '--noEmit'],
