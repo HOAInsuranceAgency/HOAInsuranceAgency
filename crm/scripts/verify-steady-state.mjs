@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
 
+// Scheduler returns epoch seconds in AWS CLI wire format and ISO timestamps in CLI v2 by default.
+function scheduleStartMillis(value) {
+  if (typeof value === "number") return value * 1000;
+  return typeof value === "string" ? Date.parse(value) : NaN;
+}
+
 /** Fresh read-only checks of the retained backend before every deployment. */
 export function verifySteadyState(namespace, contract, aws) {
   const canonical = value => JSON.stringify(value, function (key, item) {
@@ -123,7 +129,7 @@ export function verifySteadyState(namespace, contract, aws) {
     need(["ENABLED", "DISABLED"].includes(expectedState)
       && actual.Name === expected.name && actual.State === expectedState && expected.state === expectedState
       && (expected !== payroll || (actual.EndDate == null && (payrollStart
-        ? Date.parse(actual.StartDate) === Date.parse(payrollStart) : actual.StartDate == null)))
+        ? scheduleStartMillis(actual.StartDate) === Date.parse(payrollStart) : actual.StartDate == null)))
       && actual.Target?.Arn === expected.functionArn && canonical(actual.Target) === canonical(expected.target)
       && actual.ScheduleExpression === expected.scheduleExpression
       && actual.ScheduleExpressionTimezone === expected.scheduleExpressionTimezone

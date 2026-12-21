@@ -147,7 +147,7 @@ describe('commission payroll scheduler rollout', () => {
       resource('CommissionPayrollScheduleFB5DD3E9', 'AWS::Scheduler::Schedule', name),
     ];
     const actual = {
-      StartDate: undefined as string | undefined, EndDate: undefined as string | undefined,
+      StartDate: undefined as string | number | undefined, EndDate: undefined as string | undefined,
       Name: name, State: 'DISABLED', ScheduleExpression: 'cron(0 8-17 * * ? *)', ScheduleExpressionTimezone: 'America/New_York',
       FlexibleTimeWindow: { Mode: 'OFF' }, Target: {
         Arn: `arn:aws:lambda:${region}:${account}:function:payroll-worker`, RoleArn: `arn:aws:iam::${account}:role/payroll-invoker`,
@@ -173,6 +173,11 @@ describe('commission payroll scheduler rollout', () => {
       return;
     }
     expect(verify).not.toThrow();
+    actual.StartDate = 1798779600; // 2027-01-01T05:00:00Z in the Scheduler wire format.
+    expect(verify).not.toThrow();
+    actual.StartDate = 1798779601; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    actual.StartDate = 1798779600000; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    actual.StartDate = 1798779600;
     actual.State = 'DISABLED'; expect(verify).toThrow('schedule timing/target/eligibility changed');
     actual.State = 'ENABLED';
     actual.StartDate = undefined; expect(verify).toThrow('schedule timing/target/eligibility changed');
