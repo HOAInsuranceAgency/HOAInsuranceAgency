@@ -114,8 +114,22 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
   guard.addEnvironment("ACCESS_API_ID", api.apiId);
   guard.addEnvironment("ACCESS_INDEXES", JSON.stringify(indexes));
   const reviewIndexes = ['Document.entityId', 'Quote.accountId', 'Policy.accountId', 'Contact.accountId'] as const;
-  for (const fn of [backend.communications, backend.assignmentIndexWorker]) {
+  // Imported table grants omit index ARNs. Both paths look up contacts.
+  // Only the Owner view queries documents, and its Quote and Policy indexes are already covered.
+  for (const [fn, queryKeys] of [
+    [backend.communications, ['Contact.accountId', 'Document.entityId']],
+    [backend.assignmentIndexWorker, ['Contact.accountId']],
+  ] as const) {
     fn.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(reviewIndexes.map(key => [key, indexes[key]]))));
+    fn.resources.lambda.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:Query'],
+      resources: queryKeys.map(key => {
+        const [model] = key.split('.');
+        const index = indexes[key];
+        if (!index) throw new Error(`Missing ${key} index for duplicate review`);
+        return `${Stack.of(api).formatArn({ service: 'dynamodb', resource: 'table', resourceName: tables[model] })}/index/${index}`;
+      }),
+    }));
   }
   const indexer = backend.assignmentIndexWorker;
   indexer.addEnvironment('DUPLICATE_MAINTENANCE', 'true');
