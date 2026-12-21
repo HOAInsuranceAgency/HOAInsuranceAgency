@@ -9,12 +9,15 @@ import {
   blank,
   defaultProposal,
   type Check,
-  type Summary,
+  type AuditPage,
+  type Call,
+  type Request,
   type Result,
   type Account,
-  type User,
 } from '../../src/features/duplicates/model';
-import { ReviewStore } from './store';
+import { auditFile } from '../../src/features/duplicates/audit';
+import { latestPairReviews, ReviewStore } from './store';
+import { reviewState as summary } from './testState';
 import { examples } from './examples';
 
 const cases: [string, Identity & { id?: string }, Identity & { id?: string }, string][] = [
@@ -198,7 +201,6 @@ for (const [name, a, b, want] of cases)
   });
 const save = (store: ReviewStore, draft: Account, proof?: string, requestId: string = crypto.randomUUID()) =>
   store.run('owner', { op: 'save', draft, proof, requestId }) as Result;
-const summary = (s: ReviewStore, user: User = 'owner') => s.run(user, { op: 'summary' }) as Summary;
 test('database uniqueness, retry receipts, leading zero and self edits', () => {
   const s = new ReviewStore(':memory:');
   const draft = { ...blank(), name: 'A fresh account', fein: '00-0123456' };
@@ -229,7 +231,10 @@ test('review, permission boundaries, stale proposals, merge unavailable', () => 
   } as const;
   assert.throws(() => s.run('admin', cmd), /Owner/);
   assert.equal(summary(s, 'admin').reviews.length, 0);
-  assert.equal(summary(s, 'producer').audit.length, 0);
+  for (const user of ['producer', 'staff'] as const) {
+    assert.throws(() => s.run(user, { op: 'audit' }), /Owners and Admins/);
+    assert.throws(() => s.run(user, { op: 'audit', export: true }), /Owners and Admins/);
+  }
   assert.throws(() => s.run('owner', { op: 'merge' } as never), /disabled/);
   save(s, { ...r.b, notes: 'Second user edit' });
   assert.equal(summary(s).reviews[0].stale, true);
@@ -348,6 +353,52 @@ test('a confirmation cannot save two FEINs or join conflicting legal entities', 
   assert.equal(summary(s).accounts.length, 6);
   s.close();
 });
+test('summaries omit audit rows, filters search the whole log and exports use stable batches', async (t) => {
+  const s = new ReviewStore(':memory:');
+  t.after(() => s.close());
+  const record = (name: string) => save(s, { ...blank(), name, fein: 'invalid' });
+  for (let i = 0; i < 205; i++) record('Fictional audit example ' + i);
+  for (const user of ['owner', 'admin', 'producer', 'staff'] as const) {
+    assert.equal('audit' in s.run(user, { op: 'summary' }), false);
+  }
+  const first = s.run('admin', { op: 'audit' }) as AuditPage;
+  assert.equal(first.events.length, 30);
+  assert.ok(first.filters?.actions.includes('Sample records loaded'));
+  assert.ok(first.filters?.actors.includes('Local intake'));
+  assert.equal(first.nextBefore, first.events.at(-1)!.seq);
+  record('While paging');
+  const next = s.run('admin', { op: 'audit', before: first.nextBefore }) as AuditPage;
+  assert.equal(next.events[0].seq, first.nextBefore! - 1);
+  assert.equal(next.filters, undefined);
+  assert.throws(() => s.run('owner', { op: 'audit', before: -1 }), /cursor/);
+  const all = summary(s);
+  const filter = {
+    op: 'audit',
+    action: 'Review requested',
+    actor: 'Local intake',
+    query: all.reviews[0].id.toUpperCase(),
+  } as const;
+  const filtered = s.run('owner', filter) as AuditPage;
+  assert.equal(filtered.events.length, 1);
+  assert.equal(filtered.events[0].action, filter.action);
+  assert.equal((s.run('admin', { ...filter, actor: 'Nobody' }) as AuditPage).events.length, 0);
+  assert.equal((s.run('admin', { ...filter, action: 'Other' }) as AuditPage).events.length, 0);
+  assert.equal((s.run('admin', { ...filter, query: '%' }) as AuditPage).events.length, 0);
+  const sizes: number[] = [];
+  const api: Call = async <T>(request: Request) => {
+    assert.equal(request.op, 'audit');
+    const page = s.run('owner', request) as AuditPage;
+    sizes.push(page.events.length);
+    if (sizes.length === 1) record('During export');
+    return page as T;
+  };
+  const file = await auditFile(api, new AbortController().signal);
+  assert.deepEqual(sizes, [200, all.audit.length - 200]);
+  assert.deepEqual(JSON.parse(await file.text()), all.audit);
+  assert.equal(summary(s).audit.length, all.audit.length + 1);
+  assert.doesNotMatch(await file.text(), /012345678|01-2345678/);
+});
+
 test('website intake, durable review and append-only masked log', () => {
   const folder = mkdtempSync(join(tmpdir(), 'hoa-dupes-')),
     path = join(folder, 'test.sqlite');
@@ -365,6 +416,9 @@ test('website intake, durable review and append-only masked log', () => {
   assert.ok(before.reviews.some((r) => r.a.id === result.id));
   assert.doesNotMatch(JSON.stringify(before), /012345678|01-2345678/);
   const db = new DatabaseSync(path);
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + latestPairReviews).all('["a/b","a/c"]');
+  assert.ok(plan.some((step) => /SEARCH reviews USING INDEX reviews_by_pair/.test(String(step.detail))));
+  assert.ok(!plan.some((step) => /SCAN reviews\b/.test(String(step.detail))));
   assert.throws(() => db.exec('DELETE FROM audit'), /Append only/);
   assert.throws(() => db.exec("UPDATE audit SET subject='Modified'"), /Append only/);
   assert.throws(

@@ -31,6 +31,8 @@ import {
   type Review,
   type Summary,
   type Audit,
+  type AuditPage,
+  type AuditRequest,
 } from '../../src/features/duplicates/model';
 import {
   normalizedFein,
@@ -233,6 +235,15 @@ function checkedEvidence(
   return reviewEvidence({ ...input, checks });
 }
 
+// Select the pending decision first or the latest completed decision that wasn't reopened.
+export const latestPairReviews = `
+  SELECT r.pair, r.fingerprint, json_extract(r.body,'$.status') AS status
+  FROM json_each(?) AS candidate
+  JOIN reviews AS r ON r.rowid = (
+    SELECT rowid FROM reviews WHERE pair=candidate.value AND json_extract(body,'$.status')!='Reopened'
+    ORDER BY (json_extract(body,'$.status')='Pending') DESC, rowid DESC LIMIT 1
+  )`;
+
 export class ReviewStore {
   private readonly db: DatabaseSync;
   private readonly secret: string;
@@ -253,9 +264,12 @@ export class ReviewStore {
         CHECK (fein IS NULL OR (${copy ? "length(fein)=69 AND substr(fein,65,1)=':'" : "length(fein)=9 AND fein NOT GLOB '*[^0-9]*'"})));
       CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, pair TEXT NOT NULL, fingerprint TEXT NOT NULL, body TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS one_pending ON reviews(pair) WHERE json_extract(body,'$.status')='Pending';
+      CREATE INDEX IF NOT EXISTS reviews_by_pair ON reviews(pair);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, signature TEXT, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL, actor TEXT NOT NULL,
         role TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL, onceKey TEXT UNIQUE);
+      CREATE INDEX IF NOT EXISTS audit_by_actor ON audit(actor);
+      CREATE INDEX IF NOT EXISTS audit_by_action ON audit(action);
       CREATE TRIGGER IF NOT EXISTS audit_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'Append only'); END;
       CREATE TRIGGER IF NOT EXISTS audit_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'Append only'); END;
     `);
@@ -579,19 +593,58 @@ export class ReviewStore {
     const accounts = this.all().filter((a) => allowed(user, a));
     const pending = this.history();
     const flagged = new Set(pending.filter((r) => r.status === 'Pending').flatMap((r) => [r.a.id, r.b.id]));
-    const audit = privileged(user)
-      ? this.db
-          .prepare('SELECT seq,time,actor,role,action,subject,detail FROM audit ORDER BY seq DESC')
-          .all()
-          .map((r) => ({ ...r, detail: JSON.parse(String(r.detail)) }) as Audit)
-      : [];
     return {
       accounts: accounts.map(snapshot),
       retention: user === 'owner' ? this.copy?.retention : undefined,
       reviews: user === 'owner' ? this.annotated(pending) : [],
-      audit,
       flagged: accounts.filter((a) => flagged.has(a.id)).map((a) => a.id),
     };
+  }
+
+  private auditPage(user: User, req: AuditRequest): AuditPage {
+    requireInput(privileged(user), 'Only Owners and Admins can read the duplicate audit log.');
+    const before = req.before === undefined ? Number.MAX_SAFE_INTEGER : req.before;
+    requireInput(Number.isSafeInteger(before) && before > 0, 'Invalid audit cursor.');
+    const limit = req.export === true ? 200 : 30;
+    const where = ['seq < ?'];
+    const params: (number | string)[] = [before];
+    for (const field of ['actor', 'action'] as const) {
+      const value = text(req[field] ?? '');
+      if (value) {
+        where.push(field + ' = ?');
+        params.push(value);
+      }
+    }
+    const query = text(req.query ?? '').toLowerCase();
+    if (query) {
+      // Literal substring search includes request IDs and the masked detail JSON.
+      where.push(
+        "instr(lower(seq || ' ' || time || ' ' || actor || ' ' || role || ' ' || action || ' ' || subject || ' ' || detail), ?) > 0",
+      );
+      params.push(query);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT seq,time,actor,role,action,subject,detail FROM audit
+        WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ?`,
+      )
+      .all(...params, limit + 1);
+    const events = rows.slice(0, limit).map((r) => ({ ...r, detail: JSON.parse(String(r.detail)) }) as Audit);
+    const page: AuditPage = { events };
+    if (rows.length > limit) page.nextBefore = events[events.length - 1].seq;
+    if (req.before === undefined && !req.export) {
+      page.filters = {
+        actors: this.db
+          .prepare('SELECT DISTINCT actor FROM audit ORDER BY actor')
+          .all()
+          .map((r) => String(r.actor)),
+        actions: this.db
+          .prepare('SELECT DISTINCT action FROM audit ORDER BY action')
+          .all()
+          .map((r) => String(r.action)),
+      };
+    }
+    return page;
   }
 
   private prepare(user: User, raw: Account) {
@@ -660,19 +713,22 @@ export class ReviewStore {
     const list: { b: Account; hit: Match }[] = [];
     const accounts = this.all();
     const sites = sharedSites(accounts);
+    const candidates: { b: Account; explicit: boolean; rating: Rating & { reason: Reason }; pair: string }[] =
+      [];
     for (const b of accounts) {
       if (a.id === b.id) continue;
       const explicit = compareId === b.id && allowed(user, b);
       const rating = assess(a, b, sites, this.copy?.lookup?.(a, b), explicit);
       if (!rating) continue;
+      candidates.push({ b, explicit, rating, pair: this.pair(user, a, b, rating.reason, session) });
+    }
+    if (!candidates.length) return [];
+    const rows = this.db.prepare(latestPairReviews).all(JSON.stringify(candidates.map((c) => c.pair)));
+    const decisions = new Map(rows.map((r) => [String(r.pair), r]));
+    for (const { b, explicit, rating, pair } of candidates) {
       const { reason, priority, basis } = rating;
-      const pair = this.pair(user, a, b, reason, session);
-      const last = this.db
-        .prepare(
-          "SELECT body, fingerprint FROM reviews WHERE pair=? AND json_extract(body,'$.status')!='Reopened' ORDER BY (json_extract(body,'$.status')='Pending') DESC, rowid DESC LIMIT 1",
-        )
-        .get(pair);
-      const status = last ? parse<Review>(last).status : undefined;
+      const last = decisions.get(pair);
+      const status = last?.status as Review['status'] | undefined;
       if (
         reason !== 'fein' &&
         !explicit &&
@@ -1235,12 +1291,13 @@ export class ReviewStore {
     };
   }
 
-  run(user: User, req: Request): Summary | Check | Result | Account[] {
+  run(user: User, req: Request): Summary | Check | Result | Account[] | AuditPage {
     if (this.copy) requireInput(user === 'owner', 'Private copy access only.');
     requireInput(Object.hasOwn(people, user), 'Choose a preview role.');
     requireInput(req && typeof req.op === 'string', 'Choose an action.');
     return this.transaction(() => {
       if (req.op === 'summary') return this.summary(user);
+      if (req.op === 'audit') return this.auditPage(user, req);
       if (req.op === 'directory')
         return this.all()
           .filter((a) => allowed(user, a))
@@ -1255,6 +1312,22 @@ export class ReviewStore {
       );
       const writing = req.op === 'save' || req.op === 'website';
       const website = req.op === 'website';
+      // A live check or retry for a completed create must not match its own saved lead.
+      // Resolve the actor's receipt in the same transaction as the duplicate check.
+      if (req.op === 'check' && req.draft?.id === '' && !req.compareId && req.session) {
+        const key = user + ':' + text(req.session, 100);
+        const row = this.db.prepare('SELECT signature,body FROM receipts WHERE id=?').get(key);
+        if (row) {
+          const prior = parse<Result & { createdLead?: boolean }>(row);
+          // Receipts from earlier versions lack the marker. Only accept an exact replay for those.
+          const created = prior.createdLead ?? row.signature === this.key(['save', req.draft]);
+          requireInput(
+            created && prior.id && allowed(user, this.find(prior.id)),
+            'This request was already used. Refresh the form.',
+          );
+          return { recoveredId: prior.id, matches: [], changed: false, invalid: false, proof: '' };
+        }
+      }
       const receipt = writing ? user + ':' + text(req.requestId, 100) : '';
       if (writing) {
         requireInput(req.requestId.length >= 16, 'Missing save identity.');
@@ -1382,8 +1455,9 @@ export class ReviewStore {
               'Website inquiry. Normal assignment and follow-up retained.',
             );
         }
-      const result: Result = {
+      const result = {
         id: persisted.id,
+        createdLead: !old && !website,
         message: website ? 'Website inquiry simulated. No external messages sent.' : action + '.',
       };
       this.db

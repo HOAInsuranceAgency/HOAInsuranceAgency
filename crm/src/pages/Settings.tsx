@@ -96,7 +96,7 @@ export default function Settings({ profile }: { profile: UserProfile }) {
         <TabPanel tabsId="settings" value={tab} className="crm-workspace-panel">
           {TABS.filter(([value]) => value === tab || visited.has(value)).map(([value]) => (
             <div key={value} hidden={tab !== value}>
-              {value === "duplicateAudit" && isAdmin && duplicates?.audit}
+              {value === "duplicateAudit" && tab === value && isAdmin && duplicates?.audit}
               {value === "templates" && <TemplatesPanel />}
               {value === "licensing" && <Licensing />}
               {value === "signature" && <MySignature profile={profile} />}

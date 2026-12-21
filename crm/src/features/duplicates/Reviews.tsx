@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { auditFile } from './audit';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -20,6 +21,7 @@ import {
   preview,
   type Account,
   type Audit,
+  type AuditPage,
   type Call,
   type Result,
   type GroupDecision,
@@ -395,9 +397,9 @@ export function Queue({
   );
 }
 
-function exportAudit(rows: Audit[]) {
+function downloadAudit(file: Blob) {
   const link = document.createElement('a');
-  const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(file);
   link.download = 'duplicate-audit-' + new Date().toISOString().slice(0, 10) + '.json';
   link.href = url;
   link.click();
@@ -538,15 +540,64 @@ function AuditDetail({ event, onClose }: { event: Audit; onClose: () => void }) 
   );
 }
 
-export function DuplicateAuditLog({ events }: { events: Audit[] }) {
+export function DuplicateAuditLog({ call }: { call: Call }) {
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [who, setWho] = useState('');
   const [active, setActive] = useState<Audit>();
-  const [limit, setLimit] = useState(30);
-  const filtered = events.filter(
-    (e) => (!kind || kind === e.action) && (!who || who === e.actor) && (!query || byText(e, query)),
-  );
+  const [page, setPage] = useState<AuditPage>();
+  const [filters, setFilters] = useState<AuditPage['filters']>();
+  const [cursors, setCursors] = useState<number[]>([]);
+  const [error, setError] = useState('');
+  const [exportError, setExportError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const download = useRef<AbortController | null>(null);
+  useEffect(() => () => download.current?.abort(), []);
+  useEffect(() => {
+    let current = true;
+    setError('');
+    setPage(undefined);
+    const timer = setTimeout(
+      () => {
+        call<AuditPage>({ op: 'audit', before: cursors.at(-1), actor: who, action: kind, query })
+          .then((result) => {
+            if (!current) return;
+            setPage(result);
+            if (result.filters) setFilters(result.filters);
+          })
+          .catch((e) => {
+            if (current) setError(e.message || 'Unable to load audit history.');
+          });
+      },
+      query ? 250 : 0,
+    );
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [call, cursors, who, kind, query]);
+
+  async function exportAudit() {
+    const controller = new AbortController();
+    download.current = controller;
+    setExporting(true);
+    setExportError('');
+    try {
+      const file = await auditFile(call, controller.signal);
+      if (!controller.signal.aborted) downloadAudit(file);
+    } catch {
+      if (!controller.signal.aborted)
+        setExportError('Export failed. No partial file was saved. Please try again.');
+    } finally {
+      if (!controller.signal.aborted) setExporting(false);
+    }
+  }
+  function older() {
+    if (page?.nextBefore === undefined) return;
+    // Pin the first page too, so new events cannot shift it when going back.
+    const previous = cursors.length ? cursors : [page.events[0].seq + 1];
+    setCursors([...previous, page.nextBefore]);
+  }
   return (
     <>
       <div className="du-title">
@@ -554,34 +605,58 @@ export function DuplicateAuditLog({ events }: { events: Audit[] }) {
           <h1>Admin settings</h1>
           <p>Read-only history of duplicate warnings, saves and Owner decisions.</p>
         </div>
-        <Button onClick={() => exportAudit(events)} disabled={!events.length}>
-          Export full audit log
+        <Button onClick={exportAudit} disabled={exporting}>
+          {exporting ? 'Preparing export…' : 'Export full audit log'}
         </Button>
       </div>
+      {exportError && (
+        <p role="alert" className="du-alert">
+          {exportError}
+        </p>
+      )}
       <section className="du-card">
         <div className="du-toolbar du-log-title">
           <h2>Duplicate audit log</h2>
           <span className="du-muted">
-            {filtered.length} of {events.length} events · FEINs masked
+            {page && `Page ${cursors.length || 1} · ${page.events.length} events · `}FEINs masked
           </span>
+          <Button onClick={() => setCursors([])}>Refresh</Button>
         </div>
         <div className="du-filters">
           <Input
             aria-label="Search audit log"
             placeholder="Search record, request ID or event"
             type="search"
+            maxLength={500}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setCursors([]);
+            }}
           />
-          <Select aria-label="Action" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <Select
+            aria-label="Action"
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              setCursors([]);
+            }}
+          >
             <option value="">All actions</option>
-            {[...new Set(events.map((e) => e.action))].sort().map((k) => (
+            {filters?.actions.map((k) => (
               <option key={k}>{k}</option>
             ))}
           </Select>
-          <Select aria-label="Actor" value={who} onChange={(e) => setWho(e.target.value)}>
+          <Select
+            aria-label="Actor"
+            value={who}
+            onChange={(e) => {
+              setWho(e.target.value);
+              setCursors([]);
+            }}
+          >
             <option value="">All people</option>
-            {[...new Set(events.map((e) => e.actor))].sort().map((k) => (
+            {filters?.actors.map((k) => (
               <option key={k}>{k}</option>
             ))}
           </Select>
@@ -598,7 +673,7 @@ export function DuplicateAuditLog({ events }: { events: Audit[] }) {
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, limit).map((e) => (
+            {page?.events.map((e) => (
               <tr key={e.seq}>
                 <td>#{e.seq}</td>
                 <td>{when(e.time)}</td>
@@ -617,12 +692,25 @@ export function DuplicateAuditLog({ events }: { events: Audit[] }) {
             ))}
           </tbody>
         </Table>
-        {!filtered.length && <p className="du-section">No events match your search.</p>}
-        {filtered.length > limit && (
-          <div className="du-section">
-            <Button onClick={() => setLimit(limit + 30)}>Show more</Button>
-          </div>
+        {error && (
+          <p role="alert" className="du-alert">
+            {error}
+          </p>
         )}
+        {!error && !page && (
+          <p role="status" className="du-section">
+            Loading audit history…
+          </p>
+        )}
+        {page && !page.events.length && <p className="du-section">No events match your search.</p>}
+        <div className="du-section">
+          <Button disabled={cursors.length < 2} onClick={() => setCursors(cursors.slice(0, -1))}>
+            Newer
+          </Button>
+          <Button disabled={page?.nextBefore === undefined} onClick={older}>
+            Older
+          </Button>
+        </div>
       </section>
       {active && <AuditDetail event={active} onClose={() => setActive(undefined)} />}
     </>

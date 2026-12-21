@@ -273,7 +273,7 @@ export function DuplicateWorkspace({ api, examples }: Props) {
           <Queue items={data.reviews} call={call} done={done} />
         </ReviewData.Provider>
       );
-    else if (route === 'settings' && admin) content = <DuplicateAuditLog events={data.audit} />;
+    else if (route === 'settings' && admin) content = <DuplicateAuditLog key={user} call={call} />;
     else
       content = (
         <div className="du-card du-section">

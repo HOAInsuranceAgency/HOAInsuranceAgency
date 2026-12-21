@@ -136,7 +136,7 @@ function IntegratedCRM() {
     ),
     audit: (
       <div className="crm-duplicates">
-        <DuplicateAuditLog events={data?.audit ?? []} />
+        <DuplicateAuditLog call={call} />
       </div>
     ),
     flagged: new Set(data?.flagged),

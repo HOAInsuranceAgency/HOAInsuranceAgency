@@ -4,6 +4,7 @@ import { ReviewStore } from '../duplicate-preview/store';
 import {
   defaultProposal,
   type Account,
+  type AuditPage,
   type Check,
   type Result,
   type Summary,
@@ -38,7 +39,11 @@ function local(t: TestContext, answer = true) {
     release();
     store.close();
   });
-  return { seen, store, summary: () => call<Summary>({ op: 'summary' }) };
+  const summary = async () => ({
+    ...(await call<Summary>({ op: 'summary' })),
+    audit: (await call<AuditPage>({ op: 'audit' })).events,
+  });
+  return { seen, store, summary };
 }
 
 async function propose(draft: Account, session: string) {
@@ -107,6 +112,37 @@ test('New Lead, a comparison and a separate save share one request, proposal and
     },
   });
   assert.deepEqual(await directory(), after.accounts);
+});
+
+test('Lost create response recovers the original lead before checking its own FEIN', async (t) => {
+  const { seen, summary, store } = local(t);
+  const requestId = crypto.randomUUID();
+  const draft = buildDraft(undefined, {
+    name: 'Fictional Snowbell Court',
+    leadSource: 'PHONE',
+    fein: '00-0009326',
+  });
+  const first = await prepare(draft, requestId);
+  assert.ok(first);
+  const dropResponse = async () => {
+    await communicationRequest('createLead', { requestId, duplicateCheck: first });
+    throw new Error('Response lost');
+  };
+  await assert.rejects(dropResponse(), /Response lost/);
+  const saved = await summary();
+  const id = saved.accounts.find((a) => a.name === draft.name)!.id;
+  assert.equal((await prepare(draft, requestId))?.recoveredId, id);
+  // A restored draft can lack its FEIN and have unsaved edits. Only the original ID is recovered.
+  assert.equal((await prepare({ ...draft, fein: '', notes: 'Still a draft' }, requestId))?.recoveredId, id);
+  assert.equal(seen.length, 0);
+  assert.deepEqual(await summary(), saved);
+  const other = store.run('admin', { op: 'check', session: requestId, draft }) as Check;
+  assert.equal(other.recoveredId, undefined);
+  assert.equal(other.matches[0].reason, 'fein');
+  assert.equal(await prepare(draft, crypto.randomUUID()), null);
+  assert.equal(seen.length, 1);
+  assert.equal((await summary()).reviews.filter((r) => r.reason === 'fein').length, 1);
+  assert.equal((await directory()).filter((a) => a.name === draft.name).length, 1);
 });
 
 test('An identical form in a second tab cannot inherit or relink a pending proposal', async (t) => {

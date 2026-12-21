@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ReviewStore, type PrivateCopy } from '../duplicate-preview/store';
+import { reviewState as info } from '../duplicate-preview/testState';
 import {
   blank,
   type Account,
-  type Summary,
   type Check,
   type Result,
   defaultProposal,
@@ -55,7 +55,6 @@ function options(accounts = base): PrivateCopy {
     persist() {},
   };
 }
-const info = (store: ReviewStore) => store.run('owner', { op: 'summary' }) as Summary;
 
 test('one unordered pair per match, connected groups and repeated FEINs are counted separately', () => {
   const data = [

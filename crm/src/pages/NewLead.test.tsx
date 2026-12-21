@@ -32,6 +32,8 @@ vi.mock("aws-amplify/data", () => ({
   } }),
 }));
 import NewLead from "./NewLead";
+import { DuplicateContext, type DuplicateIntegration } from "../features/duplicates/integration";
+import { blank } from "../features/duplicates/model";
 
 beforeEach(() => {
   h.navigate.mockReset();
@@ -324,6 +326,33 @@ describe("new lead form", () => {
     expect(h.documentDelete).toHaveBeenCalledTimes(fails ? 1 : 0);
     expect(h.documentCreate).toHaveBeenCalledOnce();
     expect(h.navigate).not.toHaveBeenCalled();
+  });
+
+  it("reconciles a recovered FEIN lead without repeating creation or adding contacts", async () => {
+    const beforeCreate = vi.fn<DuplicateIntegration["beforeCreate"]>()
+      .mockResolvedValueOnce({ draft: blank(), proof: "checked" })
+      .mockResolvedValueOnce({ draft: blank(), recoveredId: "original-lead" });
+    const duplicates: DuplicateIntegration = {
+      beforeCreate, flagged: new Set(), notice: null, queue: null, audit: null,
+      check: () => null, version: () => ({}),
+    };
+    h.request.mockImplementation(async (operation: string) => {
+      if (operation === "team") return { team: [] };
+      throw new Error("Unable to create the lead right now.");
+    });
+    render(<DuplicateContext.Provider value={duplicates}><NewLead /></DuplicateContext.Provider>);
+    fillRequired();
+    fireEvent.change(screen.getByLabelText("FEIN (optional)"), { target: { value: "00-0009326" } });
+    fireEvent.change(screen.getByLabelText("Contact name"), { target: { value: "Test contact" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create lead" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to create the lead right now.");
+    fireEvent.click(screen.getByRole("button", { name: "Create lead" }));
+    expect(await screen.findByText(/latest draft details have not been confirmed as saved/)).toBeInTheDocument();
+    expect(beforeCreate.mock.calls[1][2]).toBe(beforeCreate.mock.calls[0][2]);
+    expect(h.request.mock.calls.filter(([op]) => op === "createLead")).toHaveLength(1);
+    expect(h.accountGet).toHaveBeenCalledWith({ id: "original-lead" });
+    expect(h.contactCreate).not.toHaveBeenCalled();
+    expect(h.upload).not.toHaveBeenCalled();
   });
 
   it("prevents duplicate submissions and requires review after retrying an uncertain creation", async () => {

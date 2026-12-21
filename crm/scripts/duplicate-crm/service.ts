@@ -39,7 +39,10 @@ export const privateRequest = async <T>(request: Request | { op: 'analysis' }): 
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Unable to check duplicates. Try again.');
-  if (typeof window !== 'undefined' && !['check', 'summary', 'directory', 'analysis'].includes(request.op))
+  if (
+    typeof window !== 'undefined' &&
+    !['check', 'summary', 'directory', 'analysis', 'audit'].includes(request.op)
+  )
     window.dispatchEvent(new Event(changedEvent));
   return result as T;
 };
@@ -142,6 +145,7 @@ export function attachGate(show: (pending: Pending) => void) {
 }
 export async function prepare(draft: Account, session: string) {
   const check = await call<Check>({ op: 'check', draft, session });
+  if (check.recoveredId) return { draft, recoveredId: check.recoveredId };
   const collision = check.matches.find((m) => m.reason === 'fein');
   const warning = check.changed && check.matches.some((m) => m.priority !== 'info');
   if (check.invalid || collision || warning) {

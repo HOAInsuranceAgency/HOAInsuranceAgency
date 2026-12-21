@@ -192,16 +192,21 @@ export default function NewLead() {
       setSaving(false);
       return;
     }
-    const uncertainAttempt = attempted.current;
-    attempted.current = true;
-    draft.markAttempted();
-    try {
-      data = await communicationRequest("createLead", {
-        requestId: requestId.current, salespersonId: salespersonId || undefined,
-        ...(duplicateCheck ? { duplicateCheck } : {}),
-        fields,
-      }, true);
-    } catch (e) { errors = [{ message: e instanceof Error ? e.message : "Could not create lead" }]; }
+    const uncertainAttempt = attempted.current || !!duplicateCheck?.recoveredId;
+    if (duplicateCheck?.recoveredId) {
+      // The first response was lost. Reconcile the saved lead without replaying any writes.
+      data = { id: duplicateCheck.recoveredId };
+    } else {
+      attempted.current = true;
+      draft.markAttempted();
+      try {
+        data = await communicationRequest("createLead", {
+          requestId: requestId.current, salespersonId: salespersonId || undefined,
+          ...(duplicateCheck ? { duplicateCheck } : {}),
+          fields,
+        }, true);
+      } catch (e) { errors = [{ message: e instanceof Error ? e.message : "Could not create lead" }]; }
+    }
     if (errors?.length || !data) {
       savingNow.current = false;
       setSaving(false);

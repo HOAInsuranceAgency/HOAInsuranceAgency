@@ -17,12 +17,12 @@ import {
   preview,
   type Account,
   type Retention,
-  type Summary,
   type Review,
   type Result,
 } from '../../src/features/duplicates/model';
 import { groupPreview, members, selectSources } from '../../src/features/duplicates/groups';
 import { ReviewStore } from '../duplicate-preview/store';
+import { reviewState as info } from '../duplicate-preview/testState';
 import { workingCopy, encryptedChanges } from './workingCopy';
 const row = (id: string, extra: Partial<Account> = {}): Account => ({
   ...blank(),
@@ -41,7 +41,6 @@ const records = (items: Partial<Retention> = {}): Retention => ({
   Commissions: [],
   ...items,
 });
-const info = (s: ReviewStore) => s.run('owner', { op: 'summary' }) as Summary;
 function build() {
   const { copy } = workingCopy(true);
   const s = new ReviewStore(':memory:', copy);

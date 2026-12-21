@@ -13,7 +13,7 @@ export interface DuplicateIntegration {
     values: Record<string, string>,
     salesperson: string,
     session: string,
-  ) => Promise<{ draft: Account; proof?: string } | null>;
+  ) => Promise<{ draft: Account; proof?: string; recoveredId?: string } | null>;
 }
 export const DuplicateContext = createContext<DuplicateIntegration | null>(null);
 export const useDuplicates = () => useContext(DuplicateContext);

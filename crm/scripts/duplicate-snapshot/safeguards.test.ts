@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ReviewStore, type PrivateCopy } from '../duplicate-preview/store';
+import { reviewState as state } from '../duplicate-preview/testState';
 import { analyze, encode } from './snapshot';
 import { workingCopy, encryptedChanges } from './workingCopy';
 import { gates, readiness, reviewLabel } from '../../src/features/duplicates/safeguards';
@@ -15,7 +16,6 @@ import {
   preview,
   type Account,
   type Review,
-  type Summary,
   type Check,
   type Result,
   type Proposal,
@@ -46,7 +46,6 @@ const setup = (rows = [record('one'), record('two'), record('three')]) => {
   };
   return new ReviewStore(':memory:', options);
 };
-const state = (s: ReviewStore) => s.run('owner', { op: 'summary' }) as Summary;
 const pair = (s: ReviewStore, a: string, b: string) =>
   state(s).reviews.find((r) => [r.a.id, r.b.id].sort().join('/') === [a, b].sort().join('/'))!;
 const decision = (

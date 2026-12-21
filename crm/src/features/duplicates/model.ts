@@ -154,6 +154,7 @@ export interface Match extends Rating {
   confirmed?: boolean;
 }
 export interface Check {
+  recoveredId?: string;
   matches: Match[];
   changed: boolean;
   proof: string;
@@ -241,6 +242,19 @@ export interface Audit {
   subject: string;
   detail: Record<string, unknown>;
 }
+export type AuditRequest = {
+  op: 'audit';
+  before?: number;
+  actor?: string;
+  action?: string;
+  query?: string;
+  export?: boolean;
+};
+export type AuditPage = {
+  events: Audit[];
+  nextBefore?: number;
+  filters?: { actors: string[]; actions: string[] };
+};
 export const people = {
   owner: { name: 'Alex Morgan', role: 'Owner' },
   admin: { name: 'Sam Ortiz', role: 'Admin' },
@@ -251,7 +265,6 @@ export type User = keyof typeof people;
 export type Summary = {
   accounts: Account[];
   reviews: Review[];
-  audit: Audit[];
   flagged: string[];
   retention?: {
     asOf: string;
@@ -261,6 +274,7 @@ export type Summary = {
   };
 };
 export type Request =
+  | AuditRequest
   | {
       op: 'extend';
       items: { id: string; version: number }[];
