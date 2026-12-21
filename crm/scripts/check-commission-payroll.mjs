@@ -100,7 +100,7 @@ beforeEach(() => {
   state.receipts.clear();state.owners=[];state.disabledOwners.clear();
   process.env.HOA_TRANSACTIONAL_MAIL_TABLE='mail-ledger';process.env.USER_POOL_ID='owner-directory';
   clock=NativeDate.parse('2026-11-20T15:00:00.000Z');
-  Object.assign(process.env,{COMMISSION_PAYROLL_ENV:'main',COMMISSION_PAYROLL_SCHEDULE_ARN:'test-schedule',COMMISSION_PAYROLL_FROM:'insurance@protectmyhoa.com',COMMISSION_PAYROLL_URL:'https://example.com',HOA_TRANSACTIONAL_MAIL_PROVIDER:'ses',HOA_MIGRATION_PREVIEW:'false',HOA_MIGRATION_BUSINESS_HELD:'false'});
+  Object.assign(process.env,{COMMISSION_PAYROLL_ENV:'main',COMMISSION_PAYROLL_FIRST_MONTH:'2026-10',COMMISSION_PAYROLL_SCHEDULE_ARN:'test-schedule',COMMISSION_PAYROLL_FROM:'insurance@protectmyhoa.com',COMMISSION_PAYROLL_URL:'https://example.com',HOA_TRANSACTIONAL_MAIL_PROVIDER:'ses',HOA_MIGRATION_PREVIEW:'false',HOA_MIGRATION_BUSINESS_HELD:'false'});
 });
 after(() => { hook.deregister();globalThis.Date=NativeDate; for(const k of Object.keys(process.env))if(!(k in originalEnvironment))delete process.env[k];Object.assign(process.env,originalEnvironment);delete globalThis[Symbol.for('commission-payroll-test')]; });
 
@@ -191,6 +191,65 @@ test('cancelling before delivery releases earnings and permits a replacement gen
 test('disabled automation and nonproduction never send',async()=>{
   seed();await approve();state.records.get('PAYROLL_SETTINGS:payroll').enabled=false;await runWorker(scheduleEvent());assert.equal(state.sent.length,0);
   state.records.get('PAYROLL_SETTINGS:payroll').enabled=true;process.env.COMMISSION_PAYROLL_ENV='staging';await runWorker(scheduleEvent());assert.equal(state.sent.length,0);
+});
+test('the January release skips all earlier activity, including retries and Owner failure copies', async () => {
+  process.env.COMMISSION_PAYROLL_FIRST_MONTH = '2027-01';
+  state.records.set('PAYROLL_SETTINGS:payroll', settings());
+  const december = { ...cycle(), ...suggestPayrollDates('2026-12'), revision: 2, status: 'PAID', submittedOn: '2026-12-21', paidOn: '2026-12-21' };
+  state.records.set('PAYROLL_CYCLE:2026-12', december);
+  const supplemental = { ...december, id: '2026-12-OFF-12345678', status: 'APPROVED', submittedOn: undefined, paidOn: undefined };
+  state.records.set('PAYROLL_CYCLE:' + supplemental.id, supplemental);
+  const retry = { id: '2026-11:0:CALENDAR:2026-11-09', cycleId: '2026-11', cycleRevision: 0, version: 1,
+    status: 'FAILED', retryRequested: true, reportType: 'CALENDAR', recipient: settings().reviewRecipient };
+  state.records.set('PAYROLL_DELIVERY:' + retry.id, retry);
+  const rejected = { ...retry, id: '2026-12:2:REVIEW', cycleId: '2026-12', cycleRevision: 2, reportType: 'REVIEW', failureState: 'REJECTED' };
+  state.records.set('PAYROLL_DELIVERY:' + rejected.id, rejected);
+  state.owners = [ownerUser('one')];
+  clock = NativeDate.parse('2026-12-31T22:00:00Z');
+  assert.deepEqual(await runWorker(scheduleEvent()), { skipped: true });
+  state.records.set('PAYROLL_CYCLE:2027-01', { ...cycle(), ...suggestPayrollDates('2027-01') });
+  clock = NativeDate.parse('2027-01-23T13:00:00Z');
+  await runWorker(scheduleEvent());
+  await runWorker(scheduleEvent());
+  assert.deepEqual(state.sent.map(s => s.details.idempotencyKey), ['commission-payroll:2027-01:1:REVIEW']);
+  assert.deepEqual(state.records.get('PAYROLL_CYCLE:2026-12'), december);
+  assert.deepEqual(state.records.get('PAYROLL_DELIVERY:' + rejected.id), rejected);
+});
+test('automatic delivery needs a valid release month and sends approved January payroll once at 8 AM Eastern', async () => {
+  state.records.set('PAYROLL_SETTINGS:payroll', settings());
+  state.records.set('PAYROLL_CYCLE:2027-01', { ...cycle(), ...suggestPayrollDates('2027-01') });
+  state.records.set('POLICY:p', earned());
+  clock = NativeDate.parse('2027-01-23T14:00:00Z');
+  const w = await ownerAction('payrollWorkspace');
+  await ownerAction('approvePayrollCycle', { id: '2027-01', version: 1, previewToken: w.cycles[0].preview.token, confirmed: true });
+  process.env.COMMISSION_PAYROLL_FIRST_MONTH = '2027-01';
+  await runWorker(scheduleEvent());
+  clock = NativeDate.parse('2027-01-25T13:00:00Z');
+  delete process.env.COMMISSION_PAYROLL_FIRST_MONTH;
+  assert.deepEqual(await runWorker(scheduleEvent()), { skipped: true });
+  process.env.COMMISSION_PAYROLL_FIRST_MONTH = 'invalid';
+  assert.deepEqual(await runWorker(scheduleEvent()), { skipped: true });
+  assert.equal(state.sent.length, 0);
+  process.env.COMMISSION_PAYROLL_FIRST_MONTH = '2027-01';
+  await runWorker(scheduleEvent());
+  clock += 3600000;
+  await runWorker(scheduleEvent());
+  assert.deepEqual(state.sent.map(s => s.details.idempotencyKey), ['commission-payroll:2027-01:1:PAYROLL']);
+  assert.equal(state.sent[0].details.attachments.length, 2);
+});
+test('manual submission blocks the scheduled payroll report and its requested retry', async () => {
+  seed();
+  const approved = await approve();
+  state.sendError = new MailDeliveryError('DEFERRED', 'test');
+  await assert.rejects(runWorker(scheduleEvent()));
+  state.sendError = undefined;
+  const failed = state.records.get('PAYROLL_DELIVERY:2026-11:1:PAYROLL');
+  await ownerAction('retryPayrollDelivery', { id: failed.id, version: failed.version });
+  state.records.set('PAYROLL_CYCLE:2026-11', { ...approved, submittedOn: '2026-11-20' });
+  clock = NativeDate.parse('2026-11-23T13:00:00Z');
+  const attempts = state.sent.length;
+  await runWorker(scheduleEvent());
+  assert.equal(state.sent.length, attempts);
 });
 test('schedule verifies identity, age and Eastern time across daylight saving',()=>{
   assert.throws(()=>verifyPayrollSchedule({...scheduleEvent(),scheduleArn:'forged'}));assert.throws(()=>verifyPayrollSchedule({...scheduleEvent(),scheduledAt:'invalid'}));

@@ -136,7 +136,7 @@ try {
   // Imported for its side effects first: this is where construct constructors
   // run, and where the W7 bug threw.
   const { backend } = await import("../amplify/backend");
-  const { migrationDestination, migrationPreview, migrationExecution, providerBranch, businessBranch } = await import("../amplify/migration-config");
+  const { migrationDestination, migrationPreview, migrationExecution, providerBranch, businessBranch, steadyStateDeployment } = await import("../amplify/migration-config");
 
   // Then the assembly itself, which is the half an import alone would miss.
   const app = backend.stack.node.root as App;
@@ -348,6 +348,19 @@ try {
   const apiEnv = Stack.of(backend.marketingReportApi.resources.lambda).resolve((backend.marketingReportApi.resources.lambda.node.defaultChild as CfnFunction).environment);
   const workerName = (marketingWorker.node.defaultChild as CfnFunction).functionName;
   if (typeof workerName !== "string" || workerName.length > 64 || apiEnv.variables.MARKETING_REPORT_WORKER !== workerName) throw new Error("Marketing API must invoke the exact named worker without a cross-stack reference");
+  const payrollWorker = backend.commissionPayrollWorker.resources.lambda;
+  const payrollStack = Stack.of(payrollWorker);
+  const payrollSchedule = payrollStack.node.findChild("CommissionPayrollSchedule").node.defaultChild as CfnSchedule;
+  const payrollEnv = payrollStack.resolve((payrollWorker.node.defaultChild as CfnFunction).environment).variables;
+  const payrollReleased = steadyStateDeployment && businessBranch === "main";
+  const payrollStart = payrollStack.resolve(payrollSchedule.startDate);
+  const payrollOutput = assembly.getStackArtifact(backend.stack.artifactId).template.Outputs?.CommissionPayrollStart?.Value;
+  if (payrollStack.resolve(payrollSchedule.state) !== (payrollReleased ? "ENABLED" : "DISABLED")
+    || payrollEnv.COMMISSION_PAYROLL_FIRST_MONTH !== (payrollReleased ? "2027-01" : undefined)
+    || payrollOutput !== (payrollReleased ? "2027-01-01T05:00:00Z" : undefined)
+    || (payrollReleased ? Date.parse(payrollStart) !== Date.parse(payrollOutput) : payrollStart !== undefined)) {
+    throw new Error("Commission payroll must start in January 2027 only on the permanent main backend");
+  }
   const marketingSchedule = Stack.of(marketingWorker).node.findChild("WeeklyMarketingReportSchedule").node.defaultChild as CfnSchedule;
   const scheduleStack = Stack.of(marketingSchedule);
   if (scheduleStack.resolve(marketingSchedule.scheduleExpression) !== "cron(0 8 ? * FRI *)" || scheduleStack.resolve(marketingSchedule.scheduleExpressionTimezone) !== "America/New_York") throw new Error("Marketing report must run Friday at 08:00 America/New_York, including DST");

@@ -99,11 +99,17 @@ async function ownerCopy(source: PayrollDelivery, owner: { id: string; email: st
     throw error;
   }
 }
+/** Match both monthly and supplemental cycles. A worker without a release month stays off. */
+export function payrollEmailInScope(cycleId: string) {
+  const first = process.env.COMMISSION_PAYROLL_FIRST_MONTH;
+  return !!first && /^\d{4}-(0[1-9]|1[0-2])$/.test(first) && cycleId.slice(0, 7) >= first;
+}
 /** Process feedback for closed and superseded cycles too; never recursively
  * forward failed Owner copies or resend an accepted original message. */
 export async function processPayrollFeedback(settings: PayrollSettings) {
   let failed = false;
   for (let delivery of await store.list<PayrollDelivery>('PAYROLL_DELIVERY')) {
+    if (!payrollEmailInScope(delivery.cycleId)) continue;
     try {
       // A transport acceptance can survive a worker interruption. Repair only
       // from the existing accepted operation, never by sending it a second time.

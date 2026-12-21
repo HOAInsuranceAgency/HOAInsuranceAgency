@@ -83,10 +83,12 @@ export function verifySteadyState(namespace, contract, aws) {
   const schedules = inventory.filter(r => r.ResourceType === "AWS::Scheduler::Schedule");
   const expectedSchedules = [...contract.schedules];
   need(expectedSchedules.length === 8, "exact eight original schedules required");
-  // Before the payroll rollout the nested stack is absent. Once present, its
-  // disabled schedule must point at its own worker, role and failure queue.
+  // Check the currently deployed release, including the transition from the disabled schedule.
+  const payrollStart = root[0].Outputs?.find(o => o.OutputKey === "CommissionPayrollStart")?.OutputValue;
   const payrollStack = inventory.find(r => r.stack === contract.backendRoot &&
     r.ResourceType === "AWS::CloudFormation::Stack" && r.LogicalResourceId === "commissionpayrollC11FCD08");
+  need(payrollStart === undefined || (payrollStack && contract.backendBranch === "main" && payrollStart === "2027-01-01T05:00:00Z"),
+    "unexpected commission payroll release");
   let payroll;
   if (payrollStack) {
     const resource = (type, logical) => {
@@ -102,7 +104,7 @@ export function verifySteadyState(namespace, contract, aws) {
     const role = resource("AWS::IAM::Role", "SchedulerRoleForTarget8840c435C2EB1B");
     const queue = resource("AWS::SQS::Queue", "PayrollScheduleFailures5C1240BA").split("/").at(-1);
     payroll = {
-      logical: "CommissionPayrollScheduleFB5DD3E9", name, functionArn, state: "DISABLED",
+      logical: "CommissionPayrollScheduleFB5DD3E9", name, functionArn, state: payrollStart ? "ENABLED" : "DISABLED",
       scheduleExpression: "cron(0 8-17 * * ? *)", scheduleExpressionTimezone: "America/New_York",
       flexibleTimeWindow: { Mode: "OFF" }, target: {
         Arn: functionArn, RoleArn: `arn:aws:iam::${contract.account}:role/${role}`,
@@ -120,6 +122,8 @@ export function verifySteadyState(namespace, contract, aws) {
     const expectedState = expected === payroll || contract.backendBranch === "staging" ? expected.state : "ENABLED";
     need(["ENABLED", "DISABLED"].includes(expectedState)
       && actual.Name === expected.name && actual.State === expectedState && expected.state === expectedState
+      && (expected !== payroll || (actual.EndDate == null && (payrollStart
+        ? Date.parse(actual.StartDate) === Date.parse(payrollStart) : actual.StartDate == null)))
       && actual.Target?.Arn === expected.functionArn && canonical(actual.Target) === canonical(expected.target)
       && actual.ScheduleExpression === expected.scheduleExpression
       && actual.ScheduleExpressionTimezone === expected.scheduleExpressionTimezone
