@@ -17,6 +17,7 @@ import { inputValue, num, str } from "../../lib/formCodec";
 import { DateInput, FeinInput, MoneyInput } from "../../components/inputs";
 import { LEGAL_ENTITY_OPTIONS } from "../../../../shared/enums";
 import "./OverviewTab.css";
+import { useDuplicates } from "../../features/duplicates/integration";
 
 export function OverviewTab({
   account,
@@ -30,6 +31,7 @@ export function OverviewTab({
   // `useFormState`'s own `saved` is deliberately not destructured: two flags
   // answering "is the confirmation still true" is the bug this replaces.
   const fieldId = useId();
+  const duplicates = useDuplicates();
   const saveStatus = useSaveStatus();
   const { form, setF, dirty, markSaved, reset } = useFormState({
     name: account.legalName?.trim() || account.name,
@@ -63,8 +65,9 @@ export function OverviewTab({
           unwrap(
             await client.models.Account.update({
               id: account.id,
-              name,
-              legalName: name,
+              ...duplicates?.version(account),
+              name: duplicates && name === account.legalName?.trim() ? account.name : name,
+              legalName: duplicates && !account.legalName && name === account.name ? null : name,
               fein: str(form.fein),
               sicCode: str(form.sicCode),
               naicsCode: str(form.naicsCode),
@@ -116,6 +119,7 @@ export function OverviewTab({
           <label htmlFor={`${fieldId}-fein`}>FEIN</label>
           <FeinInput id={`${fieldId}-fein`} value={form.fein} onChange={(v) => setF("fein", v)} />
         </div>
+        {dirty && duplicates?.check(account.id, form)}
         <div className="field">
           <label htmlFor={`${fieldId}-sic`}>SIC</label>
           <Input id={`${fieldId}-sic`} value={form.sicCode} onChange={(e) => setF("sicCode", e.target.value)} />

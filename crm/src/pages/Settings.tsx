@@ -17,6 +17,7 @@ import SignatureManager from "../components/SignatureManager";
 import { friendlyError, type UserProfile } from "../lib/client";
 import { Badge, flagBadge } from "../lib/badges";
 import { useIsAdmin } from "../lib/auth";
+import { useDuplicates } from "../features/duplicates/integration";
 import { useAsyncResource } from "../lib/useAsyncResource";
 import { SaveStatus, useSaveStatus } from "../components/SaveStatus";
 import { FeinInput } from "../components/inputs";
@@ -28,7 +29,7 @@ import {
 } from "../lib/agencySettings";
 
 type TemplateDef = AcordFormDef;
-type Tab = "templates" | "licensing" | "signature" | "agency" | "team" | "integrations" | "reports";
+type Tab = "templates" | "licensing" | "signature" | "agency" | "team" | "integrations" | "reports" | "duplicateAudit";
 
 /** New ACORD forms: add to ACORD_FORMS + a mapping in lib/acord.ts. */
 const TEMPLATES: TemplateDef[] = ACORD_FORMS;
@@ -36,8 +37,10 @@ const TEMPLATES: TemplateDef[] = ACORD_FORMS;
 export default function Settings({ profile }: { profile: UserProfile }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = useIsAdmin();
+  const duplicates = useDuplicates();
 
   const TABS: [Tab, string][] = [
+    ...(duplicates && isAdmin ? [["duplicateAudit", "Duplicate audit"]] as [Tab, string][] : []),
     ["templates", "Form templates"],
     ["licensing", "Licensing"],
     // Everyone manages their own signature; the Team tab manages others'.
@@ -55,7 +58,7 @@ export default function Settings({ profile }: { profile: UserProfile }) {
   ];
 
   const requested = searchParams.get("tab") as Tab | null;
-  const tab = requested && TABS.some(([t]) => t === requested) ? requested : "templates";
+  const tab = requested && TABS.some(([t]) => t === requested) ? requested : TABS[0][0];
 
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   useEffect(() => {
@@ -93,6 +96,7 @@ export default function Settings({ profile }: { profile: UserProfile }) {
         <TabPanel tabsId="settings" value={tab} className="crm-workspace-panel">
           {TABS.filter(([value]) => value === tab || visited.has(value)).map(([value]) => (
             <div key={value} hidden={tab !== value}>
+              {value === "duplicateAudit" && isAdmin && duplicates?.audit}
               {value === "templates" && <TemplatesPanel />}
               {value === "licensing" && <Licensing />}
               {value === "signature" && <MySignature profile={profile} />}

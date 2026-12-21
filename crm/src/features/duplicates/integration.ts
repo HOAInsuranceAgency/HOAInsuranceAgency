@@ -1,0 +1,19 @@
+import { createContext, useContext, type ReactNode } from 'react';
+import type { Account } from './model';
+
+// Optional so the normal CRM bundle never needs the offline service or its data.
+export interface DuplicateIntegration {
+  notice: ReactNode;
+  queue: ReactNode;
+  audit: ReactNode;
+  flagged: ReadonlySet<string>;
+  version: (account: object) => { duplicateVersion?: number };
+  check: (id?: string, edits?: Record<string, unknown>, session?: string, salesperson?: string) => ReactNode;
+  beforeCreate: (
+    values: Record<string, string>,
+    salesperson: string,
+    session: string,
+  ) => Promise<{ draft: Account; proof?: string } | null>;
+}
+export const DuplicateContext = createContext<DuplicateIntegration | null>(null);
+export const useDuplicates = () => useContext(DuplicateContext);

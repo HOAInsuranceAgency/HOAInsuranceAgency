@@ -40,6 +40,7 @@ import {
   type AccountType,
 } from "../../../shared/enums";
 import "./NewLead.css";
+import { useDuplicates } from "../features/duplicates/integration";
 
 const PRIMARY_TEXT_LIMITS = [
   ["name", "Name", 200, "new-lead-name"],
@@ -81,11 +82,13 @@ export default function NewLead() {
   const [needsReview, setNeedsReview] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const { cancelPending } = useEditProtection();
+  const duplicates = useDuplicates();
   const [recovered, setRecovered] = useState(false);
   const { form, setF, patch, dirty, reset } = useFormState({
     type: DEFAULT_ACCOUNT_TYPE as string,
     propertyType: "",
     name: "",
+    fein: "",
     contactName: "",
     contactType: "",
     contactEmail: "",
@@ -180,12 +183,22 @@ export default function NewLead() {
       currentAgent: form.currentAgent.trim() || undefined, currentPolicyExpiration: form.currentPolicyExpiration || undefined,
       leadSource: form.leadSource, notes: form.notes.trim() || undefined,
     };
+    // Only mark the attempt once duplicate review allows the create request.
+    const duplicateCheck = duplicates && await duplicates.beforeCreate(
+      { ...form, propertyType: fields.propertyType ?? "" }, salespersonId || "", requestId.current,
+    ).catch(e => { setError(e instanceof Error ? e.message : "Duplicate check failed."); return null; });
+    if (duplicates && !duplicateCheck) {
+      savingNow.current = false;
+      setSaving(false);
+      return;
+    }
     const uncertainAttempt = attempted.current;
     attempted.current = true;
     draft.markAttempted();
     try {
       data = await communicationRequest("createLead", {
         requestId: requestId.current, salespersonId: salespersonId || undefined,
+        ...(duplicateCheck ? { duplicateCheck } : {}),
         fields,
       }, true);
     } catch (e) { errors = [{ message: e instanceof Error ? e.message : "Could not create lead" }]; }
@@ -370,6 +383,11 @@ export default function NewLead() {
                   <label htmlFor="new-lead-name">Name (association / insured) *</label>
                   <Input id="new-lead-name" required placeholder={isPersonal ? "Insured's full name" : "Association or business name"} value={form.name} onChange={e => setF("name", e.target.value)} />
                 </div>
+                {duplicates && <div className="field full">
+                  <label htmlFor="new-lead-fein">FEIN (optional)</label>
+                  <Input id="new-lead-fein" inputMode="numeric" autoComplete="off" placeholder="12-3456789" value={form.fein} onChange={e => setF("fein", e.target.value)} />
+                </div>}
+                {duplicates?.check(undefined, form, requestId.current, salespersonId)}
                 <div className="field">
                   <label htmlFor="new-lead-account-type">Account type</label>
                   <Select id="new-lead-account-type" value={form.type} onChange={e => setF("type", e.target.value)}>
