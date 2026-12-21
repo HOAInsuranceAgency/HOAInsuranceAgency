@@ -156,3 +156,35 @@ describe('shared directory', () => {
     expect(rows('AccountRelationship')).toHaveLength(0);
   });
 });
+
+describe('relationship storage in the communications Lambda', () => {
+  it('uses the same API-derived tables for directory reads, affiliations and management writes', async () => {
+    vi.stubEnv('ACCESS_API_ID', 'fixture-api');
+    for (const key of ['CONTACT_TABLE', 'PARTY_TABLE', 'PARTY_AFFILIATION_TABLE', 'ACCOUNT_RELATIONSHIP_TABLE'])
+      vi.stubEnv(key, undefined);
+    try {
+      for (const id of ['apex', 'jane']) h.records.set('Party-fixture-api-NONE:' + id, h.records.get('Party:' + id)!);
+      const directory = await save('relationshipProfiles', { ids: ['apex', 'jane'] });
+      expect(directory.items).toHaveLength(2);
+      await save('relationshipSaveAffiliation', { personId: 'jane', organizationId: 'apex', revision: 0 });
+      await save('relationshipChangeManagement', { accountId: 'a', partyId: 'apex', version: 0, effectiveOn: '2024-01-01', generalPartyId: 'jane' });
+      expect(rows('PartyAffiliation-fixture-api-NONE')[0]).toMatchObject({ personId: 'jane', organizationId: 'apex' });
+      expect(rows('AccountRelationship-fixture-api-NONE').some(r => r.role === 'MANAGER')).toBe(true);
+      expect(rows('Contact-fixture-api-NONE')[0]).toMatchObject({ accountId: 'a', name: 'jane' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses a missing table binding before attempting a write', async () => {
+    vi.stubEnv('ACCESS_API_ID', undefined);
+    vi.stubEnv('PARTY_TABLE', undefined);
+    try {
+      await expect(save('relationshipSaveParty', { kind: 'PERSON', name: 'Sample person', revision: 0 }))
+        .rejects.toThrow('Relationship storage is not configured');
+      expect(h.commit).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

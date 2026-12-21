@@ -1,5 +1,6 @@
 import { SALESPERSON_ACCESS_KEY } from '../../../../shared/salespersonAccess';
 import { ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { resolveModelTable } from '../storage/models';
 import { batchGetComplete } from '../storage/batchGet';
 import { AccountAccess } from '../crm-access/access';
 import type { Identity, RecordData } from '../crm-access/policy';
@@ -9,17 +10,24 @@ import { db, hash, canonical } from './store';
 import { dataClient } from './data';
 
 export { DIRECTORY_READS } from '../../../../shared/relationships';
-const table = (model: string) => {
-  const value = process.env[`${model.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase()}_TABLE`];
-  if (!value) throw new Error('Relationship storage is not configured.');
-  return value;
-};
+// Only the generated relationship tables share the API-ID convention.
+// Keep explicit names for the account and the separately provisioned communication table.
+export function relationshipTable(model: string): string {
+  const error = () => new Error('Relationship storage is not configured.');
+  if (model === 'Contact' || model === 'Party' || model === 'PartyAffiliation' || model === 'AccountRelationship') {
+    const name = `${model.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase()}_TABLE`;
+    return resolveModelTable(model, { envNames: [name], useTableMap: false, error });
+  }
+  const name = model === 'Account' ? process.env.ACCOUNT_TABLE : model === 'Communication' ? process.env.COMMUNICATION_TABLE : undefined;
+  if (!name) throw error();
+  return name;
+}
 /** One bounded BatchGet per model, with bounded retries. Missing rows are cached too. */
 export async function relationshipBatch(model: string, ids: string[]) {
   const keys = [...new Set(ids)];
   if (keys.length > 100) throw new Error('Choose up to 100 records.');
   if (!keys.length) return new Map<string, RecordData>();
-  const name = table(model);
+  const name = relationshipTable(model);
   const rows = await batchGetComplete<RecordData>({ send: command => db.send(command), table: name,
     keys: keys.map(id => ({ id })), maxKeys: 100, attempts: 4, read: { ConsistentRead: true },
     sizeError: () => new Error('Choose up to 100 records.'),
@@ -163,7 +171,7 @@ export async function relationshipRead(
     for (let n = 0; n < 4 && items.length < 25; n++) {
       const result = await db.send(
         new ScanCommand({
-          TableName: table(legacy ? 'Contact' : 'Party'),
+          TableName: relationshipTable(legacy ? 'Contact' : 'Party'),
           Limit: 25 - items.length,
           ExclusiveStartKey: key,
           ...(clauses.length
