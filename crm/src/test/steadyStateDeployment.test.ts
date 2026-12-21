@@ -132,10 +132,11 @@ describe("read-only existing backend admission", () => {
 });
 
 describe('commission payroll scheduler rollout', () => {
-  it('accepts only the additional disabled scheduler owned by the payroll stack', () => {
-    const f = liveFixture(), { account, region, backendRoot } = f.c;
+  it.each([contract, stagingContract])('pins the payroll release, date and worker on $backendBranch', source => {
+    const f = liveFixture('', source), { account, region, backendRoot } = f.c;
     const childArn = `arn:aws:cloudformation:${region}:${account}:stack/payroll/sample`;
-    const name = 'commission-payroll-mplifyd1nuh9rw1hcuxomainbranch0e4fdbd849';
+    const name = 'commission-payroll-' + backendRoot.split('/')[1].replace(/[^A-Za-z0-9]/g, '').slice(-40);
+    const outputs: { OutputKey: string; OutputValue: string }[] = [];
     const resource = (LogicalResourceId: string, ResourceType: string, PhysicalResourceId: string) =>
       ({ LogicalResourceId, ResourceType, PhysicalResourceId, ResourceStatus: 'CREATE_COMPLETE' });
     const root = [...f.resources, resource('commissionpayrollC11FCD08', 'AWS::CloudFormation::Stack', childArn)];
@@ -146,6 +147,7 @@ describe('commission payroll scheduler rollout', () => {
       resource('CommissionPayrollScheduleFB5DD3E9', 'AWS::Scheduler::Schedule', name),
     ];
     const actual = {
+      StartDate: undefined as string | undefined, EndDate: undefined as string | undefined,
       Name: name, State: 'DISABLED', ScheduleExpression: 'cron(0 8-17 * * ? *)', ScheduleExpressionTimezone: 'America/New_York',
       FlexibleTimeWindow: { Mode: 'OFF' }, Target: {
         Arn: `arn:aws:lambda:${region}:${account}:function:payroll-worker`, RoleArn: `arn:aws:iam::${account}:role/payroll-invoker`,
@@ -155,6 +157,7 @@ describe('commission payroll scheduler rollout', () => {
       },
     };
     const aws = (...args: string[]) => {
+      if (args[1] === 'describe-stacks') return { Stacks: [{ StackId: backendRoot, StackStatus: 'UPDATE_COMPLETE', EnableTerminationProtection: true, Outputs: outputs }] };
       if (args[1] === 'list-stack-resources') return { StackResourceSummaries: args[3] === backendRoot ? root : child };
       if (args[1] === 'get-schedule' && args[3] === name) return actual;
       return f.aws(...args);
@@ -162,7 +165,22 @@ describe('commission payroll scheduler rollout', () => {
     const verify = () => verifySteadyState(f.namespace, f.c, aws);
     expect(verify).not.toThrow();
     actual.State = 'ENABLED'; expect(verify).toThrow('schedule timing/target/eligibility changed');
-    actual.State = 'DISABLED';
+    actual.StartDate = '2027-01-01T05:00:00+00:00';
+    expect(verify).toThrow('schedule timing/target/eligibility changed');
+    outputs.push({ OutputKey: 'CommissionPayrollStart', OutputValue: '2027-01-01T05:00:00Z' });
+    if (source.backendBranch === 'staging') {
+      expect(verify).toThrow('unexpected commission payroll release');
+      return;
+    }
+    expect(verify).not.toThrow();
+    actual.State = 'DISABLED'; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    actual.State = 'ENABLED';
+    actual.StartDate = undefined; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    actual.StartDate = '2026-12-01T05:00:00Z'; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    outputs[0].OutputValue = actual.StartDate; expect(verify).toThrow('unexpected commission payroll release');
+    actual.StartDate = outputs[0].OutputValue = '2027-01-01T05:00:00Z';
+    actual.EndDate = '2027-01-02T05:00:00Z'; expect(verify).toThrow('schedule timing/target/eligibility changed');
+    actual.EndDate = undefined;
     actual.Target.Arn += '-different'; expect(verify).toThrow('schedule timing/target/eligibility changed');
     child.pop(); expect(verify).toThrow('incomplete payroll scheduler stack');
   });

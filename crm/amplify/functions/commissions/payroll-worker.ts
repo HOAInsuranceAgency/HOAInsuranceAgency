@@ -2,7 +2,7 @@ import { SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { cycleBatches, payrollDay, suggestPayrollDates, type PayrollCycle, type PayrollDelivery, type PayrollSettings } from '../../../../shared/commissionPayroll';
 import { batchPaidCents, type CommissionBatch } from '../../../../shared/commissions';
 import { readReport, reportFiles } from './report-history';
-import { payrollAcceptance, processPayrollFeedback } from './payroll-feedback';
+import { payrollAcceptance, payrollEmailInScope, processPayrollFeedback } from './payroll-feedback';
 import { TransactionalMailClient } from '../transactional-mail/client';
 import { MailDeliveryError } from '../transactional-mail/contract';
 import { absentCycle, change, condition, payrollEnvironment, payrollSettings } from './payroll';
@@ -19,6 +19,7 @@ export function verifyPayrollSchedule(event: Event, now = Date.now()) {
   if (!Number.isFinite(at) || now - at < -60_000 || now - at > 60 * 60_000 || local.minute !== '00' || local.second !== '00' || Number(local.hour) < 8 || Number(local.hour) > 17) throw new Error('The commission payroll schedule invocation expired or has an invalid time.');
 }
 async function deliver(cycle: PayrollCycle, settings: PayrollSettings, kind: PayrollDelivery['reportType'], today: string) {
+  if (kind === 'PAYROLL' && cycle.submittedOn) return;
   const id = `${cycle.id}:${cycle.revision}:${kind}${kind === 'OVERDUE' || kind === 'CALENDAR' ? `:${today}` : ''}`;
   const old = await store.get<PayrollDelivery>('PAYROLL_DELIVERY', id);
   if (old && !(old.status === 'FAILED' && old.retryRequested)) {
@@ -78,15 +79,18 @@ async function deliver(cycle: PayrollCycle, settings: PayrollSettings, kind: Pay
 export async function handler(event: Event) {
   if (payrollEnvironment() !== 'main' || process.env.HOA_MIGRATION_PREVIEW === 'true' || process.env.HOA_MIGRATION_BUSINESS_HELD === 'true') return { skipped: true };
   verifyPayrollSchedule(event);
+  const today = payrollDay();
+  if (!payrollEmailInScope(today)) return { skipped: true };
   const settings = await payrollSettings();
   if (!settings?.enabled) return { skipped: true };
-  const cycles = await store.list<PayrollCycle>('PAYROLL_CYCLE');
-  const today = payrollDay();
+  const cycles = (await store.list<PayrollCycle>('PAYROLL_CYCLE')).filter(c => payrollEmailInScope(c.id));
   let failed = false;
   // Owner-requested retries retain the original day and identity, including
   // reminders from an earlier day. A new calendar revision invalidates them.
   const retries = (await store.list<PayrollDelivery>('PAYROLL_DELIVERY')).filter(d => d.status === 'FAILED' && d.retryRequested && d.reportType !== 'OWNER_COPY');
   for (const retry of retries) {
+    // Calendar retries may have no associated cycle, so check the delivery itself.
+    if (!payrollEmailInScope(retry.cycleId)) continue;
     const existing = cycles.find(c => c.id === retry.cycleId);
     const calendar = retry.reportType === 'CALENDAR';
     if (calendar ? existing ? existing.status !== 'CANCELLED' || existing.revision !== retry.cycleRevision : retry.cycleRevision !== 0 : !existing || !['OPEN', 'APPROVED'].includes(existing.status) || existing.revision !== retry.cycleRevision) continue;
@@ -112,7 +116,7 @@ export async function handler(event: Event) {
     try {
       const reportDue = today > cycle.hrDueOn || (today === cycle.hrDueOn && cycle.hrDueOn === cycle.processingOn);
       const report = reportDue ? await store.get<PayrollDelivery>('PAYROLL_DELIVERY', `${cycle.id}:${cycle.revision}:PAYROLL`) : undefined;
-      if ((reportDue && (cycle.status === 'OPEN' || report?.status !== 'SENT')) || today > cycle.payDate) await deliver(cycle, settings, 'OVERDUE', today);
+      if ((reportDue && !cycle.submittedOn && (cycle.status === 'OPEN' || report?.status !== 'SENT')) || today > cycle.payDate) await deliver(cycle, settings, 'OVERDUE', today);
     } catch (error) { console.error('Commission payroll reminder requires review', { cycleId: cycle.id, error: error instanceof Error ? error.message : 'Unknown reminder failure' }); failed = true; }
   }
   try { await processPayrollFeedback(settings); } catch { failed = true; }
