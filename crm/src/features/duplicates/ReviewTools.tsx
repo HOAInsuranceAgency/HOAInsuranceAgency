@@ -154,8 +154,8 @@ export function RetentionPreview({ accounts, master }: { accounts: Account[]; ma
       </p>
       {index && !!loaded.length && (
         <div className="du-muted">
-          Protected copy · {new Date(index.asOf).toLocaleDateString('en-US')} · Counts cover {loaded.length}{' '}
-          of {sources.length} accounts · Summaries only
+          {index.included ? 'CRM' : 'Protected copy'} · {new Date(index.asOf).toLocaleDateString('en-US')} ·
+          Counts cover {loaded.length} of {sources.length} accounts · Summaries only
         </div>
       )}
       {sources.map((a) => (
@@ -168,7 +168,7 @@ export function RetentionPreview({ accounts, master }: { accounts: Account[]; ma
         </div>
       ))}
       {!!loaded.length &&
-        categories.map((k) => (
+        (index?.included ?? categories).map((k) => (
           <details key={k} className="du-retain-kind">
             <summary>
               {k} · {count(k)}
@@ -255,7 +255,7 @@ export function AddAccount({
       </p>
       <Input
         type="search"
-        placeholder="Search by name, address or local ID"
+        placeholder="Search by name, address or account ID"
         aria-label="Find account to add"
         disabled={busy}
         value={query}

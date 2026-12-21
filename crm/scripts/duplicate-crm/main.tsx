@@ -92,6 +92,7 @@ function IntegratedCRM() {
   const accounts = data?.accounts ?? [];
   const pendingCount = data?.reviews.filter((review) => review.status === 'Pending').length ?? 0;
   const duplicates: DuplicateIntegration = {
+    offline:true,
     notice: (
       <>
         <div className="crm-local-note">

@@ -61,28 +61,26 @@ export function OverviewTab({
     await saveStatus.run(
       async () => {
         const submitted = { ...form };
-        onChange(
-          unwrap(
-            await client.models.Account.update({
-              id: account.id,
-              ...duplicates?.version(account),
-              name: duplicates && name === account.legalName?.trim() ? account.name : name,
-              legalName: duplicates && !account.legalName && name === account.name ? null : name,
-              fein: str(form.fein),
-              sicCode: str(form.sicCode),
-              naicsCode: str(form.naicsCode),
-              legalEntityType: str(
-                form.legalEntityType
-              ) as Account["legalEntityType"],
-              annualRevenue: num(form.annualRevenue),
-              totalInsuredValue: num(form.totalInsuredValue),
-              currentAgent: str(form.currentAgent),
-              currentPolicyExpiration: str(form.currentPolicyExpiration),
-              notes: str(form.notes),
-            })
-          )
-        );
-        // Only the submitted snapshot is saved; edits made while waiting stay dirty.
+        const changes = {
+          id: account.id,
+          ...duplicates?.version(account),
+          name: duplicates && name === account.legalName?.trim() ? account.name : name,
+          legalName: duplicates && !account.legalName && name === account.name ? null : name,
+          fein: str(form.fein),
+          sicCode: str(form.sicCode),
+          naicsCode: str(form.naicsCode),
+          legalEntityType: str(
+            form.legalEntityType
+          ) as Account["legalEntityType"],
+          annualRevenue: num(form.annualRevenue),
+          totalInsuredValue: num(form.totalInsuredValue),
+          currentAgent: str(form.currentAgent),
+          currentPolicyExpiration: str(form.currentPolicyExpiration),
+          notes: str(form.notes),
+        };
+        const result = duplicates?.update ? await duplicates.update(changes) : await client.models.Account.update(changes);
+        onChange(unwrap(result));
+        // Only the submitted snapshot is saved. Edits made while waiting stay dirty.
         markSaved(submitted);
       },
       { errorMessage: "Save failed" }

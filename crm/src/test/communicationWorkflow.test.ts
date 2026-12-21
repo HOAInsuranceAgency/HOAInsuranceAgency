@@ -7,6 +7,9 @@ vi.mock("@aws-sdk/lib-dynamodb", async importOriginal => {
   return { ...actual, DynamoDBDocumentClient: { from: () => ({ send: async (command: any) => {
     const p = command.input;
     if (command.constructor.name === "GetCommand") { h.reads.push(p.Key.id); if (h.readFailureId === p.Key.id) { h.readFailureId = undefined; throw new Error("Temporary read failure"); } return { Item: h.records.get(`${p.TableName}:${p.Key.id}`) }; }
+    if (command.constructor.name === "ScanCommand" && ["Account", "Contact"].includes(p.TableName)) {
+      return { Items: [...h.records.entries()].filter(([key]) => key.startsWith(p.TableName + ":")).map(([,record]) => structuredClone(record)) };
+    }
     if (command.constructor.name === "BatchGetCommand") return h.batch(p);
     if (command.constructor.name === "QueryCommand") {
       h.queries.push(p);
@@ -2600,14 +2603,20 @@ describe("paged Team settings and targeted saves", () => {
 
 
 describe("creation-only lead acquisition", () => {
+  beforeEach(() => {
+    vi.stubEnv("ACCESS_API_ID", "fictional-api");
+    vi.stubEnv("ACCESS_TABLES", JSON.stringify({ Account: "Account", Contact: "Contact" }));
+  });
+  afterEach(() => vi.unstubAllEnvs());
   it("persists a selected property group on manual creation and rejects unknown values", async () => {
     const { handler } = await import("../../amplify/functions/communications/handler");
-    const create = (propertyType: unknown, requestId: string) => handler({ arguments: { operation: "createLead", input: { requestId, fields: { name: "Property group test", type: "ASSOCIATION", leadSource: "PHONE", propertyType } } }, identity: { sub: "brian", groups: ["ADMIN"] } as never });
+    const create = (propertyType: unknown, requestId: string) => handler({ arguments: { operation: "createLead", input: { requestId, fields: { name: propertyType ? "Property group test" : "Second fictional association", type: "ASSOCIATION", leadSource: "PHONE", propertyType } } }, identity: { sub: "brian", groups: ["ADMIN"] } as never });
     expect(await create("apartment", "manual-property-bad-123456789")).toMatchObject({ ok: false, error: "Choose a valid property type" });
     const classified = await create("CONDO", "manual-property-good-123456789") as { id: string };
     expect(h.records.get(`Account:${classified.id}`)).toMatchObject({ propertyType: "CONDO" });
     const unknown = await create(undefined, "manual-property-unknown-123456789") as { id: string };
-    expect(h.records.get(`Account:${unknown.id}`)?.propertyType).toBeUndefined();
+    expect(unknown.id).toBeTruthy();
+    expect(h.records.get("Account:" + unknown.id)?.propertyType).toBeUndefined();
   });
   it.each([
     ["ASSOCIATION", "condominium", "CONDO"],

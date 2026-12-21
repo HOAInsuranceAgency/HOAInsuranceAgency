@@ -106,11 +106,12 @@ export default function AccountInlineField({
         throw new Error(
           "This field changed while you were editing. Cancel and reopen it to review the latest value.",
         );
-      const result = await client.models.Account.update({
+      const changes = {
         id: accountId,
         ...duplicates?.version(latest.data),
         [source]: next,
-      });
+      };
+      const result = duplicates?.update ? await duplicates.update(changes) : await client.models.Account.update(changes);
       assertGraphqlErrors(result);
       if (!result.data)
         throw new Error(

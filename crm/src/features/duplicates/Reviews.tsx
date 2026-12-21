@@ -245,8 +245,9 @@ export function Queue({
         <div>
           <h1>Owner review</h1>
           <p>
-            {cases} open {cases === 1 ? 'case' : 'cases'} · {pending.length} pending pairs · {due.length}{' '}
-            follow-ups due · {count(corrections)} need corrections · {count(ready)} ready. Merging is
+            {cases} open {cases === 1 ? 'case' : 'cases'} · {pending.length} pending{' '}
+            {pending.length === 1 ? 'pair' : 'pairs'} · {due.length} follow-ups due · {count(corrections)}{' '}
+            {count(corrections) === 1 ? 'needs' : 'need'} corrections · {count(ready)} ready. Merging is
             disabled.
           </p>
         </div>

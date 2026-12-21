@@ -23,6 +23,7 @@ vi.mock("aws-amplify/auth", () => ({
 
 import { buildingKey, contactKey, lossKey } from "../../../shared/extractionKeys";
 import ExtractionPanel from "./ExtractionPanel";
+import { DuplicateContext } from "../features/duplicates/integration";
 import type { Account } from "../lib/client";
 
 /**
@@ -97,6 +98,25 @@ beforeEach(() => {
   }));
   models.Building.create.mockImplementation(async () => ({ data: {}, errors: null }));
   models.Building.update.mockImplementation(async () => ({ data: {}, errors: null }));
+});
+
+it("checks an extracted address before any account or building write", async () => {
+  const update = vi.fn().mockRejectedValue(new Error("Review the duplicate warning."));
+  const changed = vi.fn();
+  render(<DuplicateContext.Provider value={{
+    update, version: () => ({ duplicateVersion: 11 }), flagged: new Set<string>(),
+    notice: null, queue: null, audit: null, check: () => null, beforeCreate: async () => null,
+  }}><ExtractionPanel account={account()} onChange={changed} /></DuplicateContext.Provider>);
+  const button = screen.getByText(/^Apply selected to/);
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({
+    id: "a1", address: "12 Maple Ridge Way", aiExtractionAppliedAt: EXTRACTED_AT, duplicateVersion: 11,
+  })));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(models.Account.update).not.toHaveBeenCalled();
+  expect(models.Building.create).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
 });
 
 describe("extraction review layout", () => {

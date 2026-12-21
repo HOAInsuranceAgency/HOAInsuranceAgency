@@ -73,6 +73,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   relationshipEnd: 'write',
   relationshipChangeManagement: 'write',
   relationshipSaveAffiliation: 'write',
+  duplicateReview: 'write',
   createLead: 'write',
   prepareLeadDeletion: 'write',
 } as const;
