@@ -78,6 +78,7 @@ function Matches({ draft, check, compareId, select, feedback, session }: Matches
                     type="button"
                     controlSize="compact"
                     variant="link"
+                    className="ui-button--title"
                     onClick={() => select({ hit, draft, compareId, session })}
                     disabled={check.invalid || !draft.name}
                   >
