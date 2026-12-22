@@ -32,9 +32,37 @@ function selected(r: ProposalRecommendation, alternatives: Alternative[], quotes
   return { option, base: base as PublicProposalQuote[], additions: additions as PublicProposalQuote[] };
 }
 
+/** Keep the CRM's reviewed text field portable across the editor, PDF and portal. */
+export function programHighlights(value: string) {
+  return value.split(/\r?\n/).map(row=>row.trim().replace(/^[-•] +/,'')).filter(Boolean);
+}
+
+function programDraft(quotes:PublicProposalQuote[]) {
+  const entries:string[]=[];
+  const add=(value:string)=>{
+    const line=value.replace(/\s+/g,' ').trim();
+    if([...entries,line].join('\n').length<=800)entries.push(line);
+  };
+  const property=quotes.find(q=>q.lines.some(l=>/property/i.test(l))) ?? quotes.find(q=>recorded(q.blanketLimit));
+  if(property && recorded(property.blanketLimit))add('Property blanket limit of '+money(property.blanketLimit)+' with '+property.carrierName+'.');
+  if(property){
+    const values=recommendationDeductibles(property).filter(v=>!/^Not recorded|^Building \/|^Liability |^D&O |^Crime /i.test(v));
+    if(values.length)add('Property deductible: '+values.join(' · '));
+  }
+  const gl=quotes.find(q=>q.lines.some(l=>/general liability|^c?gl$/i.test(l))&&recorded(q.glEachOccurrence));
+  if(gl)add('General liability: '+money(gl.glEachOccurrence!)+' per occurrence'+(recorded(gl.glGeneralAggregate)?', '+money(gl.glGeneralAggregate)+' aggregate':'')+'.');
+  const extra=quotes.filter(q=>q!==property&&q!==gl).flatMap(q=>q.lines);
+  if(extra.length)add('Also included: '+[...new Set(extra)].join(', ')+'.');
+  if(!entries.length)add('Coverage includes '+[...new Set(quotes.flatMap(q=>q.lines))].join(', ')+'.');
+  const total='Total for the policy term: '+formatUsdCents(clientChargeTotals(quotes).clientTotalCents)+' including recorded fees.';
+  while(entries.length && [...entries,total].join('\n').length>800)entries.pop();
+  return [...entries,total].join('\n');
+}
+
 /** Deterministic wording from recorded facts; no claims of superior coverage or inferred savings. */
-export function draftProposalRecommendation(r: ProposalRecommendation, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[]): string {
+export function draftProposalRecommendation(r: ProposalRecommendation, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[],singleProgram=false): string {
   const { base, additions } = selected(r, alternatives, quotes, optional), program = [...base, ...additions];
+  if(singleProgram)return programDraft(program);
   const sentences = [
     `We recommend ${base.map(q => `${q.lines.join(' / ')} with ${q.carrierName}`).join('; ')}.`,
     `The quoted policy-term cost is ${formatUsdCents(clientChargeTotals(program).clientTotalCents)}, including recorded fees${additions.length ? ' and recommended additions' : ''}.`,
@@ -59,14 +87,14 @@ function canonical(value: unknown): string {
 }
 
 /** The review covers the actual text and current selected quote facts, excluding private source metadata. */
-export function recommendationReviewInput(r: ProposalRecommendation, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[]): string {
+export function recommendationReviewInput(r: ProposalRecommendation, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[],program?: import("./proposalProgram").ProgramSummary): string {
   const { option, base, additions } = selected(r, alternatives, quotes, optional);
   const facts = (q: PublicProposalQuote) => ({ id:q.id, carrier:q.carrierName, lines:q.lines, charges:clientChargeBreakdown(q),
     effective:q.effectiveDate, expiration:q.expirationDate, offer:q.offerExpiresAt??null,
     deductible:q.perOccurrenceDeductible??null, perUnit:q.perUnitDeductible??null, blanket:q.blanketLimit??null,
     glEach:q.glEachOccurrence??null, glAggregate:q.glGeneralAggregate??null,
     coverage:publicCoverageDetails(q.coverageDetails), conditions:q.clientConditions??null });
-  return canonical({ version:1, optionId:option.id, optionName:option.name, rationale:r.rationale.trim(),
+  return canonical({ ...(program?{program}:{}), version:1, optionId:option.id, optionName:option.name, rationale:r.rationale.trim(),
     base:base.map(facts).sort((a,b)=>a.id.localeCompare(b.id)), additions:additions.map(facts).sort((a,b)=>a.id.localeCompare(b.id)) });
 }
 
@@ -75,9 +103,9 @@ export async function recommendationReviewKey(input: string): Promise<string> {
   return Array.from(new Uint8Array(bytes), b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-export async function assertRecommendationReviewed(r: ProposalRecommendation | undefined, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[]) {
+export async function assertRecommendationReviewed(r: ProposalRecommendation | undefined, alternatives: Alternative[], quotes: PublicProposalQuote[], optional: PublicProposalQuote[],program?: import("./proposalProgram").ProgramSummary) {
   if (!r) return;
-  if (!r.reviewKey || r.reviewKey !== await recommendationReviewKey(recommendationReviewInput(r, alternatives, quotes, optional)))
+  if (!r.reviewKey || r.reviewKey !== await recommendationReviewKey(recommendationReviewInput(r, alternatives, quotes, optional,program)))
     throw new Error('Review the recommendation wording against the current quotes and confirm it before generating or sharing the proposal.');
 }
 

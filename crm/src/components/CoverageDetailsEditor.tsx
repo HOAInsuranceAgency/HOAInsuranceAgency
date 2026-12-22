@@ -1,6 +1,6 @@
 import QuoteEditorSection from './QuoteEditorSection';
 import QuotePropertyScheduleEditor from './QuotePropertyScheduleEditor';
-import { COVERAGE_FIELDS, COVERAGE_LABELS, coverageGroups, type CoverageGroup, type CoverageDetails, type CoverageEndorsement, type CoverageRequirement } from '../../../shared/coverageDetails';
+import { COVERAGE_FIELDS, COVERAGE_LABELS, coverageGroups, specialtyFields, type CoverageGroup, type CoverageDetails, type CoverageEndorsement, type CoverageRequirement } from '../../../shared/coverageDetails';
 import { Field } from './ui/Field';
 import {currencyTerms} from './inputs';
 import { Input } from './ui/Input';
@@ -11,9 +11,16 @@ import { Button } from './ui/Button';
 export default function CoverageDetailsEditor({ value, lines, disabled, onChange,accountId,showErrors,section,flat=false }: { accountId?:string;showErrors?:boolean;section?:'terms'|'buildings'|'reference'|'conditions';flat?:boolean;value: CoverageDetails; lines: string[]; disabled?: boolean; onChange: (value: CoverageDetails) => void }) {
   const endorsement = (index: number, patch: Partial<CoverageEndorsement>) => onChange({ ...value, endorsements: value.endorsements.map((r, i) => i === index ? { ...r, ...patch } : r) });
   const requirement = (index: number, patch: Partial<CoverageRequirement>) => onChange({ ...value, requirements: value.requirements.map((r, i) => i === index ? { ...r, ...patch } : r) });
+  const applicable=coverageGroups(lines);
+  const specialty=specialtyFields(lines);
+  const specialOnly=!!specialty.length&&!applicable.includes('property');
+  const groups=new Set<CoverageGroup>([...applicable,...Object.keys(value.terms) as CoverageGroup[]]);
+  if(specialOnly)groups.add('property');
   return <fieldset disabled={disabled} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-    {(!section||section==='terms')&&[...new Set([...coverageGroups(lines), ...Object.keys(value.terms) as CoverageGroup[]])].map(group => <QuoteEditorSection key={group} title={COVERAGE_LABELS[group]} flat={flat}><div className="form-grid">
-      {Object.entries(COVERAGE_FIELDS[group]).map(([key, label]) => <Field label={group==='property'&&key==='schedule'&&value.propertySchedule?.buildings.length?'Additional building / item notes':label} key={key}>{control => <Textarea {...control} rows={2} maxLength={1200}
+    {(!section||section==='terms')&&[...groups].map(group => <QuoteEditorSection key={group} title={group==='property'&&specialOnly?'Coverage terms':COVERAGE_LABELS[group]} flat={flat}><div className="form-grid">
+      {Object.entries(COVERAGE_FIELDS[group])
+        .filter(([key])=>group!=='property'||!specialOnly||specialty.includes(key)||value.terms.property?.[key]!==undefined)
+        .map(([key, label]) => <Field label={group==='property'&&key==='schedule'&&value.propertySchedule?.buildings.length?'Additional building / item notes':label} key={key}>{control => <Textarea {...control} rows={2} maxLength={1200}
         onBlur={e=>{
           if(!['limit','aggregate','attachment','deductible','otherDeductibles','retention','windHail','coverages'].includes(key)) return;
           const text=currencyTerms(e.target.value);

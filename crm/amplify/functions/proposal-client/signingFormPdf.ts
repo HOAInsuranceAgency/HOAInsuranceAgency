@@ -1,3 +1,4 @@
+import {programOrder,coverageName} from '../../../../shared/proposalProgramLayout';
 import { formatProposalEffectiveTime } from "../../../../shared/proposalTime";
 import { selectedProposalQuotes } from "../../../../shared/proposalComparison";
 import { publicCoverageDetails } from "../../../../shared/coverageDetails";
@@ -20,6 +21,7 @@ import {
 
 // Each returned packet has one intent and can omit the add-ons or coverage review.
 export function signingSection(p: SignedRecordProposal, offset: number) {
+  if(p.information?.program)return String(2+offset).padStart(2,"0");
   const decisions =
     3 +
     Number(!!p.information?.recommendation) +
@@ -116,6 +118,8 @@ export async function appendSigningForm(
   };
   header();
   const acknowledgment = form.intent === "ACKNOWLEDGMENT";
+  const single=!!p.information?.program;
+  if(!single){
   text(
     `${signingSection(p, 0)}  |  ${form.blankDecisions ? "YOUR DECISIONS" : "RECORDED DECISIONS"}`,
     8,
@@ -126,6 +130,7 @@ export async function appendSigningForm(
   y += 2;
   text(`${p.snapshot.reference} | Version ${p.snapshot.version}`, 9);
   y += 1;
+  }
   const blank = form.blankDecisions;
   const displayedOption =
     (!blank && p.alternatives?.find((a) => a.id === form.decision.packageId)?.name) ||
@@ -135,7 +140,7 @@ export async function appendSigningForm(
     p.snapshot.requestedEffectiveAt,
     p.snapshot.requestedTimezone,
   );
-  const totalText = blank
+  const totalText = single ? 'Total program cost: '+formatUsdCents(clientChargeTotals([...p.quotes,...p.optionalQuotes]).clientTotalCents) : blank
     ? p.alternatives?.length
       ? "Total: the cost of your chosen option plus only the optional coverages selected above."
       : `Base quoted policy cost: ${formatUsdCents(clientChargeTotals(p.quotes).clientTotalCents)}. Add only the optional costs you select.`
@@ -172,6 +177,7 @@ export async function appendSigningForm(
       });
     y -= 22;
   }
+  if(!single){
   text(`Designated signer: ${signer}   |   Requested effective time: ${effective}`, 8.5);
   y -= 2;
   if (blank && p.alternatives?.length) {
@@ -229,6 +235,7 @@ export async function appendSigningForm(
     }
   }
 
+  }
   // Keep action labels above their boxes on every page, including continued worksheets.
   function decisions(review: boolean) {
     const options = p.snapshot.options.filter((o) => o.id.startsWith("review-") === review);
@@ -334,11 +341,13 @@ export async function appendSigningForm(
     }
     y -= 9;
   }
+  if(!single){
   decisions(false);
   decisions(true);
   if (!p.snapshot.options.length) text("No optional coverage selections in this proposal.");
+  }
   let notesDeferred = false;
-  if (blank) {
+  if (blank&&!single) {
     const height = wrap(totalText, 9, 522, true).length * 12 + 58;
     // Move the writing area to the signature page when the last row fills this page.
     if (y - height >= 65) {
@@ -360,7 +369,7 @@ export async function appendSigningForm(
     y -= 12;
   }
   // Separate, clearly identified signatures attest to the preceding versioned worksheet.
-  nextPage("");
+  if(!single)nextPage("");
   continuation = acknowledgment ? "Proposal acknowledgment" : "Binding authorization";
   text(
     acknowledgment
@@ -386,6 +395,13 @@ export async function appendSigningForm(
     9,
   );
   y -= 12;
+  const paperChoices=!form.record&&p.information?.program?.choiceMode==='BIND_OR_DECLINE'&&!!p.information.program.removableQuoteIds.length;
+  if(paperChoices){
+    text(acknowledgment
+      ? "Check the premium table before signing. If you marked Decline, stop here. Leave the signature blank, print your name, title, date and time below, and return all pages. This declines the entire proposal."
+      : "Marked Decline? Leave the signature blank. Enter your name, title, date and time below and return all pages.",9,true);
+    y-=acknowledgment?6:3;
+  }
   if (!acknowledgment)
     text(
       "This is separate authorization to request binding. Carrier confirmation is still required.",
@@ -398,13 +414,17 @@ export async function appendSigningForm(
     form.record?.method === "EMAIL_CODE"
       ? wording
       : wording.replace("electronic signature", "written signature");
-  const summaryLines = form.blankDecisions
+  const summaryLines = single ? [
+    totalText, ...programOrder([...p.quotes,...p.optionalQuotes]).map(q=>coverageName(q)+' · '+q.carrierName+' · '+formatUsdCents(clientChargeTotals([q]).clientTotalCents)+
+      (form.record&&p.information?.program?.choiceMode&&p.information.program.removableQuoteIds.includes(q.id)?' · Request to bind':''))
+
+  ] : form.blankDecisions
     ? [
         "The completed decision worksheet in this same packet records your chosen option and coverage responses. Return it with this signature.",
         totalText,
       ]
     : [`Selected option: ${displayedOption}`, totalText];
-  if (!form.blankDecisions) {
+  if (!single&&!form.blankDecisions) {
     const groups = new Map<string, string[]>();
     for (const option of p.snapshot.options) {
       const choice = form.decision.elections.find((e) => e.optionId === option.id)?.choice;
@@ -427,7 +447,7 @@ export async function appendSigningForm(
     if (applicable.length) {
       room(70);
       y -= 2;
-      text("Selected-policy binding requirements", 12, true);
+      text(single?"Program binding requirements":"Selected-policy binding requirements", 12, true);
       text(
         "Confirm the recorded items with your representative. Requirements keep their stated timing; this list does not establish coverage.",
         9,
@@ -436,7 +456,7 @@ export async function appendSigningForm(
     for (const q of applicable) {
       const details = publicCoverageDetails(q.coverageDetails);
       room(40);
-      y -= 5;
+      y -= paperChoices?3:5;
       text(`Requirements - ${q.carrierName} (${q.lines.join(", ")})`, 10, true);
       for (const r of details.requirements)
         text(
@@ -472,7 +492,7 @@ export async function appendSigningForm(
   if (blockHeight <= 614) room(blockHeight);
   if (summaryHeight <= 300) {
     proposalCard(page, y, summaryHeight);
-    page.drawText("Decision summary", { x: 60, y: y - 16, font: bold, size: 10, color: navy });
+    page.drawText(single?"Program summary":"Decision summary", { x: 60, y: y - 16, font: bold, size: 10, color: navy });
     let baseline = y - 31;
     summaryLines.forEach((value, i) => {
       for (const line of wrap(value, 9, 490, i < 2)) {
@@ -489,7 +509,7 @@ export async function appendSigningForm(
     y -= summaryHeight + 12;
   } else {
     room(46);
-    text("Decision summary", 10, true);
+    text(single?"Program summary":"Decision summary", 10, true);
     summaryLines.forEach((value, i) => text(value, 9, i < 2));
     y -= 8;
   }
@@ -597,12 +617,12 @@ export async function appendSigningForm(
       ? [
           ["Printed full name", 58, 217, 82],
           ["Title / authority", 232, 351, 82],
-          ["Date and time signed (include time zone)", 366, 552, 82],
+          [paperChoices?"Date and time (include time zone)":"Date and time signed (include time zone)", 366, 552, 82],
         ]
       : [
           ["Printed full name", 58, 330, 82],
           ["Title / authority", 346, 552, 82],
-          ["Date and time signed", 58, 330, 123],
+          [paperChoices?"Date and time":"Date and time signed", 58, 330, 123],
           ["Time zone", 346, 552, 123],
         ];
     for (const [label, x, end, offset] of fields) {
@@ -618,7 +638,7 @@ export async function appendSigningForm(
   );
   if (!r)
     text(
-      "Return the complete signed packet to your representative.\nAcknowledgment and binding authorization require separate signatures. Paper copies are free.",
+      (paperChoices?"Return all pages to your representative.":"Return the complete signed packet to your representative.")+"\nAcknowledgment and binding authorization require separate signatures. Paper copies are free.",
       8,
     );
   // Signed records are numbered together with the audit trail once it is complete.

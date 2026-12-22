@@ -17,6 +17,7 @@ export interface PublishedProposal {
 export interface ClientProposalView {
   reference: string; expiresAt: string; maskedEmail: string; verified: boolean;
   proposal?: { id: string; version: number; accountName: string; packageName: string; packageId: string;
+    program?: import('./proposalProgram').ProgramSummary & {contact:ProposalDesign['contact'];requestedRemovals?:string[];declined?:boolean};
     upcomingApplicationCount?:number;
     applicationQuoteIds?:string[];
     applicationForms?:ReturnType<typeof import('./carrierApplication').clientApplications>['applicationForms'];
@@ -27,10 +28,17 @@ export interface ClientProposalView {
     signatures: { id: string; intent: ProposalSignedRecord['intent']; signedAt: string; decision: ProposalSignedRecord['decision'] }[];
     acknowledged: boolean; choicesDiffer?: boolean; authorizedToRequestBinding: boolean; problems: string[]; };
 }
+export interface ProgramStatus {
+  optionId:string;
+  reference:string;
+  createdAt:string;
+  programDecline?:import('./proposalProgram').ProgramDecline;removalRequest?:import('./proposalProgram').RemovalRequest;
+}
 export interface ProposalAcceptanceContext {
+  programs?:ProgramStatus[];
   timezone?: string;
   version:number;
-  proposal:null|{pendingApplications?:{signerId:string;label:string}[];applicationRecords?:ReturnType<typeof import('./carrierApplication').applicationHistory>;id:string;choicesDiffer?:boolean;reference:string;version:number;expiresAt:string;revokedAt?:string;signers:ProposalAcceptanceSnapshot['signers'];signatures:{id?:string;signerId:string;intent:ProposalSignedRecord['intent'];signedAt:string}[]};
+  proposal:null|{programDecline?:import('./proposalProgram').ProgramDecline;removalRequest?:import('./proposalProgram').RemovalRequest;pendingApplications?:{signerId:string;label:string}[];applicationRecords?:ReturnType<typeof import('./carrierApplication').applicationHistory>;id:string;choicesDiffer?:boolean;reference:string;version:number;expiresAt:string;revokedAt?:string;signers:ProposalAcceptanceSnapshot['signers'];signatures:{id?:string;signerId:string;intent:ProposalSignedRecord['intent'];signedAt:string}[]};
   links?:{signerId:string;name:string;url:string}[];
 }
 
@@ -53,6 +61,8 @@ export function assertSeparatePaperReturn(records: PublishedProposal['signatures
 }
 
 export interface PaperProposalContext {
+ singleProgram?:boolean;
+ decisionLines?:{id:string;label:string}[];
  proposalId:string;reference:string;version:number;packageId:string;alternatives?:ProposalAlternative[];options:ProposalAcceptanceSnapshot['options'];signers:ProposalAcceptanceSnapshot['signers'];
  acknowledgments?: {signerId:string;decision:ProposalSignedRecord['decision'] | null;authorized:boolean}[];
  packets:Omit<PaperProposalPacket,'pdfKey'>[];canVerify:boolean;

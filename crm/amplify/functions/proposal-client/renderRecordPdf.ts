@@ -1,3 +1,4 @@
+import {markSignedProgram} from '../communications/programPages';
 import { appendSigningForm, signingSection } from "./signingFormPdf";
 import { PDFDocument, StandardFonts, type PDFFont } from "pdf-lib";
 import type { PublishedProposal } from "../../../../shared/proposalClient";
@@ -36,6 +37,15 @@ export async function renderSignedRecordPdf(
   returnedScan?: Uint8Array,
 ) {
   const pdf = await PDFDocument.load(original);
+  const program=proposal.information?.program;
+  if(program?.choiceMode==='BIND_OR_DECLINE'){
+    for(const id of program.removableQuoteIds){
+      const choice=proposal.snapshot.options.find(item=>item.quoteId===id||item.id===id);
+      if(!choice||!record.decision.elections.some(e=>e.optionId===choice.id&&e.choice==='SELECT'))
+        throw new Error('The signed record is missing a required premium decision.');
+    }
+    markSignedProgram(pdf.getPages(),program.removableQuoteIds.length);
+  }
   const regular = await pdf.embedFont(StandardFonts.Helvetica),
     bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logo = await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO);

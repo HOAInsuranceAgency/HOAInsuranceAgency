@@ -75,7 +75,7 @@ export default function ProposalCarrierFiles({value,data,onChange,reload}:{
         <label className="field">Require this application after signing<Select value={quoteId} onChange={e=>setQuote(e.target.value)}><option value="">Choose the applicable quote…</option>
           {quotes.filter(q=>!apps.some(f=>f.quoteId===q.id)&&(!selected.quoteIds.length||selected.quoteIds.includes(q.id))).map(q=><option key={q.id} value={q.id}>{label(q.id)}</option>)}
         </Select></label>
-        {quoteId&&<><p className="small">Confirm this completed form is ready for the client. Only clients who choose this quote will receive it.</p>
+        {quoteId&&<><p className="small">Confirm this completed form is ready for the client. {value.program?'This form goes with the included policy.':'Only clients who choose this quote will receive it.'}</p>
         <div className="carrier-source-row">
         <Button variant="primary" onClick={()=>setMapping({documentId:docId,updatedAt:selected.updatedAt,quoteId})}>Set up e-signing</Button>
         <Button variant="secondary" onClick={()=>{onChange({...value,applications:[...apps,{documentId:docId,updatedAt:selected.updatedAt,quoteId}]});setQuote('');setDoc('');setMessage('');}}>Link for paper return</Button></div></>}

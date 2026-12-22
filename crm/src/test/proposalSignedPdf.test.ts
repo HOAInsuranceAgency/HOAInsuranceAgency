@@ -1,3 +1,5 @@
+import {assembleProposalInformation} from '../../../shared/proposalPreparation';
+import {recommendationReviewInput,recommendationReviewKey} from '../../../shared/proposalRecommendation';
 import {paperPacketPdf} from '../../amplify/functions/proposal-client/paperPdf';
 // @vitest-environment node
 import {it,expect,vi} from 'vitest';
@@ -26,7 +28,7 @@ it('keeps short binding requirements with authorization rather than a separate c
  expect(pages.slice(0,base.getPageCount())).toEqual(contents(base));
  expect(pages).toHaveLength(base.getPageCount()+3);
  const authorization=pages.find(p=>p.includes('Signed authorization to request binding'))!;
- for(const text of ['Selected-policy binding requirements','Optional separate policy; select or decline during client review.','ELECTRONIC SIGNATURE','Jordan Ellis (fictional)','$46,250.00'])expect(authorization).toContain(text);
+ for(const text of ['Selected-policy binding requirements','Separate policy. Review the quoted terms before signing.','ELECTRONIC SIGNATURE','Jordan Ellis (fictional)','$46,250.00'])expect(authorization).toContain(text);
  expect(pages.some(p=>p.includes('Signing record & audit trail'))).toBe(true);
 });
 it('retains long binding requirements and the visible signature across necessary pages',async()=>{
@@ -187,4 +189,52 @@ it('identifies only the intended recipient beside the blank signature line for e
       expect(signature).not.toContain(signer.id==='second'?'Jordan Ellis':'Sam Lee');
     }
   }
+});
+
+it('prints one reviewed program with read-only marketing and identical paper and electronic totals',async()=>{
+ const {proposal,record}=await scenario();
+ const alternatives=[{id:'pkg',name:'Property package',quoteIds:['q']}];
+ const recommendation={optionId:'pkg',optionalQuoteIds:['crime'],rationale:'Review the quoted limits and deductibles.'};
+ const other={...proposal.quotes[0],id:'other',premium:9000,carrierName:'Second carrier'};
+ const information=assembleProposalInformation({name:'Maple Grove'},proposal.quotes[0],{
+   program:{removableQuoteIds:['crime']},recommendation,optionalQuoteIds:['crime'],mailing:{mode:'PROPERTY'},expiring:[],coverageRequests:[]
+ },[],['pkg'],[],[other]);
+ information.recommendation!.reviewKey=await recommendationReviewKey(recommendationReviewInput(recommendation,alternatives,proposal.quotes,proposal.optionalQuotes,information.program));
+ Object.assign(proposal,{alternatives,information,optionId:'pkg',wording:acceptanceWording({singleProgram:true,association:'Maple Grove',reference:'HOA-TEST',version:1,date:'December 2',agency:'HOA Insurance Agency'})});
+ Object.assign(proposal.snapshot,{singleProgram:true,signers:[{id:'s',name:'Jordan Ellis',email:'jordan@example.invalid',required:true,authorityBasis:'President'}]});
+ const original=await createBusinessProposalPdf({account:{name:'Maple Grove'},packageName:proposal.packageName,quotes:proposal.quotes,optionalQuotes:proposal.optionalQuotes,requiredLines:['Property'],reference:'HOA-TEST',preparedAt:'2026-12-02T15:00:00Z',information,alternatives});
+ const base=contents(await PDFDocument.load(original.bytes));h.original.mockResolvedValue(original.bytes);
+ const body=base.join(' ');
+ for(const term of ['Alternative Marketing','Second carrier','$9,000.00','$11,250.00','Ordinance & Law','Cyber','Sewer or Drain'])expect(body).toContain(term);
+ expect(body).not.toMatch(/Compare alternatives|Your options in detail|No change|Request a quote|recommended|\boption\b|Policy #?\d+\b/i);
+ expect(base[0].indexOf('Policy term')).toBeLessThan(base[0].indexOf('First named insured'));
+ expect(base[0]).toContain('Your association insurance team');
+ expect(base.slice(1).join(' ')).not.toContain('Your association insurance team');
+ expect(base[1]).toContain('Your program at a glance');
+ expect(base[1]).toContain('Included coverage');expect(base[1]).toContain('Program details');
+ expect(body.match(/Request to bind/g)).toHaveLength(1);
+ expect(body.match(/Decline\b/g)).toHaveLength(1);
+ expect(body.indexOf('Property coverage and deductibles')).toBeLessThan(body.indexOf('Crime and board liability'));
+ const paper=await paperPacketPdf(proposal,{id:'packet',proposalId:'p',signerId:'s',intent:'ACKNOWLEDGMENT',decision:record.decision,blankDecisions:false,createdAt:'2026-12-02T15:00:00Z',createdBy:'rep',pdfKey:'key',documentSha256:'sha',pdfSha256:'sha'},original.bytes);
+ const signed=await signedRecordPdf(proposal,record);
+ for(const [bytes,mark] of [[paper,'WRITTEN SIGNATURE'],[signed,'ELECTRONIC SIGNATURE']] as const){
+   const pages=contents(await PDFDocument.load(bytes));
+   if(mark==='WRITTEN SIGNATURE')expect(pages.slice(0,base.length)).toEqual(base);
+   else {
+     // Signing appends two vector strokes at each Request to bind box. Original streams stay intact.
+     base.forEach((stream,i)=>expect(pages[i]).toContain(stream));
+     const modified=base.filter((stream,i)=>pages[i]!==stream);
+     expect(modified).toHaveLength(1);
+     expect(modified[0]).toContain('Request to bind');
+     expect(pages.slice(0,base.length).join(' ').match(/\nS\n/g)?.length).toBe((body.match(/\nS\n/g)?.length??0)+2);
+   }
+   const appendix=pages.slice(base.length).join(' ');
+   expect(appendix).toContain(mark);
+   expect(appendix).toContain('Total program cost: $11,250.00');
+   if(mark==='WRITTEN SIGNATURE'){
+     expect(appendix).toContain('Leave the signature blank');
+     expect(appendix).not.toContain('Request to bind');
+   }else expect(appendix).toContain('Request to bind');
+   expect(appendix).not.toMatch(/Second carrier|Mark one box|Your confirmed choices|Choose your coverage/);
+ }
 });

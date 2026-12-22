@@ -22,7 +22,7 @@ export interface ProposalFormData {
   }[];
   buildingCandidates?: import("./proposalBuildings").ProposalBuilding[];
   expiringCandidates: ExpiringCandidate[];
-  optionalCandidates: {quote?:PublicProposalQuote;id:string;carrierName:string;lines:string[];premium:number|null;effectiveDate:string|null;expirationDate:string|null}[];
+  optionalCandidates: {currentMarket?:boolean;quote?:PublicProposalQuote;id:string;carrierName:string;lines:string[];premium:number|null;effectiveDate:string|null;expirationDate:string|null}[];
   /** Reviewed annual premium in cents for the first alternative; null means unknown. */
   expiringTotal: number | null;
   gaps: { field: string; message: string }[];

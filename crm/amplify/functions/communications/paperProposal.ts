@@ -1,3 +1,4 @@
+import {declineProgram, decisionLines, requireBindRequests, DECLINED_MESSAGE} from '../../../../shared/proposalProgram';
 import { isDeepStrictEqual } from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
 import {paperAcknowledgments,assertSeparatePaperReturn,type PublishedProposal,type PaperProposalPacket} from '../../../../shared/proposalClient';
@@ -18,10 +19,13 @@ export async function paperProposalOperation(operation:string,input:Record<strin
  const proposal=await get<PublishedProposal>(proposalKey(proposalId));
  if(!proposal||proposal.data.snapshot.accountId!==accountId)throw new Error('Choose a proposal on this account.');
  const p=proposal.data;
- if(operation==='paperProposalContext')return {proposalId,reference:p.snapshot.reference,version:p.snapshot.version,packageId:p.optionId,alternatives:p.alternatives,options:p.snapshot.options,signers:p.snapshot.signers,canVerify:admin,acknowledgments:paperAcknowledgments(p.signatures),
+ if(operation==='paperProposalContext')return {decisionLines:decisionLines(p),singleProgram:p.snapshot.singleProgram,proposalId,reference:p.snapshot.reference,version:p.snapshot.version,packageId:p.optionId,alternatives:p.alternatives,options:p.snapshot.options,signers:p.snapshot.signers,canVerify:admin,acknowledgments:paperAcknowledgments(p.signatures),
  packets:(await accountRows<PaperProposalPacket>(accountId,'PAPER_PROPOSAL_PACKET')).filter(r=>r.data.proposalId===proposalId).map(({data:{pdfKey,...packet}})=>packet)};
  const current=await currentProposal(proposal),now=new Date().toISOString();
  const pointer=await get<{proposalId:string}>(`proposal-current:${accountId}:${p.optionId}`);
+ if(p.snapshot.programDecline)throw new Error(DECLINED_MESSAGE);
+ if(p.snapshot.removalRequest)throw new Error('Signing is paused. Issue a revised proposal before processing paper signatures.');
+ if(p.snapshot.singleProgram && input.blankDecisions===true)throw new Error('Print the complete proposed program for signature.');
  if(!pointer||pointer.data.proposalId!==proposalId||p.snapshot.revokedAt||p.snapshot.sourceFingerprint!==current.fingerprint)throw new Error('Use the current, unchanged proposal version.');
  if(operation==='preparePaperProposal'){
   assertAcceptanceCurrent(p.snapshot,current.fingerprint,now);
@@ -45,20 +49,25 @@ export async function paperProposalOperation(operation:string,input:Record<strin
  if(!packet||packet.accountId!==accountId||packet.data.proposalId!==proposalId)throw new Error('Choose the exact paper signing packet.');
  const signer=p.snapshot.signers.find(s=>s.id===packet.data.signerId)!;
  if(!signer)throw new Error('The designated signer is unavailable.');
- if(input.exactVersionReviewed!==true||input.signatureReviewed!==true||input.authorityReviewed!==true||input.decisionsReviewed!==true)throw new Error('Verify the exact version, written signature, authority and recorded coverage decisions.');
+ const declining=input.declinedQuoteId!==undefined;
+ if(input.exactVersionReviewed!==true||input.authorityReviewed!==true||input.decisionsReviewed!==true||
+    (declining?input.declineReviewed!==true:input.signatureReviewed!==true))
+   throw new Error(declining?'Verify the packet, marked decline, name, date and authority directly with the designated signer.':'Verify the exact version, written signature, authority and recorded coverage decisions.');
+ if(declining&&input.requestedQuoteIds!==undefined)throw new Error('Resolve conflicting responses before recording a decline.');
  const decision=packet.data.blankDecisions?parseProposalDecision(input.decision,p.snapshot):packet.data.decision;
  const name=clean(input.name,'the signer’s printed name',160),title=clean(input.title,'the signer’s title',160),verificationEvidence=clean(input.evidence,'how signer identity, authority and the returned document were verified');
  if(normalizedSignatureName(name)!==normalizedSignatureName(signer.name))throw new Error('The printed name must match the designated signer. Resolve authority changes before signing.');
- const signedAt=clean(input.signedAt,'the signed date, time and timezone',40);
- if(!/(Z|[+-]\d{2}:\d{2})$/.test(signedAt)||!Number.isFinite(Date.parse(signedAt))||Date.parse(signedAt)>Date.parse(now)||Date.parse(signedAt)<Date.parse(packet.data.createdAt))throw new Error('Use the actual signing time after packet preparation and no later than now.');
+ const signedAt=clean(input.signedAt,declining?'the decline date, time and timezone':'the signed date, time and timezone',40);
+ if(!/(Z|[+-]\d{2}:\d{2})$/.test(signedAt)||!Number.isFinite(Date.parse(signedAt))||Date.parse(signedAt)>Date.parse(now)||Date.parse(signedAt)<Date.parse(packet.data.createdAt))throw new Error(declining?'Use the time of decline after packet preparation and no later than now.':'Use the actual signing time after packet preparation and no later than now.');
  assertAcceptanceCurrent(p.snapshot,current.fingerprint,signedAt);
  const documentId=deliveryId(input.documentId,'returned signed document'),document=(await (await dataClient()).models.Document.get({id:documentId})).data;
  if(!document||!allowedDocument(document,accountId,true)||document.updatedAt!==input.documentVersion)throw new Error('Select and review the current returned PDF on this account.');
  const source=await readEvidencePdf(document.s3Key),existing=p.signatures.find(s=>s.signerId===signer.id&&s.intent===packet.data.intent);
  if(source.sha256===packet.data.pdfSha256||source.sha256===packet.data.documentSha256||
     (await accountRows<PaperProposalPacket>(accountId,'PAPER_PROPOSAL_PACKET')).some(r=>r.data.pdfSha256===source.sha256))
-  throw new Error('Upload the returned signed scan. The unmodified proposal or signing packet cannot be used.');
+  throw new Error(declining?'Upload the returned PDF showing the decline.':'Upload the returned signed scan. The unmodified proposal or signing packet cannot be used.');
  if(existing){
+  if(declining)throw new Error('A signed record cannot be replaced with a decline.');
   const evidence=existing.paperEvidence;
   if(evidence?.packetId===packet.data.id&&evidence.sourceDocumentId===documentId&&evidence.sourceSha256===source.sha256&&
      evidence.verificationEvidence===verificationEvidence&&existing.name===name&&existing.title===title&&
@@ -73,6 +82,20 @@ export async function paperProposalOperation(operation:string,input:Record<strin
  }
  const original=await proposalPdfBytes(p.pdfKey);
  if(sha(original)!==packet.data.documentSha256)throw new Error('The original proposal no longer matches its signing packet.');
+ if(declining){
+   const programDecline=declineProgram(p,signer.id,input.declinedQuoteId,input.confirmEntireProposal,signedAt,'PAPER_VERIFIED');
+   const archive=await archiveEvidence(accountId,'paper',document.s3Key,source);
+   const next=row('PROPOSAL_ACCEPTANCE',proposal.id,{...p,snapshot:{...p.snapshot,programDecline}},{accountId,previous:proposal});
+   const event=row('PROPOSAL_DECLINED','proposal:'+proposalId+':declined',{
+     ...programDecline,proposalId,version:p.snapshot.version,verifiedAt:now,verifiedBy:actor,verificationEvidence,
+     packetId:packet.data.id,documentId,archive,sourceSha256:source.sha256,name,title,declineReviewed:true
+   },{accountId});
+   await commit([put(next,proposal),put(event),check(packet),check(pointer),...current.checks,absent('deleted-account:'+accountId),
+     {ConditionCheck:{TableName:process.env.DOCUMENT_TABLE!,Key:{id:documentId},ConditionExpression:'updatedAt = :at',ExpressionAttributeValues:{':at':document.updatedAt}}},
+     audit(accountId,actor,'Verified decline of entire proposal',{proposalId,packetId:packet.data.id,documentId})]);
+   return {declined:true};
+ }
+ requireBindRequests(p,input.requestedQuoteIds);
  const archive=await archiveEvidence(accountId,'paper',document.s3Key,source),id=randomUUID();
  const record:ProposalSignedRecord={proposalId,proposalVersion:p.snapshot.version,sourceFingerprint:p.snapshot.sourceFingerprint,signerId:signer.id,intent:packet.data.intent,decision,signedAt,name,title,authorityConfirmed:true,method:'PAPER_VERIFIED',verifiedAt:now,wordingVersion:p.snapshot.wordingVersion,paperEvidence:{packetId:packet.data.id,sourceDocumentId:documentId,sourceSha256:source.sha256,verifiedBy:actor,verificationEvidence}};
  const bytes=await renderSignedRecordPdf(p,record,original,source.bytes),pdfKey=`proposals/${accountId}/${proposalId}/paper-verified-${id}.pdf`;

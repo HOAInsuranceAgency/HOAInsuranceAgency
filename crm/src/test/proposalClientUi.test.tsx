@@ -109,3 +109,53 @@ it('collects and adopts an independent application signature before showing the 
  for(const name of ['Download signed carrier application','Download signed authorization','Download signed acknowledgment'])
    expect(screen.getByRole('button',{name})).toBeEnabled();
 });
+
+it.each(['declineProgram','requestRemoval'])('recovers %s after a lost response without resubmitting or signing',async(action)=>{
+  const close=action==='declineProgram';
+  let recorded=false;
+  const request=vi.fn(async(input:Record<string,unknown>):Promise<Record<string,unknown>>=>{
+    if(input.action===action){
+      recorded=true;
+      throw new Error('Response interrupted');
+    }
+    return {reference:'TEST',expiresAt:'2026-12-09T15:00:00Z',maskedEmail:'b***@example.invalid',verified:true,proposal:{
+      id:'p',version:1,accountName:'Fictional association',packageName:'Property package',packageId:'pkg',
+      quotes:[{id:'base',carrierName:'Property carrier',lines:['Property'],premium:1000}],
+      optionalQuotes:[{id:'crime',carrierName:'Fictional carrier',lines:['Crime'],premium:250}],
+      options:[{id:'choice-crime',quoteId:'crime',label:'Crime',quoted:true}],
+      requestedEffectiveAt:'2027-01-01T05:00:00Z',
+      wording:acceptanceWording({association:'Fictional association',reference:'TEST',version:1,date:'December 2',agency:'HOA',singleProgram:true}),
+      signerName:'Jordan Ellis',requiredSigners:2,signatures:[],acknowledged:false,authorizedToRequestBinding:false,problems:[],
+      program:{removableQuoteIds:['crime'],marketing:[],contact:{name:'Alex Sales',email:'alex@example.invalid',phone:'555-0100'},
+        ...(close?{choiceMode:'BIND_OR_DECLINE',declined:recorded}:recorded?{requestedRemovals:['Crime with Fictional carrier']}:{})},
+    }};
+  });
+  render(<ProposalAcceptance request={request} previewToken="fictional"/>);
+  const response=close?'Decline entire proposal':'Submit removal request';
+  if(close){
+    const decline=await screen.findByRole('radio',{name:'Decline'});
+    const bind=screen.getByRole('radio',{name:'Request to bind'});
+    expect(bind).not.toBeChecked();
+    expect(decline).not.toBeChecked();
+    expect(screen.queryByRole('button',{name:/Request removal/})).toBeNull();
+    await userEvent.click(decline);
+    expect(screen.queryByRole('button',{name:'Sign acknowledgment'})).toBeNull();
+    await userEvent.click(screen.getByRole('button',{name:'Go back'}));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(decline).not.toBeChecked();
+    await userEvent.click(decline);
+  }else{
+    const remove=await screen.findByRole('button',{name:/Request removal of Crime/});
+    expect(screen.getAllByRole('button',{name:/Request removal of/})).toHaveLength(1);
+    await userEvent.click(remove);
+  }
+  expect(screen.queryByRole('button',{name:'Sign acknowledgment'})).toBeNull();
+  await userEvent.click(screen.getByRole('button',{name:response}));
+  expect(await screen.findByText('Response interrupted')).toBeVisible();
+  expect(screen.getByRole('button',{name:response})).toBeDisabled();
+  await userEvent.click(screen.getByRole('button',{name:'Refresh signing status'}));
+  expect(await screen.findByText(close?'This proposal was declined':'Signing is paused for this proposal')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Sign acknowledgment'})).toBeNull();
+  expect(request.mock.calls.map(([input])=>input.action)).toEqual(['view',action,'view']);
+  expect(request.mock.calls[1][0]).toMatchObject(close?{quoteId:'crime',confirmEntireProposal:true}:{quoteIds:['crime']});
+});

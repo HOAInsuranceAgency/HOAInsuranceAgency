@@ -909,3 +909,44 @@
  .hoa-proposal-client .carrier-sign-layout .carrier-sign-view {position:static}
  .carrier-sign-view iframe {height:55dvh}
 }
+
+.hoa-proposal-client .program-policy {
+  display:flex; align-items: baseline; flex-wrap:wrap; gap:6px 16px;
+  padding:12px 0; border-top:1px solid #dbe3ee;
+}
+.program-policy details { flex:1 1 300px; min-width:0 }
+.hoa-proposal-client .program-policy summary {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px;
+  align-items:baseline; color:var(--proposal-navy); cursor:pointer; overflow-wrap:anywhere;
+}
+.program-policy summary::before { content:'+'; font-weight:bold; color:#1d5897 }
+.program-policy details[open] summary::before { content:'−' }
+.program-policy summary small {display:block; margin-top:4px; font-size:14px; color:#51657b}
+.hoa-proposal-client .program-policy button.secondary {font-size:13px; padding:8px 12px}
+.program-policy.is-requested { background:#fff9eb }
+.program-contact { overflow-wrap:anywhere; font-size:14px; color:#354e68; margin:12px 0 }
+.program-contact a {color:#165c9c;text-decoration:underline}
+.program-reference { border-top:1px solid #dbe3ee; padding:12px 0; font-size:14px }
+.program-reference summary { cursor:pointer; color:var(--proposal-navy); font-weight:600 }
+.program-reference dt {font-weight:600; margin-top:12px}
+.program-reference dd {margin:4px 0;white-space:pre-line;overflow-wrap:anywhere}
+.program-confirm,.program-hold {background:#fff9eb;padding:18px 22px;border-left:4px solid var(--proposal-gold);border-radius:6px}
+.program-hold {margin:20px auto;max-width:760px;background:white}
+.program-hold h2 {color:var(--proposal-navy)}
+.hoa-proposal-client [hidden] { display:none }
+
+.hoa-proposal-client .client-program-points {padding-left:20px;display:grid;gap:6px;line-height:1.5;color:#38516d;font-size:15px}
+.client-program-points li::marker {color:#bf9132}
+.hoa-proposal-client .program-policy .program-choices {border:0;display:flex;flex-wrap:wrap;gap:5px;padding:0;margin:0;min-width:0}
+.hoa-proposal-client .program-choices legend {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.hoa-proposal-client .program-choices label {border:1px solid #c6d5e6;background:white;border-radius:6px;padding:9px 10px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer}
+.hoa-proposal-client .program-choices input {width:15px;height:15px;margin:0;accent-color:var(--proposal-navy)}
+.hoa-proposal-client .program-choices label:has(input:checked){background:#eef6ff;border-color:#2e6698}
+.hoa-proposal-client .program-choices label:has(input:focus-visible){outline:2px solid #2368a7}
+.hoa-proposal-client .program-included {font-weight:600;font-size:13px;color:#42627e;text-align:right}
+.hoa-proposal-client .program-confirm {flex-basis:100%}
+.hoa-proposal-client .program-confirm>div {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hoa-proposal-client .program-confirm button:not(.secondary){background:#9e3427;border-color:#9e3427}
+.hoa-proposal-client .program-reference dl>div {display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #dae3ee}
+.hoa-proposal-client .program-reference dl>div :is(dt,dd){margin:0;min-width:0;overflow-wrap:anywhere;flex:1}
+.hoa-proposal-client .program-reference dl>div dd{text-align:right}

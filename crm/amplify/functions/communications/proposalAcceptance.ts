@@ -1,3 +1,5 @@
+import {checkReplacement,programStatus} from '../../../../shared/proposalProgram';
+import {PROGRAM_WORDING_VERSION} from '../../../../shared/proposalAcceptance';
 import {applicationHistory,pendingApplicationSigners} from '../../../../shared/carrierApplication';
 import {freezeApplications} from './proposalSources';
 import {assertProposalContactCurrent} from '../../../../shared/proposalDesign';
@@ -42,8 +44,20 @@ export async function proposalAcceptanceOperation(operation: string, input: Reco
     // Expired or withdrawn versions retain their original records for staff and paper copies.
     return {url:await proposalDownload(record?.pdfKey??stored.data.pdfKey)};
   }
-  const describe=(p:PublishedProposal)=>({pendingApplications:pendingApplicationSigners(p),applicationRecords:applicationHistory(p),id:p.snapshot.id,choicesDiffer:signerChoicesDiffer(p.snapshot,p.signatures),reference:p.snapshot.reference,version:p.snapshot.version,expiresAt:p.snapshot.expiresAt,revokedAt:p.snapshot.revokedAt,signers:p.snapshot.signers,signatures:p.signatures.map(s=>({id:s.id,signerId:s.signerId,intent:s.intent,signedAt:s.signedAt}))});
+  const describe=(p:PublishedProposal)=>({programDecline:p.snapshot.programDecline,removalRequest:p.snapshot.removalRequest,pendingApplications:pendingApplicationSigners(p),applicationRecords:applicationHistory(p),id:p.snapshot.id,choicesDiffer:signerChoicesDiffer(p.snapshot,p.signatures),reference:p.snapshot.reference,version:p.snapshot.version,expiresAt:p.snapshot.expiresAt,revokedAt:p.snapshot.revokedAt,signers:p.snapshot.signers,signatures:p.signatures.map(s=>({id:s.id,signerId:s.signerId,intent:s.intent,signedAt:s.signedAt}))});
   if(operation==='proposalAcceptanceHistory')return {proposals:(await accountRows<PublishedProposal>(accountId,'PROPOSAL_ACCEPTANCE')).filter(p=>p.data.optionId===optionId).map(p=>describe(p.data)).sort((a,b)=>b.version-a.version)};
+  if(operation==='proposalAcceptance' && input.programStatusOnly===true){
+    const plan=await get<import('../../../../shared/quotePackages').CommercialPlan>('commercial:'+accountId);
+    if(plan&&plan.data.accountId!==accountId)throw new Error('Proposal account mismatch.');
+    const rows=await Promise.all((plan?.data.options??[]).map(async option=>{
+      const pointer=await get<{proposalId:string}>(`proposal-current:${accountId}:${option.id}`);
+      if(!pointer)return [];
+      const current=await get<PublishedProposal>(proposalKey(pointer.data.proposalId));
+      if(!current||current.data.snapshot.accountId!==accountId||current.data.optionId!==option.id)throw new Error('Review the current proposal on this account.');
+      return programStatus(current.data);
+    }));
+    return {version:0,proposal:null,programs:rows.flat()};
+  }
   const pointerId = `proposal-current:${accountId}:${optionId}`, pointer = await get<{ proposalId: string }>(pointerId);
   const previous = pointer ? await get<PublishedProposal>(proposalKey(pointer.data.proposalId)) : undefined;
   if (previous && previous.data.snapshot.accountId !== accountId) throw new Error('Proposal account mismatch.');
@@ -80,6 +94,8 @@ export async function proposalAcceptanceOperation(operation: string, input: Reco
   const preparation = designState.design.customization.preparation;
   const prepared = await resolveProposalInformation(source,preparation,alternatives.map(a=>a.id));
   const optional = await loadOptionalProposalQuotes(source,preparation?.optionalQuoteIds ?? input.optionalQuoteIds);
+  if(previous?.data.snapshot.singleProgram&&!preparation?.program)throw new Error('Review and save one revised program before issuing new links.');
+  checkReplacement(previous?.data,[...source.quotes,...optional.optionalQuotes].map(q=>q.id));
   const optionalQuotes = optional.optionalQuotes, extraChecks = [...optional.checks,...prepared.checks,...await quotePropertyScheduleChecks(accountId,[...source.quotes,...optional.optionalQuotes],prepared.checks)];
   const materialTerms = Object.fromEntries(Object.entries(source.quoteTerms).map(([id, value]) => { const parsed = JSON.parse(value); return [id, JSON.stringify({ terms: parsed.terms, offerExpiresAt: parsed.offerExpiresAt ?? null })]; }));
   Object.assign(materialTerms,optional.materialTerms);
@@ -94,10 +110,10 @@ export async function proposalAcceptanceOperation(operation: string, input: Reco
   const base = process.env.SITE_BASE_URL; if (!base || !/^https:\/\//.test(base)) throw new Error('Client website address is not configured.');
   const id = randomUUID(), version = (pointer?.version ?? 0) + 1, reference = `HOA-${id.slice(0, 8).toUpperCase()}`;
   const offerExpiresAt = dates.map(date => acceptanceExpiry(new Date(Date.parse(`${date}T12:00:00Z`) - 86400000).toISOString(), [date!],requestedTimezone)).sort()[0];
-  const snapshot: PublishedProposal['snapshot'] = { id, reference, version, accountId, sourceFingerprint: materialFingerprint(materialTerms), createdAt: now, expiresAt: acceptanceExpiry(now, dates as string[],requestedTimezone), offerExpiresAt, wordingVersion: ACCEPTANCE_WORDING_VERSION, packageIds: alternatives.map(a=>a.id), signers, requestedEffectiveAt, requestedTimezone,
+  const snapshot: PublishedProposal['snapshot'] = { id, reference, version, accountId, sourceFingerprint: materialFingerprint(materialTerms), createdAt: now, expiresAt: acceptanceExpiry(now, dates as string[],requestedTimezone), offerExpiresAt, ...(preparation?.program?{singleProgram:true}:{}),wordingVersion: preparation?.program?PROGRAM_WORDING_VERSION:ACCEPTANCE_WORDING_VERSION, packageIds: alternatives.map(a=>a.id), signers, requestedEffectiveAt, requestedTimezone,
     options: [...optionalQuotes.map(q => ({ id: q.id, quoteId: q.id, label: `${q.carrierName} - ${q.lines.join(', ')}`, quoted: true })), ...proposalRequestOptions(preparation), ...unquoted.map((label, i) => ({ id: `unquoted-${i}`, label: String(label).trim(), quoted: false }))] };
   const pdfKey = `proposals/${accountId}/${id}/proposal.pdf`;
-  const data: PublishedProposal = { ...(preparation?.applications?.length?{applications:await freezeApplications(accountId,id,preparation.applications,signers,input.applicationSigners)}:{}), information:prepared.information, snapshot, alternatives, accountName: source.account.legalName || source.account.name, packageName: source.packageName!, optionId, quotes: source.quotes, optionalQuotes, materialTerms, design: designState.design, wording: acceptanceWording({ association: source.account.legalName || source.account.name, reference, version, date: today, agency: 'HOA Insurance Agency' }), pdfKey, signatures: [], withdrawnSignerIds: [] };
+  const data: PublishedProposal = { ...(preparation?.applications?.length?{applications:await freezeApplications(accountId,id,preparation.applications,signers,input.applicationSigners)}:{}), information:prepared.information, snapshot, alternatives, accountName: source.account.legalName || source.account.name, packageName: source.packageName!, optionId, quotes: source.quotes, optionalQuotes, materialTerms, design: designState.design, wording: acceptanceWording({singleProgram:!!preparation?.program, association: source.account.legalName || source.account.name, reference, version, date: today, agency: 'HOA Insurance Agency' }), pdfKey, signatures: [], withdrawnSignerIds: [] };
   if (Buffer.byteLength(JSON.stringify(data)) > 190000) throw new Error('This proposal is too large for client signing. Split it into smaller reviewed packages.');
   const pdf = await createBusinessProposalPdf({ account: source.account, packageName: source.packageName!, requiredLines: source.requiredLines, quotes: source.quotes, alternatives, optionalQuotes, information:prepared.information, timezone:requestedTimezone, reference, preparedAt: now, design: designState.design });
   await writeProposalPdf(pdfKey, pdf.bytes);

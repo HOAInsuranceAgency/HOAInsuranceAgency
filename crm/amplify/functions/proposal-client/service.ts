@@ -1,3 +1,4 @@
+import {requestPolicyRemoval,clientProgram,declineProgram,requireBindRequests} from '../../../../shared/proposalProgram';
 import { isDeepStrictEqual } from 'node:util';
 import {applicationToSign,clientApplications,type ApplicationReview} from '../../../../shared/carrierApplication';
 import {signCarrierPdf} from './applicationPdf';
@@ -28,9 +29,9 @@ export async function proposalClientAction(input: Record<string, unknown>, reque
   const p = proposal.data, signer = p.snapshot.signers.find(s=>s.id===link.data.signerId), now = new Date().toISOString();
   if (!signer || p.withdrawnSignerIds.includes(signer.id)) throw new Error('This signing link was withdrawn. Contact your representative for paper records or an updated link.');
   const current = await currentProposal(proposal);
-  assertAcceptanceCurrent(p.snapshot,current.fingerprint,now);
+  assertAcceptanceCurrent(p.snapshot,current.fingerprint,now,['view','download','requestCode','verifyCode','withdrawConsent'].includes(String(input.action)));
   const view = (session?: Row<Session>): ClientProposalView => ({ reference:p.snapshot.reference,expiresAt:p.snapshot.expiresAt,maskedEmail:signer.email.replace(/^(.).*(@.*)$/,'$1***$2'),verified:!!session,
-    ...(session?{proposal:{id:p.snapshot.id,version:p.snapshot.version,accountName:p.accountName,packageName:p.packageName,packageId:p.optionId,...(p.information?.declines?.length?{declines:p.information.declines.map(({carrier,reason})=>({carrier,reason}))}:{}),...(p.applications?.length?clientApplications(p,signer.id):{}),recommendation:clientRecommendation(p.information?.recommendation),alternatives:p.alternatives,quotes:p.quotes,optionalQuotes:p.optionalQuotes,options:p.snapshot.options,requestedEffectiveAt:p.snapshot.requestedEffectiveAt,requestedTimezone:p.snapshot.requestedTimezone,wording:p.wording,signerName:signer.name,requiredSigners:p.snapshot.signers.filter(s=>s.required).length,signatures:p.signatures.filter(s=>s.signerId===signer.id).map(({id,intent,signedAt,decision})=>({id,intent,signedAt,decision})),choicesDiffer:signerChoicesDiffer(p.snapshot,p.signatures),...acceptanceReadiness(p.snapshot,p.signatures,current.fingerprint,now,'SIGNER')}}:{}) });
+    ...(session?{proposal:{...clientProgram(p),id:p.snapshot.id,version:p.snapshot.version,accountName:p.accountName,packageName:p.packageName,packageId:p.optionId,...(p.information?.declines?.length?{declines:p.information.declines.map(({carrier,reason})=>({carrier,reason}))}:{}),...(p.applications?.length?clientApplications(p,signer.id):{}),recommendation:clientRecommendation(p.information?.recommendation),alternatives:p.alternatives,quotes:p.quotes,optionalQuotes:p.optionalQuotes,options:p.snapshot.options,requestedEffectiveAt:p.snapshot.requestedEffectiveAt,requestedTimezone:p.snapshot.requestedTimezone,wording:p.wording,signerName:signer.name,requiredSigners:p.snapshot.signers.filter(s=>s.required).length,signatures:p.signatures.filter(s=>s.signerId===signer.id).map(({id,intent,signedAt,decision})=>({id,intent,signedAt,decision})),choicesDiffer:signerChoicesDiffer(p.snapshot,p.signatures),...acceptanceReadiness(p.snapshot,p.signatures,current.fingerprint,now,'SIGNER')}}:{}) });
   const action = input.action;
   if(action==='view' && !input.session)return {ok:true,...view()};
   const challengeKey = `proposal-challenge:${tokenHash}`;
@@ -59,6 +60,26 @@ export async function proposalClientAction(input: Record<string, unknown>, reque
   const session=await get<Session>(`proposal-session:${hash(opaque(input.session))}`);
   if(!session||session.data.tokenHash!==tokenHash||session.data.proposalId!==p.snapshot.id||session.data.signerId!==signer.id||Date.parse(now)>=Date.parse(session.data.expiresAt))throw new Error('Verify your email again to continue.');
   if(action==='view')return {ok:true,...view(session)};
+  if(action==='declineProgram'){
+    const programDecline=declineProgram(p,signer.id,input.quoteId,input.confirmEntireProposal,now,'EMAIL_CODE');
+    const updated={...p,snapshot:{...p.snapshot,programDecline}};
+    const accountId=p.snapshot.accountId;
+    const next=row('PROPOSAL_ACCEPTANCE',proposal.id,updated,{accountId,previous:proposal});
+    const event=row('PROPOSAL_DECLINED','proposal:'+p.snapshot.id+':declined',
+      {...programDecline,proposalId:p.snapshot.id,version:p.snapshot.version,verifiedAt:session.data.verifiedAt},{accountId});
+    await commit([put(next,proposal),put(event),check(session),...current.checks,absent('deleted-account:'+accountId)]);
+    p.snapshot=updated.snapshot;
+    return {ok:true,...view(session)};
+  }
+  if(action==='requestRemoval'){
+    const removalRequest=requestPolicyRemoval(p,signer.id,input.quoteIds,now);
+    const updated={...p,snapshot:{...p.snapshot,removalRequest}};
+    const next=row('PROPOSAL_ACCEPTANCE',proposal.id,updated,{accountId:p.snapshot.accountId,previous:proposal});
+    const event=row('PROPOSAL_REMOVAL_REQUEST','proposal:'+p.snapshot.id+':removal',{...removalRequest,proposalId:p.snapshot.id,version:p.snapshot.version,verifiedAt:session.data.verifiedAt},{accountId:p.snapshot.accountId});
+    await commit([put(next,proposal),put(event),check(session),...current.checks,absent(`deleted-account:${p.snapshot.accountId}`)]);
+    p.snapshot=updated.snapshot;
+    return {ok:true,...view(session)};
+  }
   if(action==='downloadApplication'||action==='reviewApplication'){
     const form=signerApplications(p,signer.id).find(f=>f.quoteId===input.quoteId);
     if(!form)throw new Error('This application is unavailable for the signed selection.');
@@ -103,6 +124,7 @@ export async function proposalClientAction(input: Record<string, unknown>, reque
   // Decisions have sorted elections. DynamoDB can return map keys in a different order, including within signatures.
   const existing=p.signatures.find(s=>s.signerId===signer.id&&s.intent===intent);
   if(existing){if(existing.method!=='EMAIL_CODE'||!isDeepStrictEqual(existing.decision,decision)||existing.name!==name||existing.title!==title||(existing.signature&&!isDeepStrictEqual(existing.signature,parseProposalSignature(input.signature,name))))throw new Error('This document is already signed. Contact your representative to review changes.');return {ok:true,...view(session),recordId:existing.id};}
+  if(intent==='ACKNOWLEDGMENT')requireBindRequests(p,input.requestedQuoteIds);
   if(normalizedSignatureName(name)!==normalizedSignatureName(signer.name))throw new Error('Use the designated signer’s full name. Contact your representative if the signer needs to change.');
   if(input.adoptSignature!==true)throw new Error('Confirm that you adopt this signature for the document you are signing.');
   const signature=parseProposalSignature(input.signature,name),id=randomUUID();

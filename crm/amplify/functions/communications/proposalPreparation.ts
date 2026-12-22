@@ -5,7 +5,8 @@ import { emptyCommercialPlan, packageAssessment } from '../../../../shared/quote
 import { agencyDay } from '../../../../shared/agencyTime';
 import { dataClient } from './data';
 import { readCompleteModels } from './completeReads';
-import { deliveryId, projectProposalQuote, type DeliverySource } from './businessDeliverySources';
+import { currentMarket } from '../../../../shared/proposalProgram';
+import { quoteSourceFields, deliveryId, projectProposalQuote, type DeliverySource } from './businessDeliverySources';
 import { materialQuote } from '../proposal-client/store';
 import type { Write } from './store';
 
@@ -38,14 +39,36 @@ export async function resolveProposalInformation(source: DeliverySource, prepara
   const accountId=source.account.id;
   const available=await readCompleteModels(nextToken=>client.models.Quote.list({
     filter:{accountId:{eq:accountId}},nextToken,limit:100,
-    selectionSet:['id','accountId','status','ipfsRegisteredPolicyId'] as const,
+    selectionSet:quoteSourceFields,
   }),'relations','Could not verify available proposal additions.');
   if(available.some(q=>q.accountId!==accountId)) throw new Error('Proposal information must belong to this account.');
-  requireProposalDecisions(preparation,available.filter(q=>!source.quotes.some(b=>b.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId),optionIds);
+  const candidatesForProgram=available.filter(q=>!source.quotes.some(b=>b.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId);
+  requireProposalDecisions(preparation,candidatesForProgram,optionIds);
+  const marketChecks: Write[]=[];
+  const markets=[];
+  if(preparation.program){
+    const seen=new Set(source.versions.filter(v=>v.model==='CARRIER').map(v=>v.id));
+    const excluded=new Set([...preparation.optionalQuoteIds,...preparation.omittedQuoteIds??[]]);
+    const today=agencyDay(new Date());
+    for(const q of candidatesForProgram){
+      if(excluded.has(q.id)||!currentMarket(q,today))continue;
+      const result=q.carrierId?await client.models.Carrier.get({id:q.carrierId}):undefined;
+      const carrier=result?.data;
+      if(!carrier||result?.errors?.length)throw new Error('Refresh Alternative Marketing and verify the carrier.');
+      markets.push(projectProposalQuote(q,carrier.name));
+      marketChecks.push({ConditionCheck:{TableName:process.env.QUOTE_TABLE!,Key:{id:q.id},ConditionExpression:'updatedAt = :at',ExpressionAttributeValues:{':at':q.updatedAt}}});
+      // The program loader owns all carrier checks for included policies.
+      if(!seen.has(carrier.id)&&!candidatesForProgram.some(c=>preparation.optionalQuoteIds.includes(c.id)&&c.carrierId===carrier.id)){
+        seen.add(carrier.id);
+        marketChecks.push({ConditionCheck:{TableName:process.env.CARRIER_TABLE!,Key:{id:carrier.id},ConditionExpression:'updatedAt = :at',ExpressionAttributeValues:{':at':carrier.updatedAt}}});
+      }
+    }
+  }
   const candidates = preparation.expiring.length ? await expiringCandidates(source.account.id) : [];
   const buildings = preparation.buildingSchedule?.length ? await buildingCandidates(source.account.id) : [];
-  const information = assembleProposalInformation(source.account, source.quotes[0], preparation, candidates, optionIds, buildings);
+  const information = assembleProposalInformation(source.account, source.quotes[0], preparation, candidates, optionIds, buildings, markets);
   const checks: Write[] = information.expiring.map(p => ({ ConditionCheck: { TableName: p.source === 'POLICY' ? process.env.POLICY_TABLE! : process.env.PRIOR_CARRIER_TABLE!, Key:{id:p.id}, ConditionExpression:'updatedAt = :at', ExpressionAttributeValues:{':at':p.updatedAt} } }));
+  checks.push(...marketChecks);
   checks.push(...(information.buildings ?? []).map(b => ({ConditionCheck:{TableName:process.env.BUILDING_TABLE!,Key:{id:b.id},ConditionExpression:'updatedAt = :at AND accountId = :account',ExpressionAttributeValues:{':at':b.updatedAt,':account':source.account.id}}})));
   checks.push(...await proposalSourceChecks(accountId,preparation,source.quotes.map(q=>q.id)));
   return { information, checks };

@@ -124,3 +124,38 @@ it('addresses each invitation to one signer, without forwarding another link or 
  await expect(sendProposalInvitation(second,'rep',false)).rejects.toThrow(/attachment/);
  expect(h.mail).toHaveBeenCalledTimes(2);
 });
+
+it('stops new paper packets and previously prepared returns on a version with a removal request',async()=>{
+  const p=h.rows.get('proposal:p').data;
+  p.snapshot.singleProgram=true;
+  p.information={program:{marketing:[],removableQuoteIds:[]}};
+  Object.assign(p.quotes[0],{carrierName:'Fictional',lines:['Property']});
+  await expect(action('preparePaperProposal',{...input,blankDecisions:true},'rep',false)).rejects.toThrow(/complete proposed program/);
+  const submitted=await prepared();
+  p.snapshot.removalRequest={signerId:'s',quoteIds:['crime'],labels:['Crime'],requestedAt:'2026-12-02T15:40:00Z'};
+  await expect(action('preparePaperProposal',input,'rep',false)).rejects.toThrow(/paused/);
+  await expect(action('verifyPaperProposal',submitted,'admin',true)).rejects.toThrow(/paused/);
+  expect(h.archive).not.toHaveBeenCalled();
+});
+
+it('requires the paper marks and archives a verified decline without creating a signed acceptance',async()=>{
+  const p=h.rows.get('proposal:p').data;
+  p.snapshot.singleProgram=true;
+  p.snapshot.options=[{id:'extra',quoteId:'extra',label:'Crime',quoted:true}];
+  p.information={program:{choiceMode:'BIND_OR_DECLINE',removableQuoteIds:['extra'],marketing:[]}};
+  Object.assign(p.quotes[0],{lines:['Property'],carrierName:'A'});
+  p.optionalQuotes=[{id:'extra',carrierName:'B',lines:['Crime'],premium:250}];
+  const v=await action('preparePaperProposal',{...input,decision:{...decision,elections:[{optionId:'extra',choice:'SELECT'}]}},'rep',false) as any;
+  vi.setSystemTime(new Date('2026-12-02T16:00:00Z'));
+  const verify={...input,packetId:v.packetId,documentId:'d',documentVersion:'v1',name:'Jordan Ellis',title:'President',signedAt:'2026-12-02T15:30:00Z',evidence:'Reviewed complete packet',exactVersionReviewed:true,signatureReviewed:true,authorityReviewed:true,decisionsReviewed:true};
+  await expect(action('verifyPaperProposal',verify,'admin',true)).rejects.toThrow(/Request to bind/);
+  const decline={...verify,signatureReviewed:false,declinedQuoteId:'extra',confirmEntireProposal:true};
+  await expect(action('verifyPaperProposal',decline,'admin',true)).rejects.toThrow(/directly with the designated signer/);
+  await expect(action('verifyPaperProposal',{...decline,declineReviewed:true,requestedQuoteIds:['extra']},'admin',true)).rejects.toThrow(/conflicting/);
+  await expect(action('verifyPaperProposal',{...decline,declineReviewed:true},'admin',true)).resolves.toEqual({declined:true});
+  const stored=h.rows.get('proposal:p').data;
+  expect(stored.snapshot.programDecline).toMatchObject({quoteId:'extra',method:'PAPER_VERIFIED'});
+  expect(stored.signatures).toEqual([]);
+  expect(h.rows.get('proposal:p:declined').data.archive).toBeTruthy();
+  await expect(action('preparePaperProposal',input,'rep',false)).rejects.toThrow(/declined/);
+});

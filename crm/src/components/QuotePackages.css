@@ -374,3 +374,7 @@
   .package-comparison-table table tr > th:first-child { width:96px; min-width:96px; max-width:96px }
   .package-comparison-table table thead th:not(:first-child) { scroll-snap-align:none start; min-width:calc(100cqi - 96px); max-width:calc(100cqi - 96px) }
 }
+
+.proposal-base-picker { display:flex; flex:1 1 380px; min-width:0; flex-wrap:wrap; gap:10px 18px; align-items:center }
+.proposal-base-picker .field { flex: 1 1 280px; min-width:0; max-width:440px; margin:0 }
+.proposal-base-picker p { flex:1 1 220px; max-width:46ch; margin:0 }

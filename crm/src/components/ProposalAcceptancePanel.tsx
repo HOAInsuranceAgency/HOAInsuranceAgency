@@ -1,3 +1,4 @@
+import {programHighlights} from '../../../shared/proposalRecommendation';
 import './ProposalPreviewButton.css';
 
 import {usePagedList} from '../lib/usePagedList';
@@ -59,7 +60,7 @@ import type { ProposalAcceptanceContext } from '../../../shared/proposalClient';
 
 
 
-export default function ProposalAcceptancePanel({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,carriers,disabled,openRequest=0,onOpenHandled,onPrepare,alternatives=[]}:{accountId:string;optionId:string;alternativeOptionIds?:string[];baseQuoteIds:string[];quotes:Quote[];carriers:Carrier[];disabled?:boolean;openRequest?:number;onOpenHandled?:()=>void;onPrepare?:()=>void;alternatives?:{id:string;name:string;quoteIds:string[]}[]}) {
+export default function ProposalAcceptancePanel({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,carriers,disabled,openRequest=0,onOpenHandled,onPrepare,onDismiss,alternatives=[]}:{onDismiss?:()=>void;accountId:string;optionId:string;alternativeOptionIds?:string[];baseQuoteIds:string[];quotes:Quote[];carriers:Carrier[];disabled?:boolean;openRequest?:number;onOpenHandled?:()=>void;onPrepare?:()=>void;alternatives?:{id:string;name:string;quoteIds:string[]}[]}) {
 
 
 
@@ -69,7 +70,7 @@ export default function ProposalAcceptancePanel({accountId,optionId,alternativeO
 
   useEffect(()=>{if(openRequest&&permissions.send){setOpen(true);onOpenHandled?.();}},[openRequest,permissions.send,onOpenHandled]);
 
-  return <><Button disabled={disabled||!permissions.send} onClick={()=>setOpen(true)}>Client review & signing</Button>{open&&<Modal title="Client review & signing" onClose={()=>setOpen(false)} className="proposal-preview-modal"><Editor accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} baseQuoteIds={baseQuoteIds} quotes={quotes} carriers={carriers} alternatives={alternatives} onPrepare={onPrepare?()=>{setOpen(false);onPrepare();}:undefined}/></Modal>}</>;
+  return <><Button disabled={disabled||!permissions.send} onClick={()=>setOpen(true)}>Client review & signing</Button>{open&&<Modal title="Client review & signing" onClose={()=>{setOpen(false);onDismiss?.();}} className="proposal-preview-modal"><Editor accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} baseQuoteIds={baseQuoteIds} quotes={quotes} carriers={carriers} alternatives={alternatives} onPrepare={onPrepare?()=>{setOpen(false);onDismiss?.();onPrepare();}:undefined}/></Modal>}</>;
 
 
 
@@ -104,7 +105,7 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
 
   const [attempted,setAttempted]=useState(false);
   const linkHeading=useRef<HTMLHeadingElement>(null);
-  const activeLinkSet = links.length && linksProposalId===current?.id && !current.revokedAt ? linksProposalId : '';
+  const activeLinkSet = links.length && linksProposalId===current?.id && !current.revokedAt && !current.programDecline ? linksProposalId : '';
   useEffect(()=>{
     if(!activeLinkSet)return;
     linkHeading.current?.scrollIntoView?.({block:'start'});
@@ -135,6 +136,10 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
     quotes.filter(q=>!baseQuoteIds.includes(q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId),
     alternatives.length?alternatives.map(a=>a.id):[optionId]):[];
   const missing:string[]=setupGaps.map(g=>g.message);
+  const removal=current?.removalRequest;
+  const decline=current?.programDecline;
+  if(alternativeOptionIds?.length===1&&!preparation?.program)missing.push('Review the single program and save the proposal first.');
+  if(removal?.quoteIds.some(id=>baseQuoteIds.includes(id)||preparation?.optionalQuoteIds.includes(id)))missing.push('Leave out the requested policies before issuing the replacement.');
   if(signers.length>1&&eForms.some(f=>!signers.some(s=>s.email.trim().toLowerCase()===applicationSigners[f.quoteId])))
     missing.push('Choose an application signer from the required signers.');
 
@@ -206,22 +211,34 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
 
 
 
-    {current&&<section className="card"><h3>{current.reference} · Version {current.version}</h3><p>{current.revokedAt?'Withdrawn':`Link expires ${new Date(current.expiresAt).toLocaleString()}`}</p><Table><thead><tr><th>Signer</th><th>Acknowledgment</th><th>Binding authorization</th></tr></thead><tbody>{current.signers.map(s=><tr key={s.id}><td>{s.name}<br/><small>{s.email}</small></td>{(['ACKNOWLEDGMENT','BINDING_AUTHORIZATION'] as const).map(intent=><td key={intent}>{current.signatures.find(r=>r.signerId===s.id&&r.intent===intent)?'Signed':'Awaiting signature'}</td>)}</tr>)}</tbody></Table>
-      {!current.revokedAt&&current.pendingApplications?.map((f,i)=><p key={i} className="small">Awaiting application signature · {f.label} · {current.signers.find(s=>s.id===f.signerId)?.name}</p>)}
+    {decline&&current&&<section className="proposal-change-alert" role="status">
+      <strong>Entire proposal declined · Signing closed</strong>
+      <p>{current.signers.find(s=>s.id===decline.signerId)?.name} · {new Date(decline.declinedAt).toLocaleString()} · {decline.method==='PAPER_VERIFIED'?'Verified paper return':'Verified online'}</p>
+      <p>{decline.label}. No binding request can proceed on this version.</p>
+    </section>}
+    {removal&&current&&<section className="proposal-change-alert" role="status">
+      <strong>Removal requested · Signing paused</strong>
+      <p>{current.signers.find(s=>s.id===removal.signerId)?.name} · {new Date(removal.requestedAt).toLocaleString()}</p>
+      <ul>{removal.labels.map((label,i)=><li key={i}>{label}</li>)}</ul>
+      <p>Leave out the requested policies, review the revised total and issue new links to all signers.</p>
+      {onPrepare&&<Button onClick={onPrepare}>Revise proposal</Button>}
+    </section>}
+    {current&&<section className="card"><h3>{current.reference} · Version {current.version}</h3><p>{decline?'Declined':current.revokedAt?'Withdrawn':`Link expires ${new Date(current.expiresAt).toLocaleString()}`}</p><Table><thead><tr><th>Signer</th><th>Acknowledgment</th><th>Binding authorization</th></tr></thead><tbody>{current.signers.map(s=><tr key={s.id}><td>{s.name}<br/><small>{s.email}</small></td>{(['ACKNOWLEDGMENT','BINDING_AUTHORIZATION'] as const).map(intent=><td key={intent}>{current.signatures.find(r=>r.signerId===s.id&&r.intent===intent)?'Signed':decline?'Closed':removal?'Paused':'Awaiting signature'}</td>)}</tr>)}</tbody></Table>
+      {!decline&&!current.revokedAt&&current.pendingApplications?.map((f,i)=><p key={i} className="small">Awaiting application signature · {f.label} · {current.signers.find(s=>s.id===f.signerId)?.name}</p>)}
       {current.applicationRecords?.map(f=><p key={f.id} className="small">Application signed · {f.label} · {current.signers.find(s=>s.id===f.signerId)?.name}</p>)}
-      {!current.revokedAt&&current.choicesDiffer&&<p className="alert" role="alert">Signer selections differ. Binding is on hold. Confirm the choices with the signers and ask an administrator to issue a new version.</p>}{!current.revokedAt&&!requiresAdmin&&<Button disabled={busy||resource.loading} onClick={()=>void revoke()}>Withdraw this version</Button>}</section>}
+      {!current.revokedAt&&current.choicesDiffer&&<p className="alert" role="alert">Signer selections differ. Binding is on hold. Confirm the choices with the signers and ask an administrator to issue a new version.</p>}{!decline&&!current.revokedAt&&!requiresAdmin&&<Button disabled={busy||resource.loading} onClick={()=>void revoke()}>Withdraw this version</Button>}</section>}
 
 
 
-    {links.length>0&&linksProposalId===current?.id&&!current.revokedAt&&Date.parse(current.expiresAt)>Date.now()&&<section className="card"><h3 ref={linkHeading} tabIndex={-1}>Private signer links</h3><p className="muted small">{previewInvitation?'Preview each private email and its paper acknowledgment PDF. No email leaves this browser.':'Send each signer their private link and a matching proposal PDF. Creating links alone sends nothing. Staff verify paper returns here.'}</p>{links.map(link=><div key={link.signerId} className="form-grid proposal-link-row"><label className="field">{link.name}<Input readOnly value={link.url}/></label><Button variant="primary" disabled={busy||invited.includes(link.signerId)||current.signatures.some(s=>s.signerId===link.signerId)||resource.loading||!!resource.error} onClick={()=>previewInvitation?previewInvitation({accountId,optionId,proposalId:current.id,signerId:link.signerId,url:link.url}):void invite(link)}>{current.signatures.some(s=>s.signerId===link.signerId)?'Already signed':previewInvitation?'Preview invitation':invited.includes(link.signerId)?'Invitation sent':'Send invitation with PDF'}</Button><span className="small muted">To: {current.signers.find(s=>s.id===link.signerId)?.email}</span><Button disabled={busy} onClick={()=>{void navigator.clipboard.writeText(link.url).then(()=>setCopied(link.signerId)).catch(()=>setError('Select and copy the link above.'));}}>{copied===link.signerId?'Copied':'Copy private link'}</Button></div>)}</section>}
+    {!decline&&!removal&&links.length>0&&linksProposalId===current?.id&&!current.revokedAt&&Date.parse(current.expiresAt)>Date.now()&&<section className="card"><h3 ref={linkHeading} tabIndex={-1}>Private signer links</h3><p className="muted small">{previewInvitation?'Preview each private email and its paper acknowledgment PDF. No email leaves this browser.':'Send each signer their private link and a matching proposal PDF. Creating links alone sends nothing. Staff verify paper returns here.'}</p>{links.map(link=><div key={link.signerId} className="form-grid proposal-link-row"><label className="field">{link.name}<Input readOnly value={link.url}/></label><Button variant="primary" disabled={busy||invited.includes(link.signerId)||current.signatures.some(s=>s.signerId===link.signerId)||resource.loading||!!resource.error} onClick={()=>previewInvitation?previewInvitation({accountId,optionId,proposalId:current.id,signerId:link.signerId,url:link.url}):void invite(link)}>{current.signatures.some(s=>s.signerId===link.signerId)?'Already signed':previewInvitation?'Preview invitation':invited.includes(link.signerId)?'Invitation sent':'Send invitation with PDF'}</Button><span className="small muted">To: {current.signers.find(s=>s.id===link.signerId)?.email}</span><Button disabled={busy} onClick={()=>{void navigator.clipboard.writeText(link.url).then(()=>setCopied(link.signerId)).catch(()=>setError('Select and copy the link above.'));}}>{copied===link.signerId?'Copied':'Copy private link'}</Button></div>)}</section>}
 
 
 
-    {current&&!current.revokedAt&&<PaperProposalPanel accountId={accountId} optionId={optionId} proposalId={current.id} onSaved={()=>{void resource.refetch();void history.refetch();}}/>}
+    {!decline&&!removal&&current&&!current.revokedAt&&<PaperProposalPanel accountId={accountId} optionId={optionId} proposalId={current.id} onSaved={()=>{void resource.refetch();void history.refetch();}}/>}
 
 
 
-    {!!history.data?.proposals.length&&<details><summary>Proposal versions & signed records</summary><p className="small muted">Retained originals stay available after signing links expire, including copies for clients.</p>{history.data?.proposals.map(p=><section key={p.id}><h4>{p.reference} · Version {p.version}{p.revokedAt?' · Withdrawn':''}</h4><Button variant="link" onClick={()=>void document(p.id)}>Original proposal</Button>{p.signatures.map(s=>s.id&&<Button key={s.id} variant="link" onClick={()=>void document(p.id,s.id)}>{p.signers.find(v=>v.id===s.signerId)?.name} · {s.intent==='ACKNOWLEDGMENT'?'Signed acknowledgment':'Binding authorization'}</Button>)}{p.applicationRecords?.map(r=><Button key={r.id} variant="link" onClick={()=>void document(p.id,r.id)}>Signed application · {r.label} · {p.signers.find(s=>s.id===r.signerId)?.name}</Button>)}</section>)}{download&&<p><a href={download.url} download={download.local?download.label+'.pdf':undefined} target="_blank" rel="noopener noreferrer">{download.label}</a><span className="small muted"> · {download.local?'Local copy for this browser tab':'Link available for two minutes'}</span></p>}</details>}
+    {!!history.data?.proposals.length&&<details><summary>Proposal versions & signed records</summary><p className="small muted">Retained originals stay available after signing links expire, including copies for clients.</p>{history.data?.proposals.map(p=><section key={p.id}><h4>{p.reference} · Version {p.version}{p.programDecline?' · Declined':p.revokedAt?' · Withdrawn':''}</h4><Button variant="link" onClick={()=>void document(p.id)}>Original proposal</Button>{p.signatures.map(s=>s.id&&<Button key={s.id} variant="link" onClick={()=>void document(p.id,s.id)}>{p.signers.find(v=>v.id===s.signerId)?.name} · {s.intent==='ACKNOWLEDGMENT'?'Signed acknowledgment':'Binding authorization'}</Button>)}{p.applicationRecords?.map(r=><Button key={r.id} variant="link" onClick={()=>void document(p.id,r.id)}>Signed application · {r.label} · {p.signers.find(s=>s.id===r.signerId)?.name}</Button>)}</section>)}{download&&<p><a href={download.url} download={download.local?download.label+'.pdf':undefined} target="_blank" rel="noopener noreferrer">{download.label}</a><span className="small muted"> · {download.local?'Local copy for this browser tab':'Link available for two minutes'}</span></p>}</details>}
 
 
 
@@ -229,7 +246,7 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
 
 
 
-    {!preparation&&!current?<section className="proposal-setup-card"><h3>Prepare your proposal first</h3><p>Choose the recommendation and additions, save your preparation, and review the branded PDF before setting up signers.</p>{onPrepare&&<Button variant="primary" onClick={onPrepare}>Prepare proposal & preview PDF</Button>}</section>:<div className="proposal-signing-layout"><div>
+    {(!preparation&&!current||alternativeOptionIds?.length===1&&!preparation?.program)?<section className="proposal-setup-card"><h3>Prepare your proposal first</h3><p>Confirm all included policies, save the program and review the branded PDF before setting up signers.</p>{onPrepare&&<Button variant="primary" onClick={onPrepare}>Prepare proposal & preview PDF</Button>}</section>:<div className="proposal-signing-layout"><div>
 
     {requiresAdmin?<p className="muted small">Signing has started. Only an administrator can withdraw or replace this version.</p>:<details open={!current}><summary>{current?'Create a replacement version':'Prepare client review'}</summary>
 
@@ -244,7 +261,7 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
         const q=quotes.find(q=>q.id===f.quoteId);
         return <div key={f.quoteId} className="carrier-source-row">
           <strong>Application · {carriers.find(c=>c.id===q?.carrierId)?.name} · {q?.lines?.join(', ')||'Selected policy'} · {q?.premium?.toLocaleString('en-US',{style:'currency',currency:'USD'})}</strong>
-          {signers.length===1?<span className="small">Separate e-signature by {signers[0].name||'the designated signer'} if selected</span>:
+          {signers.length===1?<span className="small">Separate e-signature by {signers[0].name||'the designated signer'}{!preparation?.program&&' if selected'}</span>:
             <label className="field">Application signer<Select required value={applicationSigners[f.quoteId]??''} onChange={e=>{setApplicationSigners({...applicationSigners,[f.quoteId]:e.target.value});setReviewed(false);}}>
               <option value="">Choose one required signer…</option>{signers.filter(s=>s.email.trim()).map(s=><option key={s.email} value={s.email.trim().toLowerCase()}>{s.name} · {s.email}</option>)}
             </Select></label>}
@@ -263,11 +280,11 @@ function Editor({accountId,optionId,alternativeOptionIds,baseQuoteIds,quotes,car
 
 
 
-      <label className="proposal-section-choice"><Input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the proposal, optional quote terms, signer authority basis, and requested effective time.</label><Button variant="primary" disabled={busy||!resource.data.acceptance.timezone} onClick={()=>void publish()}>{busy?'Preparing…':current?'Create replacement & revoke old links':'Create private signing links'}</Button><div className="proposal-signing-checklist" role="status">{missing.length?<><strong>{missing.length} required {missing.length===1?'item':'items'} remaining</strong><ul>{missing.map(item=><li key={item}>{item}</li>)}</ul></>:<p>Ready to create private links. No email is sent until you choose Send invitation with PDF.</p>}</div></fieldset>
+      <label className="proposal-section-choice"><Input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the proposal, included policies, signer authority and requested effective time.</label><Button variant="primary" disabled={busy||!resource.data.acceptance.timezone} onClick={()=>void publish()}>{busy?'Preparing…':current?'Create replacement & revoke old links':'Create private signing links'}</Button><div className="proposal-signing-checklist" role="status">{missing.length?<><strong>{missing.length} required {missing.length===1?'item':'items'} remaining</strong><ul>{missing.map(item=><li key={item}>{item}</li>)}</ul></>:<p>Ready to create private links. No email is sent until you choose Send invitation with PDF.</p>}</div></fieldset>
 
 
 
-    </details>}</div><aside className="proposal-signing-summary"><h3>{setupGaps.length?'Finish proposal setup':'Proposal ready for client review'}</h3>{setupGaps.map(g=><p className="small error-text" key={g.section}>{g.message}</p>)}<p className="small">Saved design {resource.data.design.version} · Template {resource.data.design.templateVersion}</p>{resource.data.design.contact&&<p className="small"><strong>Reply contact</strong><br/>{resource.data.design.contact.name}<br/>{resource.data.design.contact.email}</p>}<p className="small muted">Links lock this version. Clients choose coverage and sign the acknowledgment and binding authorization separately.</p>{preparation&&<><h4>{recommendedOption?.name??'Recommended policies'}</h4>{preparation.recommendation&&<strong>{recommendedCost} including recorded fees</strong>}<ul>{recommendedQuotes.map(q=><li key={q.id}>{carriers.find(c=>c.id===q.carrierId)?.name} · {q.lines?.join(', ')}</li>)}</ul>{preparation.recommendation&&<p className="small">{preparation.recommendation.rationale}</p>}<h4>Offered additions</h4><ul>{quotes.filter(q=>preparation.optionalQuoteIds.includes(q.id)).map(q=><li key={q.id}>{q.lines?.join(', ')} · {q.premium==null?'Cost not recorded':(clientChargeTotals([q]).clientTotalCents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})}{preparation.recommendation?.optionalQuoteIds.includes(q.id)?' · Recommended':''}</li>)}</ul><p>{preparation.optionalQuoteIds.length} quoted additions · {preparation.coverageRequests.length} coverage review questions</p>{onPrepare&&<Button variant="secondary" onClick={onPrepare}>Return to proposal setup</Button>}</>}</aside></div>}</>}{error&&<p role="alert">{error}</p>}</div>;
+    </details>}</div><aside className="proposal-signing-summary"><h3>{setupGaps.length?'Finish proposal setup':'Proposal ready for client review'}</h3>{setupGaps.map(g=><p className="small error-text" key={g.section}>{g.message}</p>)}<p className="small">Saved design {resource.data.design.version} · Template {resource.data.design.templateVersion}</p>{resource.data.design.contact&&<p className="small"><strong>Reply contact</strong><br/>{resource.data.design.contact.name}<br/>{resource.data.design.contact.email}</p>}<p className="small muted">Links lock this version. Clients sign the acknowledgment and binding authorization separately.</p>{preparation&&<><h4>{preparation.program?'Included coverage':recommendedOption?.name??'Recommended policies'}</h4>{preparation.recommendation&&<strong>{recommendedCost} including recorded fees</strong>}<ul>{recommendedQuotes.map(q=><li key={q.id}>{carriers.find(c=>c.id===q.carrierId)?.name} · {q.lines?.join(', ')}</li>)}</ul>{preparation.recommendation&&(preparation.program?<ul>{programHighlights(preparation.recommendation.rationale).map((point,i)=><li key={i}>{point}</li>)}</ul>:<p className="small">{preparation.recommendation.rationale}</p>)}{preparation.program?<p>All lines are included. {preparation.program.removableQuoteIds.length>0&&'A decline on any marked line closes the entire proposal.'}</p>:<><h4>Offered additions</h4><ul>{quotes.filter(q=>preparation.optionalQuoteIds.includes(q.id)).map(q=><li key={q.id}>{q.lines?.join(', ')} · {q.premium==null?'Cost not recorded':(clientChargeTotals([q]).clientTotalCents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})}{preparation.recommendation?.optionalQuoteIds.includes(q.id)?' · Recommended':''}</li>)}</ul><p>{preparation.optionalQuoteIds.length} quoted additions · {preparation.coverageRequests.length} coverage review questions</p></>}{onPrepare&&<Button variant="secondary" onClick={onPrepare}>Return to proposal setup</Button>}</>}</aside></div>}</>}{error&&<p role="alert">{error}</p>}</div>;
 
 
 

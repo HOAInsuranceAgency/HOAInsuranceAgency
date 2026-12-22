@@ -1,3 +1,5 @@
+import {draftProposalRecommendation} from '../../../shared/proposalRecommendation';
+import {programSummary} from '../../../shared/proposalProgram';
 import './ProposalPreviewButton.css';
 
 import {parseProposalPreparation,proposalDecisionGaps} from '../../../shared/proposalPreparation';
@@ -71,7 +73,7 @@ import { useLiveUpdateBlock } from '../lib/useLiveUpdates';
 
 
 
-export default function ProposalPreviewButton({accountId,optionId,alternativeOptionIds,disabled,onContinue,openRequest=0,onOpenHandled}: {accountId:string;optionId:string;alternativeOptionIds?:string[];disabled?:boolean;onContinue?:()=>void;openRequest?:number;onOpenHandled?:()=>void}) {
+export default function ProposalPreviewButton({accountId,optionId,alternativeOptionIds,removal,disabled,onContinue,openRequest=0,onOpenHandled}: {accountId:string;optionId:string;alternativeOptionIds?:string[];removal?:import('../../../shared/proposalProgram').RemovalRequest;disabled?:boolean;onContinue?:()=>void;openRequest?:number;onOpenHandled?:()=>void}) {
 
 
 
@@ -81,7 +83,7 @@ export default function ProposalPreviewButton({accountId,optionId,alternativeOpt
 
 
 
-  return <><Button variant="primary" disabled={disabled} onClick={()=>setOpen(true)}>Customize & preview PDF</Button>{open && <ProposalEditor accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} onClose={()=>setOpen(false)} onContinue={onContinue?()=>{setOpen(false);onContinue();}:undefined}/>}</>;
+  return <><Button variant="primary" disabled={disabled} onClick={()=>setOpen(true)}>Customize & preview PDF</Button>{open && <ProposalEditor removal={removal} accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} onClose={()=>setOpen(false)} onContinue={onContinue?()=>{setOpen(false);onContinue();}:undefined}/>}</>;
 
 
 
@@ -89,7 +91,7 @@ export default function ProposalPreviewButton({accountId,optionId,alternativeOpt
 
 
 
-function ProposalEditor({accountId,optionId,alternativeOptionIds,onClose,onContinue}: {accountId:string;optionId:string;alternativeOptionIds?:string[];onClose:()=>void;onContinue?:()=>void}) {
+function ProposalEditor({accountId,optionId,alternativeOptionIds,removal,onClose,onContinue}: {accountId:string;optionId:string;alternativeOptionIds?:string[];removal?:import('../../../shared/proposalProgram').RemovalRequest;onClose:()=>void;onContinue?:()=>void}) {
 
 
 
@@ -99,7 +101,7 @@ function ProposalEditor({accountId,optionId,alternativeOptionIds,onClose,onConti
 
   const closeHandler=useRef(onClose);
 
-  return <Modal title="Prepare proposal & preview" onClose={()=>closeHandler.current()} className="proposal-preview-modal">{resource.error && <p role="alert">{resource.error} <Button onClick={()=>void resource.refetch()}>Retry</Button></p>}{resource.data?<ProposalEditorContent key={resource.data.design.version} accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} initial={resource.data.design} closeHandler={closeHandler} onClose={onClose} onContinue={onContinue}/>:<p>Loading proposal…</p>}</Modal>;
+  return <Modal title="Prepare proposal & preview" onClose={()=>closeHandler.current()} className="proposal-preview-modal">{resource.error && <p role="alert">{resource.error} <Button onClick={()=>void resource.refetch()}>Retry</Button></p>}{resource.data?<ProposalEditorContent removal={removal} key={resource.data.design.version} accountId={accountId} optionId={optionId} alternativeOptionIds={alternativeOptionIds} initial={resource.data.design} closeHandler={closeHandler} onClose={onClose} onContinue={onContinue}/>:<p>Loading proposal…</p>}</Modal>;
 
 
 
@@ -107,7 +109,7 @@ function ProposalEditor({accountId,optionId,alternativeOptionIds,onClose,onConti
 
 
 
-function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,closeHandler,onClose,onContinue}: {accountId:string;optionId:string;alternativeOptionIds?:string[];initial:ProposalDesign;closeHandler:React.MutableRefObject<()=>void>;onClose:()=>void;onContinue?:()=>void}) {
+function ProposalEditorContent({accountId,optionId,alternativeOptionIds,removal,initial,closeHandler,onClose,onContinue}: {accountId:string;optionId:string;alternativeOptionIds?:string[];removal?:import('../../../shared/proposalProgram').RemovalRequest;initial:ProposalDesign;closeHandler:React.MutableRefObject<()=>void>;onClose:()=>void;onContinue?:()=>void}) {
 
 
 
@@ -133,6 +135,37 @@ function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,
 
 
 
+  // Only migrate a working draft. Previously published proposal versions remain immutable.
+  const single=alternativeOptionIds?.length===1;
+  const initialized=useRef(false);
+  useEffect(()=>{
+    const data=form.data?.formData, base=data?.alternatives[0];
+    if(!single||!data||!base||initialized.current)return;
+    initialized.current=true;
+    const previous=draft.preparation;
+    // Refresh only the old untouched automatic paragraph. A rep's edits are never replaced.
+    const old=previous.recommendation;
+    if(previous.program && (!old || old.rationale!==old.draftText || !old.rationale.startsWith('We recommend ')))return;
+    const policies=base.policies.map(p=>p.quote);
+    const extras=previous.recommendation?.optionId===base.id
+      ? previous.recommendation.optionalQuoteIds.filter(id=>data.optionalCandidates.some(c=>c.id===id))
+      : [];
+    let rationale='';
+    try{
+      rationale=draftProposalRecommendation({optionId:base.id,optionalQuoteIds:extras,rationale:''},[{id:base.id,name:base.name,quoteIds:policies.map(q=>q.id)}],policies,data.optionalCandidates.flatMap(q=>q.quote?[q.quote]:[]),true);
+    }catch{ /* The rep can supply wording when quoted details are incomplete. */ }
+    const customized=previous.recommendation?.optionId===base.id&&previous.recommendation.rationale!==previous.recommendation.draftText?previous.recommendation.rationale:undefined;
+    if(previous.program && old){
+      if(rationale)setDraft({...draft,preparation:{...previous,recommendation:{...old,rationale,draftText:rationale,reviewKey:undefined}}});
+      return;
+    }
+    const next={...draft,preparation:{...previous,program:{removableQuoteIds:[]},optionalQuoteIds:extras,coverageRequests:[],comparisonOnly:undefined,
+      recommendation:{optionId:base.id,optionalQuoteIds:extras,rationale:customized||rationale,draftText:rationale},
+      expiring:previous.expiring.filter(e=>e.optionIds.includes(base.id)).map(e=>({...e,optionIds:[base.id]})),
+      applications:previous.applications?.filter(a=>[...policies.map(q=>q.id),...extras].includes(a.quoteId))}};
+    setDraft(next);
+    savedDraft.current=JSON.stringify(next);
+  },[form.data,single,draft]);
   const dirty=!!design.contentTemplateUnavailable||JSON.stringify(draft)!==JSON.stringify(design.customization);
 
 
@@ -211,7 +244,7 @@ function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,
 
         const data=form.data.formData;
 
-        try {await assertRecommendationReviewed(draft.preparation.recommendation,data.alternatives.map(a=>({id:a.id,name:a.name,quoteIds:a.policies.map(p=>p.quote.id)})),data.alternatives.flatMap(a=>a.policies.map(p=>p.quote)),data.optionalCandidates.flatMap(q=>q.quote?[q.quote]:[]));}
+        try {await assertRecommendationReviewed(draft.preparation.recommendation,data.alternatives.map(a=>({id:a.id,name:a.name,quoteIds:a.policies.map(p=>p.quote.id)})),data.alternatives.flatMap(a=>a.policies.map(p=>p.quote)),data.optionalCandidates.flatMap(q=>q.quote?[q.quote]:[]),programSummary(draft.preparation,data.optionalCandidates.flatMap(q=>q.quote&&q.currentMarket!==false?[q.quote]:[])));}
 
         catch(e){focusPreparationSection('proposal-confirmation');throw e;}
 
@@ -252,11 +285,11 @@ function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,
 
 
   const sections=[
-        ['proposal-recommendation','Recommendation'],
-        ['proposal-additions','Additions (' + draft.preparation.optionalQuoteIds.length + ')'],
+        ['proposal-recommendation',single?'Program summary':'Recommendation'],
+        ['proposal-additions',single?'Policies & other quotes':'Additions (' + draft.preparation.optionalQuoteIds.length + ')'],
         ['proposal-mailing','Address & carrier files'],
         ['proposal-expiring','Prior premium'],
-        ['proposal-questions','Questions (' + draft.preparation.coverageRequests.length + ')'],
+        ...(!single?[['proposal-questions','Questions (' + draft.preparation.coverageRequests.length + ')']]:[]),
         ['proposal-message','Message & contact'],
         ...(draft.preparation.recommendation ? [['proposal-confirmation','Confirm review']] : [])
       ];
@@ -270,7 +303,7 @@ function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,
 
     <div className="proposal-composer-heading">
 
-      <div><span className="proposal-composer-eyebrow">{showingPreview?'STEP 2 · REVIEW DOCUMENT':'STEP 1 · PREPARE PROPOSAL'}</span><h2 ref={previewHeading} tabIndex={-1}>{showingPreview?'Review your proposal':'Choose what the client will see'}</h2></div>
+      <div><span className="proposal-composer-eyebrow">{showingPreview?'STEP 2 · REVIEW DOCUMENT':'STEP 1 · PREPARE PROPOSAL'}</span><h2 ref={previewHeading} tabIndex={-1}>{showingPreview?'Review your proposal':single?'Review the proposed program':'Choose what the client will see'}</h2></div>
 
       <div className="proposal-composer-contact"><span>Proposal contact</span><strong>{displayedContact.name}</strong><span>{displayedContact.email}</span><span>{displayedContact.phone}</span></div>
 
@@ -291,7 +324,7 @@ function ProposalEditorContent({accountId,optionId,alternativeOptionIds,initial,
 
           {form.error&&<p role="alert">{form.error} <Button onClick={()=>void form.refetch()}>Reload proposal information</Button></p>}
 
-          {form.data?<ProposalPreparationFields workspace reload={()=>void form.refetch()} showRequired={showRequired} data={form.data.formData} value={draft.preparation} onChange={preparation=>{setError('');setNotice('');setDraft({...draft,preparation});setPdf(null);}}/>:<p className="small muted">Loading proposal information…</p>}
+          {form.data?<ProposalPreparationFields removal={removal} workspace reload={()=>void form.refetch()} showRequired={showRequired} data={form.data.formData} value={draft.preparation} onChange={preparation=>{setError('');setNotice('');setDraft({...draft,preparation});setPdf(null);}}/>:<p className="small muted">Loading proposal information…</p>}
 
           <div className="proposal-customization-grid" id="proposal-message" tabIndex={-1}>
 

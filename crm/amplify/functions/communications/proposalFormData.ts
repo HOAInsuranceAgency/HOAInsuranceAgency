@@ -1,3 +1,5 @@
+import {currentMarket} from '../../../../shared/proposalProgram';
+import {agencyDay} from '../../../../shared/agencyTime';
 import {proposalSources} from './proposalSources';
 import { assembleProposalInformation, expiringPremiumCents } from '../../../../shared/proposalPreparation';
 import { expiringCandidates, buildingCandidates } from './proposalPreparation';
@@ -23,7 +25,7 @@ export async function proposalFormData(input: Record<string, unknown>): Promise<
   for(const q of quotes.filter(q=>!source.quotes.some(base=>base.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId)){
     const carrier=q.carrierId?await client.models.Carrier.get({id:q.carrierId}):undefined;
     if(!carrier?.data||carrier.errors?.length)throw new Error('Could not verify an optional carrier.');
-    optionalCandidates.push({quote:projectProposalQuote(q,carrier.data.name),id:q.id,carrierName:carrier.data.name,lines:(q.lines??[]).filter((s):s is string=>!!s),premium:q.premium??null,effectiveDate:q.effectiveDate??null,expirationDate:q.expirationDate??null});
+    optionalCandidates.push({currentMarket:currentMarket(q,agencyDay(new Date())),quote:projectProposalQuote(q,carrier.data.name),id:q.id,carrierName:carrier.data.name,lines:(q.lines??[]).filter((s):s is string=>!!s),premium:q.premium??null,effectiveDate:q.effectiveDate??null,expirationDate:q.expirationDate??null});
   }
   const preparation=design.customization?.preparation;
   const account = source.account;

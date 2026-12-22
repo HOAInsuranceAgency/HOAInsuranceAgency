@@ -1,3 +1,4 @@
+import {programSummary} from './proposalProgram';
 import {applicationLayout} from './carrierApplication';
 import { selectProposalBuildings, type ProposalBuilding } from "./proposalBuildings";
 
@@ -18,6 +19,7 @@ export interface ProposalAddress { address: string; city: string; state: string;
 /** Staff advice only. Never a client election or binding authorization. */
 export interface ProposalRecommendation { optionId: string; optionalQuoteIds: string[]; rationale: string; draftText?: string; reviewKey?: string }
 export interface ProposalPreparation {
+  program?: import('./proposalProgram').ProgramRules;
   /** Staff choices only. An omitted quote is never a client declination. */
   omittedQuoteIds?: string[];
   comparisonOnly?: boolean;
@@ -36,6 +38,7 @@ export interface ExpiringCandidate {
   effectiveDate: string | null; expirationDate: string | null;
 }
 export interface ProposalInformationSnapshot {
+  program?: import('./proposalProgram').ProgramSummary;
   declines?: {carrier:string;reason:string}[];
   applicationQuoteIds?: string[];
   electronicApplicationIds?:string[];
@@ -103,6 +106,8 @@ export function parseProposalPreparation(value: unknown): ProposalPreparation {
   });
   if (new Set(buildingSchedule.map(b=>b.id)).size !== buildingSchedule.length) throw new Error('Select each building only once.');
   const optionalQuoteIds = ids(v.optionalQuoteIds, 12);
+  const program=v.program===undefined?undefined:{removableQuoteIds:ids(v.program?.removableQuoteIds,12)};
+  if(program && (v.comparisonOnly || coverageRequests.length || program.removableQuoteIds.some(id=>!optionalQuoteIds.includes(id)))) throw new Error('Mark only included additional policies as removable. Remove legacy coverage questions.');
   const omittedQuoteIds = v.omittedQuoteIds === undefined ? undefined : ids(v.omittedQuoteIds, 500);
   if(omittedQuoteIds?.some(id=>optionalQuoteIds.includes(id))) throw new Error('Choose one proposal use per additional quote.');
   if(v.comparisonOnly!==undefined && typeof v.comparisonOnly!=='boolean' || v.comparisonOnly && v.recommendation) throw new Error('Review the recommendation choice.');
@@ -116,6 +121,8 @@ export function parseProposalPreparation(value: unknown): ProposalPreparation {
     if (!recommendation.rationale) throw new Error('Explain the recommendation for the client.');
     if (recommendation.optionalQuoteIds.some(id => !optionalQuoteIds.includes(id))) throw new Error('Recommended additions must be included in the proposal.');
   }
+  if(program && recommendation && (recommendation.optionalQuoteIds.length!==optionalQuoteIds.length))
+    throw new Error('Include every proposed policy in the recommendation and total.');
   if((v.declines!==undefined&&!Array.isArray(v.declines))||(v.applications!==undefined&&!Array.isArray(v.applications)))throw new Error('Review the proposal documents.');
   const documentVersion=(d:{documentId:string;updatedAt:string})=>{
     if(!d||typeof d.updatedAt!=='string'||!Number.isFinite(Date.parse(d.updatedAt)))throw new Error('Choose a current carrier document.');
@@ -129,7 +136,7 @@ export function parseProposalPreparation(value: unknown): ProposalPreparation {
   const applications=(v.applications??[]).map(d=>({...documentVersion(d),quoteId:identifier(d.quoteId),...(d.layout!==undefined?{layout:applicationLayout(d.layout)}:{})}));
   ids([...declines,...applications].map(d=>d.documentId),16);
   ids(applications.map(d=>d.quoteId),12);
-  return { ...(declines.length?{declines}:{}),...(applications.length?{applications}:{}),...(omittedQuoteIds ? {omittedQuoteIds} : {}), ...(v.comparisonOnly?{comparisonOnly:true}:{}), ...(recommendation ? {recommendation} : {}), ...(v.buildingSchedule !== undefined ? {buildingSchedule} : {}), mailing, expiring, coverageRequests, optionalQuoteIds };
+  return { ...(program?{program}:{}), ...(declines.length?{declines}:{}),...(applications.length?{applications}:{}),...(omittedQuoteIds ? {omittedQuoteIds} : {}), ...(v.comparisonOnly?{comparisonOnly:true}:{}), ...(recommendation ? {recommendation} : {}), ...(v.buildingSchedule !== undefined ? {buildingSchedule} : {}), mailing, expiring, coverageRequests, optionalQuoteIds };
 
 }
 export function preparationRequests(preparation?: ProposalPreparation) {
@@ -138,9 +145,10 @@ export function preparationRequests(preparation?: ProposalPreparation) {
 export function proposalRequestOptions(preparation?: ProposalPreparation) {
   return preparationRequests(preparation).map(r => ({ id: r.id, label:r.label, details:r.details, quoted: false }));
 }
-export function assembleProposalInformation(account: { name: string; legalName?: string | null; address?: string | null; city?: string | null; state?: string | null; zip?: string | null }, term: { effectiveDate: string; expirationDate: string }, preparation: ProposalPreparation, candidates: ExpiringCandidate[], optionIds: string[], buildings: ProposalBuilding[] = []): ProposalInformationSnapshot {
+export function assembleProposalInformation(account: { name: string; legalName?: string | null; address?: string | null; city?: string | null; state?: string | null; zip?: string | null }, term: { effectiveDate: string; expirationDate: string }, preparation: ProposalPreparation, candidates: ExpiringCandidate[], optionIds: string[], buildings: ProposalBuilding[] = [], markets: import('./frontBusinessDelivery').PublicProposalQuote[] = []): ProposalInformationSnapshot {
   const p = parseProposalPreparation(preparation);
   if (p.recommendation && !optionIds.includes(p.recommendation.optionId)) throw new Error('The recommended option is outside this proposal. Review the recommendation.');
+  if(p.program && (optionIds.length!==1||!p.recommendation))throw new Error('Choose one program and review the recommendation.');
   const propertyAddress = { address: account.address ?? '', city: account.city ?? '', state: account.state ?? '', zip: account.zip ?? '' };
   const expiring = p.expiring.map(e => {
     const source = candidates.find(c => c.id === e.id && c.source === e.source);
@@ -148,7 +156,7 @@ export function assembleProposalInformation(account: { name: string; legalName?:
     if (e.optionIds.some(id => !optionIds.includes(id))) throw new Error('An expiring-policy comparison refers to an option outside this proposal.');
     return { ...source, annualPremium: e.annualPremium, optionIds: [...e.optionIds], scope: e.scope };
   });
-  return { ...(p.declines?.length?{declines:p.declines.map(({carrier,reason})=>({carrier,reason}))}:{}),...(p.applications?.length?{applicationQuoteIds:p.applications.map(d=>d.quoteId),electronicApplicationIds:p.applications.filter(d=>d.layout).map(d=>d.quoteId)}:{}),...(p.recommendation ? {recommendation:p.recommendation} : {}), ...(p.buildingSchedule?.length ? {buildings:selectProposalBuildings(p.buildingSchedule,buildings)} : {}), firstNamedInsured: account.legalName?.trim() || account.name, propertyAddress, mailingAddress: p.mailing.mode === 'OTHER'||p.mailing.mode==='MANAGER' ? p.mailing.address! : p.mailing.mode === 'PROPERTY' ? { ...propertyAddress } : null, effectiveDate:term.effectiveDate, expirationDate:term.expirationDate, expiring, coverageRequests: preparationRequests(p) };
+  return { ...(p.program?{program:programSummary(p,markets)}:{}), ...(p.declines?.length?{declines:p.declines.map(({carrier,reason})=>({carrier,reason}))}:{}),...(p.applications?.length?{applicationQuoteIds:p.applications.map(d=>d.quoteId),electronicApplicationIds:p.applications.filter(d=>d.layout).map(d=>d.quoteId)}:{}),...(p.recommendation ? {recommendation:p.recommendation} : {}), ...(p.buildingSchedule?.length ? {buildings:selectProposalBuildings(p.buildingSchedule,buildings)} : {}), firstNamedInsured: account.legalName?.trim() || account.name, propertyAddress, mailingAddress: p.mailing.mode === 'OTHER'||p.mailing.mode==='MANAGER' ? p.mailing.address! : p.mailing.mode === 'PROPERTY' ? { ...propertyAddress } : null, effectiveDate:term.effectiveDate, expirationDate:term.expirationDate, expiring, coverageRequests: preparationRequests(p) };
 }
 /** Only explicitly matched policies participate. Missing comparison data is never zero. */
 export function expiringPremiumCents(information: ProposalInformationSnapshot, optionId: string): number | null {
@@ -162,11 +170,14 @@ export function expiringPremiumCents(information: ProposalInformationSnapshot, o
 /** Drafts may be incomplete. Recheck current quotes at preview and before issuing new links. */
 export function proposalDecisionGaps(p:ProposalPreparation, candidates:readonly {id:string}[], optionIds:readonly string[]) {
   const gaps:{section:string;message:string}[]=[];
-  if(optionIds.length && !p.comparisonOnly && !optionIds.includes(p.recommendation?.optionId??''))
+  if(p.program && (optionIds.length!==1||!p.recommendation||p.recommendation.optionId!==optionIds[0]))
+    gaps.push({section:'proposal-recommendation',message:'Choose one program and confirm the recommendation.'});
+  if(!p.program && optionIds.length && !p.comparisonOnly && !optionIds.includes(p.recommendation?.optionId??''))
     gaps.push({section:'proposal-recommendation',message:'Choose a recommended option or select comparison only.'});
   const reviewed = new Set([...p.optionalQuoteIds,...(p.omittedQuoteIds??[])]);
   const count=candidates.filter(q=>!reviewed.has(q.id)).length;
-  if(count)gaps.push({section:'proposal-additions', message:`Choose a proposal use for ${count} remaining ${count===1?'addition':'additions'}, including any you want to leave out.`});
+  if(p.program && p.optionalQuoteIds.some(id=>!candidates.some(q=>q.id===id)))gaps.push({section:'proposal-additions',message:'An included policy is no longer available. Review the program.'});
+  if(!p.program&&count)gaps.push({section:'proposal-additions', message:`Choose a proposal use for ${count} remaining ${count===1?'addition':'additions'}, including any you want to leave out.`});
   if(p.mailing.mode==='UNCONFIRMED')
     gaps.push({section:'proposal-mailing',message:'Confirm the mailing address or enter a different one.'});
   return gaps;

@@ -26,11 +26,14 @@ export function proposalInvitationContent(p: PublishedProposal, signerId: string
   if(link.protocol !== 'https:' && !(link.protocol==='http:' && ['127.0.0.1','localhost'].includes(link.hostname))) throw new Error('Use the secure proposal link.');
   const subject = `Your insurance proposal for ${p.accountName}`;
   const greeting = `Hi ${signer.name},`;
-  const intro = `We’ve put together the coverage options for ${p.accountName}. The attached PDF is yours to keep.`;
-  const online = `Use the code we’ll email you to compare your options, choose coverage and sign online. Please keep your link private.`+
-    (p.applications?.some(f=>f.electronic?.signerId===signerId)?' If your selection requires a carrier application, you’ll review and sign that form separately in the same session.':'');
-  const paper = `Prefer paper? Print the attachment. ${(p.alternatives?.length??0)>1?'Choose one base option. ':''}Mark one checkbox per optional coverage and answer each review item. Sign and return all pages to us. You only need to sign the acknowledgment once.`;
-  const note = 'Acknowledgment records your choices. A separate signature authorizes us to request binding. Coverage requires carrier confirmation.';
+  const single=p.snapshot.singleProgram;
+  const intro = single?`We’ve prepared one insurance program for ${p.accountName}. The attached PDF includes the full program and total cost.`:`We’ve put together the coverage options for ${p.accountName}. The attached PDF is yours to keep.`;
+  const marked=p.information?.program?.choiceMode==='BIND_OR_DECLINE';
+  const instructions=p.information?.program?.removableQuoteIds.length?' For each marked line, choose Request to bind or Decline. A decline closes the entire proposal for all signers.':'';
+  const online = (marked?'Use your private link and email code to review the program.'+instructions+' Please keep your link private.':single?`Use your private link and email code to review the program and sign. If a policy is marked removable, you can request a revised proposal before signing. Please keep your link private.`:`Use the code we’ll email you to compare your options, choose coverage and sign online. Please keep your link private.`)+
+    (p.applications?.some(f=>f.electronic?.signerId===signerId)?' You’ll review and sign any required carrier application separately in the same session.':'');
+  const paper = marked?'Prefer paper? Print the attachment. '+(instructions?'Complete the marked lines on the premium table. If you decline, leave the signature blank and print your name, title, date and time. Otherwise, sign the acknowledgment.':'Sign the acknowledgment.')+' Return all pages to your representative.':single?'Prefer paper? Print the attached proposal, sign the acknowledgment and return all pages. For changes, contact your representative before signing. A revised proposal requires new signatures.':`Prefer paper? Print the attachment. ${(p.alternatives?.length??0)>1?'Choose one base option. ':''}Mark one checkbox per optional coverage and answer each review item. Sign and return all pages to us. You only need to sign the acknowledgment once.`;
+  const note = single?'Acknowledgment confirms you reviewed the complete program. A separate signature authorizes us to request binding. Coverage requires carrier confirmation.':'Acknowledgment records your choices. A separate signature authorizes us to request binding. Coverage requires carrier confirmation.';
   const footer = `Private link expires ${formatProposalEffectiveTime(expiresAt, requestedTimezone)} · ${reference} · Version ${version}`;
   const text = [greeting, intro, online, `Review and sign online: ${url}`,paper,note,
     `Questions? Reply to this email or call ${contact.phone}.\n${contact.name}\n${contact.email}`, footer].join('\n\n');
@@ -63,7 +66,7 @@ function signedRecordMessage(p:PublishedProposal,signer:PublishedProposal['snaps
   const document = kind==='application'?'carrier application':ack?'proposal acknowledgment':'binding request authorization';
   const greeting = `Hi ${signer.name},`;
   const body = `Thanks for signing. Your signed ${document} for ${p.accountName} is attached for your records.`;
-  const note = ack ? 'This acknowledgment records your choices. Authorization to request binding is a separate step.' : 'Your representative will coordinate the next steps. Coverage requires carrier confirmation.';
+  const note = ack ? (p.snapshot.singleProgram?'You acknowledged the full program. Authorization to request binding is a separate step.':'This acknowledgment records your choices. Authorization to request binding is a separate step.') : 'Your representative will coordinate the next steps. Coverage requires carrier confirmation.';
   const footer = `${p.snapshot.reference} · Version ${p.snapshot.version}`;
   const contact=p.design.contact;
   return {from:'noreply@protectmyhoa.com',to:signer.email,replyTo:contact?.email,subject:`Your signed ${document}`,

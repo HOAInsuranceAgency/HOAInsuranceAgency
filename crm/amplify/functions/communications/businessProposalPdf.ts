@@ -1,3 +1,5 @@
+import {programOrder,coverageName} from '../../../../shared/proposalProgramLayout';
+import {programBanner,programTerms,premiumTable,type Sheet} from './programPages';
 import { carrierFeeOnly } from '../../../../shared/carrierFeeOnly';
 import { hasLiabilityTerms, separatePropertyAndGL } from '../../../../shared/proposalComparison';
 import { assertRecommendationReviewed, recommendationDeductibles } from '../../../../shared/proposalRecommendation';
@@ -63,7 +65,7 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   const requiredLines = input.requiredLines.map(value => text(value, 'Coverage line'));
   const issueTime = input.preparedAt ? new Date(input.preparedAt) : undefined;
   if (issueTime && !Number.isFinite(issueTime.getTime())) throw new Error('The proposal preparation date is invalid.');
-  pdf.setTitle(`Insurance proposal - ${packageName}`); pdf.setAuthor('HOA Insurance Agency');
+  pdf.setTitle(`Insurance proposal - ${input.information?.program?accountName:packageName}`); pdf.setAuthor('HOA Insurance Agency');
   pdf.setProducer('HOA Insurance Agency CRM'); pdf.setCreator('HOA Insurance Agency CRM');
   if (issueTime) { pdf.setCreationDate(issueTime); pdf.setModificationDate(issueTime); }
   let page!: PDFPage, y = 0;
@@ -125,9 +127,10 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     return lines.length*(size+4);
   }
   /** Repeats headers and splits oversized rows without shrinking or losing text. */
-  function table(headers:string[],rows:string[][],widths:number[]) {
+  function table(headers:string[],rows:string[][],widths:number[],compact=false) {
+    const leading=compact?11:13;
     const head=()=>{
-      const height=16+Math.max(...headers.map((v,i)=>wrap(v,bold,8.5,widths[i]-16).length*12.5));
+      const height=(compact?11:16)+Math.max(...headers.map((v,i)=>wrap(v,bold,8.5,widths[i]-16).length*12.5));
       room(height+30);let x=MARGIN;
       headers.forEach((v,i)=>{page.drawRectangle({x,y:y-height,width:widths[i],height,color:NAVY});at(v,x+8,y-15,widths[i]-16,8.5,true,WHITE);x+=widths[i];});y-=height;
     };
@@ -135,10 +138,10 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     rows.forEach((row,index)=>{
       const pending=row.map((v,i)=>wrap(v,regular,9,widths[i]-16));
       while(pending.some(lines=>lines.length)){
-        if(y<105){newPage();head();}
-        const count=Math.max(1,Math.min(Math.max(...pending.map(lines=>lines.length)),Math.floor((y-78)/13)));
-        const height=12+count*13;let x=MARGIN;
-        pending.forEach((lines,i)=>{page.drawRectangle({x,y:y-height,width:widths[i],height,color:row[0]==='TOTAL BASE COST'?PALE:index%2?PALE:WHITE,borderColor:BORDER,borderWidth:.4});lines.splice(0,count).forEach((value,n)=>page.drawText(value,{x:x+8,y:y-16-n*13,size:9,font:row[0]==='TOTAL BASE COST'?bold:regular,color:row[0]==='TOTAL BASE COST'?NAVY:INK}));x+=widths[i];});y-=height;
+        if(y<(compact?84:105)){newPage();head();}
+        const count=Math.max(1,Math.min(Math.max(...pending.map(lines=>lines.length)),Math.floor((y-(compact?69:78))/leading)));
+        const height=(compact?7:12)+count*leading;let x=MARGIN;
+        pending.forEach((lines,i)=>{page.drawRectangle({x,y:y-height,width:widths[i],height,color:row[0]==='TOTAL BASE COST'?PALE:index%2?PALE:WHITE,borderColor:BORDER,borderWidth:.4});lines.splice(0,count).forEach((value,n)=>page.drawText(value,{x:x+8,y:y-(compact?12.5:16)-n*leading,size:9,font:row[0]==='TOTAL BASE COST'?bold:regular,color:row[0]==='TOTAL BASE COST'?NAVY:INK}));x+=widths[i];});y-=height;
       }
     });gap(12);
   }
@@ -202,7 +205,13 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   const recommendation=input.information?.recommendation;
   const recommendedOption=recommendation?options.find(a=>a.id===recommendation.optionId):undefined;
   if(recommendation&&(!recommendedOption||!recommendation.rationale.trim()||recommendation.rationale.length>800||new Set(recommendation.optionalQuoteIds).size!==recommendation.optionalQuoteIds.length||recommendation.optionalQuoteIds.some(id=>!input.optionalQuotes?.some(q=>q.id===id))))throw new Error('Review the recommended option, rationale and included additions before preparing the proposal.');
-  await assertRecommendationReviewed(recommendation,options,input.quotes,input.optionalQuotes??[]);
+  const single=input.information?.program;
+  const ordered=programOrder(allQuotes);
+  const commonPayment=single&&new Set(ordered.map(q=>quotePaymentInstructions(q))).size===1?quotePaymentInstructions(ordered[0]):'';
+  const commonExpiry=single&&new Set(ordered.map(q=>q.offerExpiresAt)).size===1;
+  const sheet:Sheet={get page(){return page;},get y(){return y;},set y(value){y=value;},regular,bold,wrap,text,newPage,room};
+  if(single&&(!recommendation||options.length!==1||recommendation.optionalQuoteIds.length!==(input.optionalQuotes?.length??0)))throw new Error('Review the complete program and included policy total.');
+  await assertRecommendationReviewed(recommendation,options,input.quotes,input.optionalQuotes??[],single);
   const annual=(quotes:PublicProposalQuote[])=>quotes.every(q=>{const next=new Date(`${q.effectiveDate}T12:00:00Z`);next.setUTCFullYear(next.getUTCFullYear()+1);return next.toISOString().slice(0,10)===q.expirationDate;});
   const termLabel=(q:PublicProposalQuote)=>`${q.effectiveDate} to ${q.expirationDate}`;
   const address=(a:{address?:string|null;city?:string|null;state?:string|null;zip?:string|null}|null|undefined)=>a?[a.address,a.city,a.state,a.zip].filter(Boolean).map(v=>text(v!,'Address')).join(', ')||'Not recorded':'Not yet confirmed';
@@ -217,35 +226,77 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   page.drawImage(whiteLogo,{x:MARGIN,y:735,width:180,height:180*whiteLogo.height/whiteLogo.width});
   at('INSURANCE BUILT FOR ASSOCIATIONS',MARGIN,698,CONTENT,8,true,GOLD);
   at(title,MARGIN,661,CONTENT,size,true,WHITE);
-  at(recommendation?'Our recommendation. Your informed decision. Separate authorization.':'Compare the options. Confirm your choices. Authorize separately.',MARGIN,coverBottom+20,CONTENT,10,false,WHITE);
+  at(single?'Your proposed program, complete policy terms and costs':recommendation?'Our recommendation. Your informed decision. Separate authorization.':'Compare the options. Confirm your choices. Authorize separately.',MARGIN,coverBottom+20,CONTENT,10,false,WHITE);
   y=coverBottom-24;line('PREPARED FOR',8,true);gap(8);line(accountName,20,true);gap(10);
-  line('Information summary',12,true);gap(3);
+  if(single){
+    line('Policy term   ·   '+termLabel(ordered[0]),13,true);gap(8);
+  }else{line('Information summary',12,true);gap(3);}
   table(['Association information','Recorded details'],[
     ['First named insured',accountName],['Property location',address(input.information?.propertyAddress??input.account)],['Mailing address',address(input.information?.mailingAddress)],
-    ['Proposed policy term',[...new Set(input.quotes.map(termLabel))].join(' / ')],
+    ...single?[]:[['Proposed policy term',[...new Set(input.quotes.map(termLabel))].join(' / ')]],
     ['Prepared / reference',`${issueTime?new Intl.DateTimeFormat('en-US',{timeZone:input.timezone??'America/New_York',dateStyle:'long'}).format(issueTime):'Date not recorded'} / ${reference??'Not assigned'}`],
   ],[154,368]);
   line('Tell your representative about corrections or changed exposures. Policy terms control; the carrier confirms the exact effective date and time.',8,false,true);gap(8);
+  const agencyText=customization.sections.includes('aboutAgency')?text(template.aboutAgency,'Agency section',1800):'';
+  const agencyHeight=8+lineHeight('Your association insurance team',11,true)+lineHeight(agencyText,9)+5;
+  let agencyOnCover=false;
+  if(single){
+    const contactName=text(contact.name);
+    const direct=text(contact.email)+'\n'+text(contact.phone);
+    const note=text(customization.personalMessage||'','Personal message',1800);
+    const nameHeight=Math.max(wrap(contactName,bold,12,209).length*16,wrap(direct,regular,9.5,249).length*13.5);
+    const aboutHeight=agencyText?wrap(agencyText,regular,9,CONTENT-32).length*13+10:0;
+    const noteHeight=note?wrap(note,regular,9.5,CONTENT-32).length*13.5+32:0;
+    const cardHeight=45+nameHeight+aboutHeight+noteHeight;
+    if(cardHeight<=600){
+      room(cardHeight);
+      box(MARGIN,y,CONTENT,cardHeight);
+      page.drawLine({start:{x:MARGIN,y:y-8},end:{x:MARGIN,y:y-cardHeight+8},thickness:2.4,color:GOLD});
+      at(agencyText?'Your association insurance team':'Your HOA representative',MARGIN+16,y-20,CONTENT-32,11,true,NAVY);
+      let top=y-42;
+      at(contactName,MARGIN+16,top,209,12,true,NAVY);
+      at(direct,MARGIN+254,top,249,9.5,false,INK);
+      top-=nameHeight;
+      if(agencyText){at(agencyText,MARGIN+16,top-2,CONTENT-32,9,false,MUTED);top-=aboutHeight;}
+      if(note){
+        page.drawLine({start:{x:MARGIN+16,y:top+1},end:{x:WIDTH-MARGIN-16,y:top+1},thickness:.7,color:BORDER});
+        at('A note from your representative',MARGIN+16,top-15,CONTENT-32,9.5,true,NAVY);
+        at(note,MARGIN+16,top-31,CONTENT-32,9.5);
+      }
+      y-=cardHeight+15;
+    }else{
+      room(105);line('Your association insurance team',12,true);line(contactName,11,true);line(direct,9);
+      if(agencyText)line(agencyText,9,false,true);
+      if(note){gap();callout('A note from your representative',note);}
+    }
+    agencyOnCover=true;
+    line(text(template.introduction,'Introduction',1800),9,false,true);
+  }else{
   // Compact contact block retains a fully wrapped fallback for unusually long contact details.
   if(wrap(text(contact.name),bold,11,240).length<=2&&wrap(`${text(contact.email)}\n${text(contact.phone)}`,regular,9,230).length<=3){
     room(80);box(MARGIN,y,CONTENT,68);at('YOUR HOA REPRESENTATIVE',MARGIN+14,y-17,CONTENT-28,7,true,MUTED);at(text(contact.name),MARGIN+14,y-36,240,11,true,NAVY);at(`${text(contact.email)}\n${text(contact.phone)}`,MARGIN+276,y-33,230,9,false,MUTED);y-=82;
   }else representative();
+
   line(text(template.introduction,'Introduction',1800),9,false,true);
   // Keep a short agency introduction with the representative on the cover instead
   // of leaving it alone after the final disclosure. Long/custom content still flows.
-  const agencyText=customization.sections.includes('aboutAgency')?text(template.aboutAgency,'Agency section',1800):'';
-  const agencyHeight=8+lineHeight('Your association insurance team',11,true)+lineHeight(agencyText,9)+5;
-  const agencyOnCover=!!agencyText&&!customization.personalMessage&&y-agencyHeight-30>=62;
+  agencyOnCover=!!agencyText&&!customization.personalMessage&&y-agencyHeight-30>=62;
   if(agencyOnCover){gap(8);line('Your association insurance team',11,true);line(agencyText,9);gap(5);}
-  if(customization.personalMessage){gap(8);callout('A note from your representative',text(customization.personalMessage,'Personal message',1800));}
-  gap(8);line(recommendation?'Review our recommendation  /  Compare the details  /  Confirm and sign':'Compare options and costs  /  Review terms and additions  /  Choose and sign',8,true);
+  if(!single&&customization.personalMessage){gap(8);callout('A note from your representative',text(customization.personalMessage,'Personal message',1800));}
+  if(!single){gap(8);line(recommendation?'Review our recommendation  /  Compare the details  /  Confirm and sign':'Compare options and costs  /  Review terms and additions  /  Choose and sign',8,true);}
 
+  }
   // Building inventory remains on the lead; only carrier-quoted building terms appear later.
   if(recommendation&&recommendedOption){
     const base=optionQuotes(recommendedOption), additions=(input.optionalQuotes??[]).filter(q=>recommendation.optionalQuoteIds.includes(q.id));
-    const program=[...base,...additions], charges=clientChargeTotals(program);
+    const program=single?ordered:[...base,...additions], charges=clientChargeTotals(program);
     if(program.some(q=>q.effectiveDate!==base[0].effectiveDate||q.expirationDate!==base[0].expirationDate))throw new Error('Recommended policies must have matching terms.');
-    newPage();heading('01  |  PROPOSAL AT A GLANCE','Our recommendation');
+    newPage();
+    if(single){
+      heading('01  |  PROPOSAL AT A GLANCE','Your program at a glance');
+      programBanner(sheet,program,recommendation.rationale,annual(program));
+    }else{
+    heading('01  |  PROPOSAL AT A GLANCE','Our recommendation');
     line(text(recommendedOption.name),14,true);gap(5);
     line(text(recommendation.rationale,'Recommendation rationale',800),10,false,true);gap(8);
     room(102);
@@ -253,21 +304,34 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     at(annual(program)?'RECOMMENDED ANNUAL PROGRAM COST':'RECOMMENDED POLICY-TERM COST',MARGIN+18,y-21,CONTENT-36,8,true,GOLD);
     at(dollars(charges.clientTotalCents/100),MARGIN+18,y-53,CONTENT-36,30,true,WHITE);
     at('Includes the policies below, recorded supplier charges and HOA fees.',MARGIN+18,y-76,CONTENT-36,9,false,WHITE);y-=104;
-    table(['Recommended policies','Carrier','Policy cost'],program.map(q=>[
-      text(q.lines.join(', '))+(additions.some(a=>a.id===q.id)?' (recommended addition)':''),text(q.carrierName),dollars(clientChargeBreakdown(q).clientTotalCents/100)
-    ]),[222,188,112]);
+    }
+    const compact=!!single&&program.length>3;
+    table([single?'Included coverage':'Recommended policies','Carrier',single?'Cost including fees':'Policy cost'],program.map(q=>[
+      single?text(coverageName(q)):text(q.lines.join(', '))+(additions.some(a=>a.id===q.id)?' (recommended addition)':''),text(q.carrierName),dollars(clientChargeBreakdown(q).clientTotalCents/100)
+    ]),[222,188,112],compact);
     line(`Premium ${dollars(charges.premiumCents/100)}  |  Supplier fees / taxes ${dollars(charges.passThroughCents/100)}  |  HOA fees ${dollars(charges.brokerFeeCents/100)}`,8,false,true);gap(8);
     table(['Program details','Recorded terms'],[
       ['Policy term',termLabel(base[0])],
-      ...program.map(q=>[`${text(q.lines.join(' / '))} deductible`,`${text(q.carrierName)}: ${recommendationDeductibles(q).map(v=>text(v)).join('; ')}`]),
+      ...program.map(q=>{
+        const name=text(single?coverageName(q):q.lines.join(' / '));
+        const label=single&&/^D&O$/i.test(name)?name+' retention':name+' deductible';
+        const values=recommendationDeductibles(q).map(value=>{
+          if(!single)return text(value);
+          const v=value.replace('see the covered-building comparison','see property coverage');
+          if(/^D&O$/i.test(name))return text(v.replace(/^D&O retention: /i,''));
+          if(/^Crime\s*\/\s*Fidelity$/i.test(name))return text(v.replace(/^Crime \/ fidelity deductible: /i,''));
+          return text(v);
+        });
+        return [label,text(q.carrierName)+': '+values.join('; ')];
+      }),
       ['Offer valid through',[...new Set(program.map(q=>q.offerExpiresAt??'Not recorded - confirm with the carrier'))].join(' / ')],
-      ['Quote references',program.map(q=>`${text(q.carrierName)}: ${text(publicCoverageDetails(q.coverageDetails).quoteReference)||'Not recorded'}`).join('\n')],
-    ],[132,390]);
-    line('Full comparisons and policy terms follow. Confirm your own choices; this recommendation is not a client selection or authorization to request binding.',9,true);
+      ...single?[]:[['Quote references',program.map(q=>`${text(q.carrierName)}: ${text(publicCoverageDetails(q.coverageDetails).quoteReference)||'Not recorded'}`).join('\n')]],
+    ],single?[174,348]:[132,390],compact);
+    if(!single)line('Full comparisons and policy terms follow. Confirm your own choices; this recommendation is not a client selection or authorization to request binding.',9,true);
   }
 
   // Price, fees and key deductibles are read together. No election controls on this page.
-  for(let offset=0;offset<options.length;offset+=3){
+  if(!single)for(let offset=0;offset<options.length;offset+=3){
     const group=options.slice(offset,offset+3),quotes=group.map(optionQuotes);
     newPage();heading(recommendation?'02  |  COMPARE ALTERNATIVES':'01  |  COMPARE',recommendation?'Your options in detail':'Compare & choose one');
     line('Understand your costs. Alternative prices are separate, not added together.',10,false,true);if(requiredLines.length)line(`Coverage needs: ${requiredLines.join(', ')}`,8,false,true);gap(7);
@@ -315,10 +379,10 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   }
 
   const scheduledBuildings=new Map(input.quotes.flatMap(q=>publicCoverageDetails(q.coverageDetails).propertySchedule?.buildings.map(b=>[b.buildingId,b] as const)??[]));
-  if(scheduledBuildings.size){
+  if(!single&&scheduledBuildings.size){
     for(let offset=0;offset<options.length;offset+=3){
       const group=options.slice(offset,offset+3);newPage();heading('BUILDING TERMS','Compare covered buildings');
-      line('Quoted limits and deductible bases by option. A blanket limit is shared by its linked buildings; repeated references are not added together. Missing mappings do not mean a location is excluded.',9,false,true);gap(10);
+      line(single?'Quoted limits and deductibles apply to the listed buildings. Repeated blanket limits are shared, not added. Confirm unmapped locations with your representative.':'Quoted limits and deductible bases by option. A blanket limit is shared by its linked buildings; repeated references are not added together. Missing mappings do not mean a location is excluded.',9,false,true);gap(10);
       table(['Building / location',...group.map(a=>text(a.name))],[...scheduledBuildings.values()].map(b=>[
         text(`${b.label||'Building'} - ${b.address}`),
         ...group.map(a=>optionQuotes(a).flatMap(q=>{const s=publicCoverageDetails(q.coverageDetails).propertySchedule;if(!s?.buildings.some(row=>row.buildingId===b.buildingId))return [];const facts=quotePropertyScheduleFacts({...s,buildings:s.buildings.filter(row=>row.buildingId===b.buildingId)});return facts.filter(([label])=>!label.endsWith('(shared limit)')).map(([,value])=>`${q.carrierName}\n${value.replace('. Deductible:', '\nDeductible:').replace('. Wind / hail:', '\nWind / hail:')}`);}).map(v=>text(v)).join('\n\n')||'Not mapped - confirm with the carrier')
@@ -326,8 +390,13 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     }
   }
 
-  newPage();heading(recommendation?'03  |  RECORDED TERMS':'02  |  RECORDED TERMS' ,'Know the terms behind the price');
-  line('Review material coverage, conditions and payment instructions for the option you select.',9,false,true);gap(12);
+  // Keep quote identifiers alongside their terms, once. Standalone quotes
+  // with no individual terms table still need their references in billing.
+  const referenced=single?programTerms(sheet,ordered):new Set<string>();
+  if(!single){
+    newPage();heading(recommendation?'03  |  RECORDED TERMS':'02  |  RECORDED TERMS','Know the terms behind the price');
+    line('Review material coverage, conditions and payment instructions for the option you select.',9,false,true);gap(12);
+  }
   // When each alternative has one policy, align its complete structured terms. Multi-policy
   // alternatives use scoped policy sections so limits never lose their carrier attribution.
   const matrix=options.length<=3&&options.length>1&&options.every(a=>a.quoteIds.length===1);
@@ -338,7 +407,7 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   }
   function quoteSection(q:PublicProposalQuote,optional:boolean,index:number){
     const d=publicCoverageDetails(q.coverageDetails),amounts=clientChargeBreakdown(q),values=terms.get(q.id)!;
-    const carrier=text(q.carrierName),scope=optional?'Optional coverage - not included in base cost':options.map((a,i)=>a.quoteIds.includes(q.id)?`Option ${i+1}`:'').filter(Boolean).join(', ');
+    const carrier=text(q.carrierName),scope=single?'Included in total':optional?'Optional coverage - not included in base cost':options.map((a,i)=>a.quoteIds.includes(q.id)?`Option ${i+1}`:'').filter(Boolean).join(', ');
     const sectionPage=page;
     const conditions=text(normalizeClientConditions(q.clientConditions),'Client conditions',6000);
     const core=[`Carrier: ${carrier}`,`Coverage: ${q.lines.map(v=>text(v)).join(', ')}`,`Policy term: ${termLabel(q)}`,`Offer valid through: ${q.offerExpiresAt??'Not recorded - confirm with the carrier'}`];
@@ -346,7 +415,16 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
     if(!matrix||optional)for(const [label,value] of values)core.push(`${label}: ${value}`);
     for(const [label,value] of [['Quote reference',d.quoteReference],['Program',d.program],['Revision date',d.revisionDate]])if(value)core.push(`${label}: ${text(value)}`);
     // Matrix options already have carrier, terms and dates above; keep only scoped exceptions here.
-    if(matrix&&!optional){
+    if(single){
+      const refs=referenced.has(q.id)?[]:[d.quoteReference&&'Quote '+text(d.quoteReference),d.program&&text(d.program),d.revisionDate&&'Revised '+text(d.revisionDate)];
+      const title=text(coverageName(q))+' · '+carrier;
+      const meta=[...refs, !commonExpiry&&'Offer valid through '+(q.offerExpiresAt??'date to confirm'),q.minimumEarnedPremiumPct!=null?'Minimum earned premium '+q.minimumEarnedPremiumPct+'%':''].filter(Boolean).join('   |   ');
+      if(commonPayment&&!meta&&!conditions&&!d.requirements.length&&!amounts.passThroughCents&&!amounts.brokerFeeCents)return;
+      const h=lineHeight(title,11,true)+(meta?lineHeight(meta,8.5):0)+lineHeight(conditions,9)
+        +(commonPayment?0:lineHeight(text(quotePaymentInstructions(q)),9))+18;
+      room(Math.min(275,h));
+      line(title,11,true);if(meta)line(meta,8.5,false,true);
+    }else if(matrix&&!optional){
       const references=[['Quote reference',d.quoteReference],['Program',d.program],['Revision date',d.revisionDate]]
         .filter(([,value])=>value).map(([label,value])=>`${label}: ${text(value!)}`).join('   |   ');
       const introHeight=8+lineHeight(`${scope} - ${carrier}`,11,true)+(references?lineHeight(references,9):0);
@@ -366,26 +444,44 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
       if(height<470){box(MARGIN,y,CONTENT,height,WHITE);let top=y-22;top-=at(title,MARGIN+14,top,CONTENT-28,13,true,NAVY);top-=at(scope,MARGIN+14,top-5,CONTENT-28,8,false,MUTED)+12;at(body,MARGIN+14,top,CONTENT-28,9);y-=height+12;}
       else {line(title,13,true);line(scope,9,false,true);for(const item of core)line(item,9);gap(9);}
     }
-    const context=`${scope} - ${carrier}`;
-    for(const e of d.endorsements){room(70);line(`Endorsements & exclusions - ${context}`,9,true);const status={INCLUDED:'Included',OPTIONAL:'Optional - not included',EXCLUDED:'Excluded',CONFIRM:'Needs confirmation - not represented as included'};line(`${text(e.title)} - ${status[e.status]}`,9,true);if(e.form||e.edition)line([e.form,e.edition].filter(Boolean).map(v=>text(v)).join(' | '),9);if(e.explanation)line(text(e.explanation),9);}
-    if(d.requirements.length){room(70);line(`Carrier requirements - ${context}`,10,true);for(const r of d.requirements)line([text(r.description),`Status: ${words(r.status)}`,r.dueDate?`Due: ${r.dueDate}`:'',r.responsibleParty?`Responsible: ${text(r.responsibleParty)}`:''].filter(Boolean).join(' | '),9);}
-    if(conditions){if(matrix&&!optional){
+    const context=single?text(coverageName(q))+' · '+carrier:`${scope} - ${carrier}`;
+    if(!single)for(const e of d.endorsements){room(70);line(`Endorsements & exclusions - ${context}`,9,true);const status={INCLUDED:'Included',OPTIONAL:'Optional - not included',EXCLUDED:'Excluded',CONFIRM:'Needs confirmation - not represented as included'};line(`${text(e.title)} - ${status[e.status]}`,9,true);if(e.form||e.edition)line([e.form,e.edition].filter(Boolean).map(v=>text(v)).join(' | '),9);if(e.explanation)line(text(e.explanation),9);}
+    if(d.requirements.length){if(!single||page!==sectionPage){room(70);line(`Carrier requirements - ${context}`,10,true);}for(const r of d.requirements)line([text(r.description),`Status: ${words(r.status)}`,r.dueDate?`Due: ${r.dueDate}`:'',r.responsibleParty?`Responsible: ${text(r.responsibleParty)}`:''].filter(Boolean).join(' | '),9);}
+    if(single&&conditions){line(conditions,9);gap(3);}
+    else if(conditions){if(matrix&&!optional){
       const height=lineHeight(conditions,9);
       room(height+12<=639?height+12:30);
       line(page===sectionPage&&!d.endorsements.length&&!d.requirements.length?'Conditions':`Conditions - ${context}`,8,true);
       line(conditions,9);
     }else callout(shorten(`Conditions and requirements - ${context}`,bold,10,CONTENT-105),conditions);}
-    const paymentHeight=matrix&&!optional?20:60;
-    const paymentContinued=y-paymentHeight<62;room(paymentHeight);if(!matrix||optional||paymentContinued)line(`Payment & charges - ${carrier}`,10,true);
-    if(!optional&&!matrix)line(`Quoted premium: ${dollars(amounts.premiumCents/100)} | Total quoted policy cost: ${dollars(amounts.clientTotalCents/100)}`,9);
+    const paymentHeight=single?(commonPayment&&!amounts.brokerFeeCents&&!amounts.passThroughCents?0:34):matrix&&!optional?20:60;
+    const paymentContinued=y-paymentHeight<62;room(paymentHeight);if((!single&&(!matrix||optional))||paymentContinued)line(`Payment & charges - ${carrier}`,10,true);
+    if(!single&&!optional&&!matrix)line(`Quoted premium: ${dollars(amounts.premiumCents/100)} | Total quoted policy cost: ${dollars(amounts.clientTotalCents/100)}`,9);
     for(const charge of normalizePassThroughCharges(q.passThroughCharges))line(`${text(charge.description,'Supplier charge')}: ${dollars(charge.amountCents/100)}`,9);
     if(amounts.brokerFeeCents)line(`HOA broker fee: ${dollars(amounts.brokerFeeCents/100)}`,9,true);
-    line(text(quotePaymentInstructions(q)),9);
+    if(!commonPayment)line(text(quotePaymentInstructions(q)),9);
     if(amounts.brokerFeeCents){line(usesIpfs(q)?'HOA broker fees require a separate signed fee agreement.':'HOA broker fees require a separate signed fee agreement and are payable upfront. They are excluded from premium financing.',8,false,true);if(!usesIpfs(q)&&q.billType==='AGENCY')line('Your HOA Insurance Agency invoice identifies the amount due and provides the payment link.',8,false,true);}
-    gap(matrix&&!optional?10:15);
+    gap(single?8:matrix&&!optional?10:15);
   }
-  input.quotes.forEach((q,i)=>quoteSection(q,false,i));
-  if(input.optionalQuotes?.length){
+  if(!single)input.quotes.forEach((q,i)=>quoteSection(q,false,i));
+  if(single && input.information){
+    const prior=expiringPremiumCents(input.information,options[0].id);
+    if(prior!==null){
+      room(120);line('Premium comparison',13,true);gap(7);
+      const current=clientChargeTotals(allQuotes).premiumCents;
+      table(['Expiring annual premium','Proposed term premium','Change before fees'],[[
+        dollars(prior/100),dollars(current/100),annual(allQuotes)?dollars((current-prior)/100):'Terms differ'
+      ]],[174,174,174]);
+      for(const e of input.information.expiring)line(text([e.carrierName||'Prior carrier', e.effectiveDate, e.expirationDate, dollars(e.annualPremium),e.scope].filter(Boolean).join(' · ')),9);
+      gap(10);
+    }
+    if(single.marketing.length){
+      room(134);line('Alternative Marketing',14,true);gap(3);
+      line('Other quotes obtained for reference. They are outside the proposed program, total and binding authorization.',9,false,true);gap(7);
+      table(['Carrier','Coverage','Quoted cost','Key differences'],single.marketing.map(m=>[text(m.carrier),text(m.coverage),m.price,text(m.highlights)]),[125,119,90,188]);
+    }
+  }
+  if(!single&&input.optionalQuotes?.length){
 
     const count=input.optionalQuotes.length,width=(CONTENT-12*(count-1))/count;
     const cards=input.optionalQuotes.map(q=>{
@@ -432,7 +528,7 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
       y-=height+16;
     }else input.optionalQuotes.forEach((q,i)=>quoteSection(q,true,i));
   }
-  if(input.information?.coverageRequests.length){
+  if(!single&&input.information?.coverageRequests.length){
     const reviewSection = 3 + Number(!!recommendation) + Number(!!input.optionalQuotes?.length);
     room(550);heading(String(reviewSection).padStart(2,'0')+'  |  COVERAGE REVIEW','Additional coverage review');
     line('Requests for new or changed terms are separate from accepting an optional policy. Record responses in the signing packet or secure portal.',9,false,true);gap(8);
@@ -446,14 +542,20 @@ export async function createBusinessProposalPdf(input: BusinessProposalInput) {
   if(input.information?.applicationQuoteIds?.length){
     room(85);line('Separate carrier applications',11,true);
     for(const q of [...input.quotes,...input.optionalQuotes??[]].filter(q=>input.information?.applicationQuoteIds?.includes(q.id)))
-      line(text(q.carrierName+' · '+q.lines.join(', '))+(input.information?.electronicApplicationIds?.includes(q.id)?' — If selected, sign the separate carrier application online after authorization.':' — If selected, sign and return the carrier application separately before we request binding.'),9);
+      line(text(q.carrierName+' · '+q.lines.join(', '))+(single?' — Sign':' — If selected, sign')+(input.information?.electronicApplicationIds?.includes(q.id)?' the separate carrier application online after authorization.':' and return the carrier application separately before we request binding.'),9);
     gap(8);
   }
+  if(single){
+    premiumTable(sheet,ordered,single,annual(ordered));
+    room(120);line('Carrier requirements and billing',14,true);gap(5);
+    if(commonPayment){line(text(commonPayment),9,false,true);gap(6);}
+    ordered.forEach((q,i)=>quoteSection(q,false,i));
+  }
   room(180);line('Proposal notes & next steps',14,true);gap(7);
-  if(options.length===1)line(`Recorded premium subtotal: ${dollars(clientChargeTotals(input.quotes).premiumCents/100)}`,9);
+  if(!single&&options.length===1)line(`Recorded premium subtotal: ${dollars(clientChargeTotals(input.quotes).premiumCents/100)}`,9);
   if(input.hasSourceDocuments)line('Wholesaler payment instructions in source documents are for agency remittance.',9,false,true);
   line('Agency compensation:',10,true);line('HOA Insurance Agency may receive commissions from insurers for placing and servicing coverage. Any HOA broker fee is itemized separately. Contact the agency for additional compensation information.',8.5,false,true);gap(8);
-  if(customization.sections.includes('nextSteps')){line('Next steps',11,true);line(text(template.nextSteps,'Next steps',1800),9);gap(8);}
+  if(customization.sections.includes('nextSteps')){line('Next steps',11,true);line(text(single&&template.nextSteps===DEFAULT_PROPOSAL_TEMPLATE.nextSteps?'Review your program and contact your representative for changes before signing. Acknowledge the proposal first. A separate signature authorizes us to request binding. Coverage requires carrier confirmation.':template.nextSteps,'Next steps',1800),9);gap(8);}
   callout('Important information',text(template.requiredWording,'Required wording',4000)+'\nThis proposal and its email do not bind insurance. Client authorization and carrier confirmation remain separate steps.');
   if(agencyText&&!agencyOnCover){room(Math.min(639,agencyHeight));line('Your association insurance team',11,true);line(agencyText,9);gap(5);}
   const pages=pdf.getPages();

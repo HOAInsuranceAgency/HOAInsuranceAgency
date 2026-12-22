@@ -1,3 +1,4 @@
+import {includedDecision} from '../../../shared/proposalProgram';
 import { useId, useState } from "react";
 import { Tabs, TabPanel } from "./ui/Tabs";
 import "./PaperProposalPanel.css";
@@ -100,6 +101,9 @@ function PaperEditor({
   const p = context.data,
     packet = p?.packets.find((v) => v.id === packetId),
     doc = docs.data.find((d) => d.id === documentId);
+  const [marks,setMarks]=useState<Record<string,string>>({});
+  const lines=p?.decisionLines??[];
+  const declinedLine=lines.find(l=>marks[l.id]==='DECLINE');
   const multiplePackages = (p?.alternatives?.length ?? 0) > 1;
   const acknowledgment = p?.acknowledgments?.find(a => a.signerId === signerId);
   const useAcknowledgment = intent === "BINDING_AUTHORIZATION" && p?.acknowledgments !== undefined;
@@ -116,6 +120,7 @@ function PaperEditor({
   }
   const blocked = preparationIssue();
   function resetReturn() {
+    setMarks({});
     setReviewPackage("");
     setReviewChoices({});
     setReviewQuestions("");
@@ -130,14 +135,14 @@ function PaperEditor({
     setError("");
     setNotice("");
     try {
-      const decision: ProposalDecision = confirmedDecision ?? {
+      const decision: ProposalDecision = confirmedDecision ?? (p.singleProgram?includedDecision(p.packageId,p.options):{
         packageId: intent==='ACKNOWLEDGMENT'&&blankDecisions?p.packageId:(selectedPackage||((p.alternatives?.length??0)>1?'':p.packageId)),
         elections: p.options.map((o) => ({
           optionId: o.id,
           choice: choices[o.id] ?? "UNDECIDED",
         })),
         questions,
-      };
+      });
       const result = await communicationRequest(
         "preparePaperProposal",
         {
@@ -146,7 +151,7 @@ function PaperEditor({
           signerId,
           intent,
           decision,
-          blankDecisions: intent === "ACKNOWLEDGMENT" && blankDecisions,
+          blankDecisions: !p.singleProgram && intent === "ACKNOWLEDGMENT" && blankDecisions,
         },
         true,
       );
@@ -182,6 +187,8 @@ function PaperEditor({
           title,
           signedAt: new Date(signedAt).toISOString(),
           evidence,
+          ...(declinedLine?{declinedQuoteId:declinedLine.id,declineReviewed:!!checked.decline,confirmEntireProposal:!!checked.decisions}:
+            lines.length?{requestedQuoteIds:lines.filter(l=>marks[l.id]==='BIND').map(l=>l.id)}:{}),
           ...(packet.blankDecisions
             ? {
                 decision: {
@@ -202,7 +209,7 @@ function PaperEditor({
         true,
       );
       setNotice(
-        packet.intent === "BINDING_AUTHORIZATION"
+        declinedLine?'The entire proposal was declined. Signing is closed for all signers.':packet.intent === "BINDING_AUTHORIZATION"
           ? "Paper binding authorization verified and retained. Confirm all required signatures before requesting binding. Carrier confirmation is still required."
           : "Paper signature verified and retained. Binding authorization remains a separate signed intent.",
       );
@@ -268,7 +275,7 @@ function PaperEditor({
                 ? [
                     {
                       value: "verify" as const,
-                      label: "Verify returned signature",
+                      label: lines.length?"Verify returned packet":"Verify returned signature",
                       disabled: busy || !p.packets.length,
                     },
                   ]
@@ -322,7 +329,8 @@ function PaperEditor({
                     </Select>
                   </label>
                 </fieldset>
-                {intent === "ACKNOWLEDGMENT" && !blocked && (
+                {p.singleProgram && !blocked && <p className="paper-signing__confirmed">The program is offered as a whole. {lines.length?'On the premium table, a decline on any marked line closes the entire proposal.':'Contact the representative for changes before signing.'}</p>}
+                {!p.singleProgram && intent === "ACKNOWLEDGMENT" && !blocked && (
                   <label className="proposal-section-choice">
                     <Input
                       type="checkbox"
@@ -348,7 +356,7 @@ function PaperEditor({
                     <p className="small muted">This packet uses the signed acknowledgment, including all coverage responses. A separate signature is required.</p>
                   </section>
                 )}
-                {!blocked && !useAcknowledgment && (!!p.options.length || (p.alternatives?.length??0)>1) &&
+                {!p.singleProgram && !blocked && !useAcknowledgment && (!!p.options.length || (p.alternatives?.length??0)>1) &&
                   !(intent === "ACKNOWLEDGMENT" && blankDecisions) && (
                     <section className="paper-signing__options">
                       <h4>Coverage decisions</h4>{(p.alternatives?.length??0)>1&&<label className="field">Coverage option<Select disabled={busy} value={selectedPackage} onChange={e=>setSelectedPackage(e.target.value)}><option value="">Choose the client-selected option</option>{p.alternatives!.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</Select></label>}
@@ -380,7 +388,7 @@ function PaperEditor({
                       </div>
                     </section>
                   )}
-                {!blocked && !useAcknowledgment && <details className="workflow-optional">
+                {!p.singleProgram && !blocked && !useAcknowledgment && <details className="workflow-optional">
                   <summary>
                     Questions or requested changes <span>Optional</span>
                   </summary>
@@ -409,7 +417,7 @@ function PaperEditor({
             ) : (
               <>
                 <div className="workflow-section-heading">
-                  <h4>Verify a returned paper signature</h4>
+                  <h4>{lines.length?'Verify a returned paper packet':'Verify a returned paper signature'}</h4>
                   <p>
                     Match the returned PDF to its packet, then confirm the
                     signer and decisions.
@@ -467,7 +475,7 @@ function PaperEditor({
                   </label>
                   <div className="field">
                     <label htmlFor={`${tabsId}-document`}>
-                      Returned signed PDF
+                      {lines.length?'Returned PDF':'Returned signed PDF'}
                     </label>
                     <Select
                       id={`${tabsId}-document`}
@@ -501,6 +509,16 @@ function PaperEditor({
                     </small>
                   </div>
                 </fieldset>
+                {packet&&lines.length>0&&<fieldset className="paper-signing__checks" disabled={busy}>
+                  <legend>Returned premium table</legend>
+                  <p>Record the marks exactly as returned. A single decline closes this entire proposal. Resolve missing or conflicting marks before accepting it.</p>
+                  {lines.map(item=><label key={item.id} className="field">{item.label}
+                    <Select value={marks[item.id]??''} onChange={event=>{setMarks({...marks,[item.id]:event.target.value});setChecked({});}}>
+                      <option value="">Check returned line…</option>
+                      <option value="BIND">Request to bind</option><option value="DECLINE">Decline</option>
+                    </Select>
+                  </label>)}
+                </fieldset>}
                 {packet?.blankDecisions && (
                   <section className="paper-signing__options">
                     <h4>Record the handwritten decisions</h4>{(p.alternatives?.length??0)>1&&<label className="field">Handwritten coverage option<Select disabled={busy} value={reviewPackage} onChange={e=>{setReviewPackage(e.target.value);setChecked({...checked,decisions:false});}}><option value="">Choose the option marked on the returned PDF</option>{p.alternatives!.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</Select></label>}
@@ -580,7 +598,7 @@ function PaperEditor({
                     />
                   </label>
                   <label className="field">
-                    Actual signing time (your local time)
+                    {declinedLine?'Time of decline (your local time)':'Actual signing time (your local time)'}
                     <Input
                       type="datetime-local"
                       step={1}
@@ -606,7 +624,10 @@ function PaperEditor({
                         "version",
                         "Exact proposal version and paper packet match",
                       ],
-                      [
+                      declinedLine?[
+                        "decline",
+                        "I verified the marked decline, printed name and date directly with the designated signer. No acceptance will be recorded.",
+                      ]:[
                         "signature",
                         "Written signature, name and signing date are present",
                       ],
@@ -616,7 +637,7 @@ function PaperEditor({
                       ],
                       [
                         "decisions",
-                        packet?.blankDecisions
+                        declinedLine?'Decline is marked. Close this entire proposal for all signers.':packet?.blankDecisions
                           ? "Entered decisions and questions match the returned signed PDF; quoted terms are unchanged"
                           : "All coverage decisions and terms match this packet",
                       ],
@@ -644,20 +665,21 @@ function PaperEditor({
                         packet.blankDecisions &&
                         ((multiplePackages && !reviewPackage) || p.options.some((o) => !reviewChoices[o.id]))
                       ) ||
+                      (!declinedLine&&lines.some(item=>marks[item.id]!=='BIND')) ||
                       !doc ||
                       !name.trim() ||
                       !title.trim() ||
                       !signedAt ||
                       !evidence.trim() ||
-                      ["version", "signature", "authority", "decisions"].some(
+                      ["version", declinedLine?"decline":"signature", "authority", "decisions"].some(
                         (k) => !checked[k],
                       )
                     }
                     onClick={() => void verify()}
                   >
-                    {busy ? "Saving…" : "Verify & retain signed record"}
+                    {busy ? "Saving…" : declinedLine?"Record decline of entire proposal":"Verify & retain signed record"}
                   </Button>
-                  <span>Your review is retained with the signed PDF.</span>
+                  <span>{declinedLine?'The returned PDF and verification will be retained with the decline.':'Your review is retained with the signed PDF.'}</span>
                 </div>
               </>
             )}

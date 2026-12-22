@@ -19,7 +19,7 @@ it("offers package delivery only after the complete current terms have been revi
   h.resource.data.entries = { a1: { plan: { ...plan, options: [{ ...option, reviewed: { at: "2026-11-01", by: "teammate", terms: { q1: packageTerms(quote) } } }] } } };
   view.rerender(<QuotePackages accountId="a1" quotes={[quote]} carriers={[]} />);
   expect(screen.getByRole("button", { name: "Client review & signing" })).toBeEnabled();
-  expect(h.request).not.toHaveBeenCalled();
+  expect(h.request.mock.calls).toEqual([['proposalAcceptance',expect.objectContaining({accountId:'a1',programStatusOnly:true})]]);
 });
 it("shows the complete client cost to the cent and excludes supplier charges from agency revenue", () => {
   const quote = { id: "q1", accountId: "a1", carrierId: "c1", lines: ["Property"], status: "QUOTED", premium: 55541, commissionPct: 10, brokerFee: 500, billType: "AGENCY", passThroughCharges: JSON.stringify([{ id: "rt", kind: "WHOLESALER_FEE", description: "RT fee", amountCents: 25000 }, { id: "tax", kind: "SURPLUS_LINES", description: "Surplus lines tax", amountCents: 222164 }]), effectiveDate: "2099-01-01", expirationDate: "2100-01-01" } as Quote;
@@ -164,6 +164,18 @@ it.each(['coverageDetails', 'passThroughCharges'] as const)(
     expect(screen.getByText('Client selected')).toBeVisible();
     expect(screen.getByText('Selected package needs review')).toBeInTheDocument();
     expect(pendingCommission(plan, changed, '2026-12-16').cents).toBeNull();
-    expect(h.request).not.toHaveBeenCalled();
+    expect(h.request.mock.calls).toEqual([['proposalAcceptance',expect.objectContaining({accountId:'a1',programStatusOnly:true})]]);
   },
 );
+
+it('flags a request on another package and directs the rep to the affected proposal',async()=>{
+ const quotes=['base','other'].map(id=>({id,accountId:'a1',carrierId:'c',lines:['Property'],status:'QUOTED',premium:1000,effectiveDate:'2099-01-01',expirationDate:'2100-01-01'} as Quote));
+ const options=quotes.map(q=>({id:q.id,name:q.id,quoteIds:[q.id],reviewed:{at:'2026-12-04',by:'rep',terms:{[q.id]:packageTerms(q)}}}));
+ h.resource.data.entries={a1:{plan:{...emptyCommercialPlan('a1'),requiredLines:['Property'],options}}};
+ h.request.mockResolvedValue({programs:[{optionId:'other',reference:'version2',createdAt:'2026-12-21',removalRequest:{quoteIds:['crime'],labels:['Crime with B']}}]});
+ render(<QuotePackages accountId="a1" quotes={quotes} carriers={[]}/>);
+ expect(await screen.findByText('Crime with B')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Review request'})).toBeEnabled();
+ expect(screen.getByText(/Signing paused/)).toBeVisible();
+ expect(h.request).toHaveBeenCalledTimes(1);
+});

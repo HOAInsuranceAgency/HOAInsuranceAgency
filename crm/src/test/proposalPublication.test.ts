@@ -138,3 +138,24 @@ it('verifies quoted building mappings, fences once with selected inventory, and 
  expect(saved.quotes[0].coverageDetails.propertySchedule.buildings[0].blanketId).toBe('blanket');
  building.updatedAt='v2';expect(saved.quotes[0].coverageDetails.propertySchedule.buildings[0].buildingVersion).toBe('v1');
 });
+
+it('keeps current competing quotes out of the frozen signable terms and returns a compact paused-program flag',async()=>{
+  const setup=await h.design();
+  const preparation={mailing:{mode:'PROPERTY'},expiring:[],coverageRequests:[],program:{removableQuoteIds:[]},
+    optionalQuoteIds:[],recommendation:{optionId:'pkg',optionalQuoteIds:[],rationale:'Proposed as reviewed'}};
+  setup.design.customization.preparation=preparation;
+  const published=await proposalAcceptanceOperation('publishProposalAcceptance',input,'rep',false) as any;
+  const p=h.rows.get('proposal:'+published.proposal.id).data;
+  expect(p.snapshot).toMatchObject({singleProgram:true,options:[],packageIds:['pkg']});
+  expect(Object.keys(p.materialTerms)).toEqual(['q']);
+  expect(p.information.program.marketing).toEqual([expect.objectContaining({carrier:'Harbor',coverage:'Crime',price:'$1,000.00'})]);
+  expect(JSON.stringify(p.information.program)).not.toContain('COMMISSION');
+  expect(p.wording.acknowledgment).toContain('complete program');
+  h.rows.set('commercial:a',{data:{accountId:'a',options:[{id:'pkg'}]}});
+  p.snapshot.removalRequest={quoteIds:['crime'],labels:['Crime with Harbor'],signerId:'signer-1',requestedAt:'2026-12-02T16:20:00Z'};
+  const status=await proposalAcceptanceOperation('proposalAcceptance',{...input,programStatusOnly:true},'rep',false);
+  expect(status).toMatchObject({proposal:null,programs:[{optionId:'pkg',removalRequest:{quoteIds:['crime']}}]});
+  expect(JSON.stringify(status)).not.toContain('board@example.invalid');
+  p.snapshot.revokedAt='2026-12-02T17:00:00Z';
+  expect(await proposalAcceptanceOperation('proposalAcceptance',{...input,programStatusOnly:true},'rep',false)).toMatchObject({programs:[]});
+});

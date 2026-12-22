@@ -144,3 +144,25 @@
 .carrier-source-row :is(label,strong,span) {min-width:0;overflow-wrap:anywhere;flex:1 1 190px}
 .carrier-source-item {padding:10px 14px;background:#f6f9fd;border:1px solid var(--border);border-radius:8px;margin:10px 0}
 .carrier-source-item .field {margin-top:8px}
+
+.proposal-composer .program-base { display:grid; gap:6px; padding:10px 0; margin-bottom:10px; border-block:1px solid var(--border) }
+.proposal-composer .program-base > div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:13px }
+.proposal-composer .program-row { font-size:13px; grid-template-columns:minmax(0,1fr) minmax(180px,38%); overflow-wrap:anywhere }
+.proposal-composer .program-row.included { border-inline-start:3px solid #3473b9; padding-inline-start:10px; background:#f5f9ff }
+.proposal-composer .program-row small { display:block; font-size:12px; color:var(--muted) }
+@media(max-width:740px){.proposal-composer .program-row{grid-template-columns:1fr}}
+
+.proposal-change-alert { background:#fff9ea; border:1px solid #eacc86; border-left:4px solid #cb9328; border-radius:8px; padding:14px 18px; margin:12px 0; color:#172e50 }
+.proposal-change-alert p,.proposal-change-alert ul{margin:5px 0 10px}
+
+.proposal-composer .program-highlights{margin:14px 0 4px;border:0;padding:0;min-width:0;color:var(--navy,#1a365d)}
+.program-highlights legend{padding:0;font-weight:650;font-size:13px}
+.program-highlights ol{padding:0;margin:8px 0 2px;counter-reset:highlight;display:grid;gap:5px;list-style:none}
+.program-highlights li{display:grid;grid-template-columns:24px minmax(0,1fr) 28px;align-items:center;gap:4px;counter-increment:highlight}
+.program-highlights li::before{content:counter(highlight,decimal-leading-zero);font-weight:650;font-size:12px;color:#546e89}
+.proposal-composer .program-highlights textarea{box-sizing:border-box;min-height:36px;width:100%;height:auto;resize:none;padding:7px 10px;font:inherit;font-size:13px;line-height:1.45;overflow-wrap:anywhere;border:1px solid var(--border,#dce3ed);border-radius:6px;background:#fff;color:inherit}
+.program-highlights textarea:hover{border-color:#9db3cb}
+.program-highlights textarea:focus-visible{outline:2px solid #2872c5;outline-offset:1px}
+.program-highlights li button{border:0;background:transparent;color:#58718d;font-size:18px;border-radius:6px;padding:5px;cursor:pointer}
+.program-highlights li button:hover{background:#edf2fa;color:#9d3533}
+.program-highlights>div{display:flex;justify-content:space-between;align-items:center;gap:8px}

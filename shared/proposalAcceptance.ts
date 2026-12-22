@@ -1,3 +1,4 @@
+import {PAUSED_MESSAGE, DECLINED_MESSAGE, type ProgramDecline, type RemovalRequest} from './proposalProgram';
 import type {ProposalSignature} from './proposalSignature';
 import { agencyInstant } from './salesWorkflowCalendar';
 import { DEFAULT_SALES_WORKFLOW_SETTINGS } from './salesWorkflowSettings';
@@ -5,14 +6,15 @@ import { validCalendarDate } from './renewalPolicy';
 
 /** Agency-approved wording. These are separate documents and separate signature intents. */
 export const ACCEPTANCE_WORDING_VERSION = '2026-12-01';
-export function acceptanceWording(input: { association: string; reference: string; version: number; date: string; agency: string }) {
+export const PROGRAM_WORDING_VERSION = '2026-12-22-program';
+export function acceptanceWording(input: { singleProgram?: boolean; association: string; reference: string; version: number; date: string; agency: string }) {
   const proposal = `proposal ${input.reference}, version ${input.version}`;
   return {
     acknowledgment: `I am authorized to act for ${input.association} in reviewing this insurance proposal.
 
-I have reviewed ${proposal}, dated ${input.date}, and the decision summary shown below. The summary accurately records my package selection, optional coverage selections and declinations, and any questions or requested changes.
+I have reviewed ${proposal}, dated ${input.date}, and ${input.singleProgram ? `the complete program and total shown below. I understand that changes require a revised proposal and fresh signatures. I am acknowledging this version as presented.` : `the decision summary shown below. The summary accurately records my package selection, optional coverage selections and declinations, and any questions or requested changes.
 
-An unanswered coverage option remains undecided. A request for additional coverage does not mean that coverage has been quoted or secured.
+An unanswered coverage option remains undecided. A request for additional coverage does not mean that coverage has been quoted or secured.`}
 
 I understand that this proposal summarizes quoted terms. The applicable policies, endorsements, exclusions, and conditions determine coverage.
 
@@ -44,6 +46,9 @@ export interface AcceptanceOption { id: string; label: string; details?: string;
 export interface ProposalDecision { packageId: string; elections: { optionId: string; choice: CoverageElection }[]; questions: string }
 export interface ProposalSigner { id: string; name: string; email: string; authorityBasis: string; required: boolean }
 export interface ProposalAcceptanceSnapshot {
+  singleProgram?: boolean;
+  removalRequest?: RemovalRequest;
+  programDecline?: ProgramDecline;
   id: string; reference: string; version: number; accountId: string; sourceFingerprint: string;
   createdAt: string; expiresAt: string; offerExpiresAt: string; wordingVersion: string; revokedAt?: string; packageIds: string[];
   options: AcceptanceOption[]; signers: ProposalSigner[]; requestedEffectiveAt: string; requestedTimezone?: string;
@@ -70,7 +75,7 @@ export function acceptanceExpiry(createdAt: string, offerDates: readonly string[
   if (end <= start) throw new Error('Obtain current carrier terms before requesting client acceptance.');
   return new Date(end).toISOString();
 }
-export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcceptanceSnapshot, 'packageIds' | 'options'>): ProposalDecision {
+export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcceptanceSnapshot, 'packageIds' | 'options' | 'singleProgram' | 'removalRequest'>): ProposalDecision {
   if (!value || typeof value !== 'object') throw new Error('Review the proposal decisions.');
   const raw = value as Record<string, unknown>;
   if (typeof raw.packageId !== 'string' || !snapshot.packageIds.includes(raw.packageId)) throw new Error('Choose a proposal package.');
@@ -84,10 +89,15 @@ export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcc
     if (r.choice === 'SELECT' && !option.quoted) throw new Error('Unquoted coverage can be requested, but cannot be selected as quoted coverage.');
     seen.add(option.id); return { optionId: option.id, choice: r.choice as CoverageElection };
   }).sort((a, b) => a.optionId.localeCompare(b.optionId));
+  if(snapshot.removalRequest)throw new Error(PAUSED_MESSAGE);
+  if(snapshot.singleProgram && (snapshot.packageIds.length!==1||raw.questions.trim()||elections.some(e=>e.choice!=='SELECT')))
+    throw new Error('Sign the full program as presented or request a revised proposal before signing.');
   return { packageId: raw.packageId, elections, questions: raw.questions.trim() };
 }
 /** Domain validation only. Public endpoints must separately authenticate the signer and persist atomically. */
-export function assertAcceptanceCurrent(snapshot: ProposalAcceptanceSnapshot, sourceFingerprint: string, now: string) {
+export function assertAcceptanceCurrent(snapshot: ProposalAcceptanceSnapshot, sourceFingerprint: string, now: string, allowPausedRead=false) {
+  if(snapshot.programDecline&&!allowPausedRead)throw new Error(DECLINED_MESSAGE);
+  if(snapshot.removalRequest&&!allowPausedRead)throw new Error(PAUSED_MESSAGE);
   if (snapshot.revokedAt || snapshot.sourceFingerprint !== sourceFingerprint) throw new Error('The proposal changed or was withdrawn. Request the current version.');
   const instant = Date.parse(now), expiry = Date.parse(snapshot.expiresAt), created = Date.parse(snapshot.createdAt);
   if (![instant, expiry, created].every(Number.isFinite) || instant < created || instant >= expiry) throw new Error('The proposal link has expired or is not yet valid. Request a reviewed renewal.');
@@ -104,6 +114,8 @@ export function signerChoicesDiffer(snapshot:ProposalAcceptanceSnapshot, records
 
 export function acceptanceReadiness(snapshot: ProposalAcceptanceSnapshot, records: readonly ProposalSignedRecord[], currentFingerprint: string, now: string, audience:'STAFF'|'SIGNER'='STAFF') {
   const problems: string[] = [];
+  if(snapshot.programDecline)problems.push(DECLINED_MESSAGE);
+  if(snapshot.removalRequest)problems.push(PAUSED_MESSAGE);
   // Link expiry prevents new signatures; it does not undo existing signatures.
   // Carrier offer validity and material terms still govern the binding request.
   if (snapshot.revokedAt || snapshot.sourceFingerprint !== currentFingerprint) problems.push('The proposal changed or was withdrawn. Request the current version.');

@@ -1,3 +1,4 @@
+import {Select} from './ui/Select';
 import { readStoredTerms } from '../lib/quoteDisplay';
 import {proposalComparisonRows,comparisonLabels} from '../../../shared/proposalComparison';
 
@@ -286,6 +287,38 @@ function QuotePackagesContent({
   useEffect(() => { onSelectedPolicies?.(selectedIds ?? []); }, [onSelectedPolicies, selectedIds]);
   const remaining = tracked?.quoteIds.filter(id => !quotes.some(q => q.id === id && q.status === 'BOUND'));
   const incomplete = plan.options.filter(o=>!packageAssessment(plan,o,quotes,today).complete);
+  const [programId,setProgramId]=useState('');
+  const proposed=chosenOption??plan.options.find(o=>o.id===programId)??plan.options[0];
+  const needsReview=proposed&&incomplete.includes(proposed);
+  const [programs,setPrograms]=useState<import('../../../shared/proposalClient').ProgramStatus[]>([]);
+  const [flagError,setFlagError]=useState(false);
+  const declineFlag=programs.find(p=>p.optionId===proposed?.id&&p.programDecline)??programs.find(p=>p.programDecline);
+  const removalFlag=programs.find(p=>p.optionId===proposed?.id&&p.removalRequest)??programs.find(p=>p.removalRequest);
+  const [refreshVersion,setRefreshVersion]=useState(0);
+  const packageIds=JSON.stringify(plan.options.map(o=>o.id));
+  useEffect(()=>{
+    const ids:string[]=JSON.parse(packageIds);
+    if(!permissions.send||!ids.length)return;
+    let active=true;
+    let pending=false;
+    const refresh=async()=>{
+      const result=await communicationRequest('proposalAcceptance',{accountId,optionId:ids[0],programStatusOnly:true});
+      if(!active)return;
+      const statuses=(result?.programs??[]).filter(p=>ids.includes(p.optionId)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+      setPrograms(statuses);
+      setFlagError(false);
+    };
+    const check=()=>{
+      if(pending||document.visibilityState==='hidden')return;
+      pending=true;
+      void refresh().catch(()=>{if(active)setFlagError(true);})
+        .finally(()=>{pending=false;});
+    };
+    check();
+    window.addEventListener('focus',check);
+    const timer=window.setInterval(check,60000);
+    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',check);};
+  },[permissions.send,packageIds,accountId,refreshVersion]);
   const compareLabels=comparisonLabels(comparisons.map(c=>c.rows));
 
   return (
@@ -308,7 +341,7 @@ function QuotePackagesContent({
 
           <p className="muted small">
 
-            The client selects one base option and reviews additions separately.
+            Compare quotes here, then choose one package for the client. Other current quotes appear under Alternative Marketing unless you exclude them.
 
           </p>
 
@@ -422,13 +455,29 @@ function QuotePackagesContent({
 
           )}
 
+          {flagError&&<p role="alert">Could not refresh proposal status. <Button variant="link" onClick={()=>setRefreshVersion(n=>n+1)}>Try again</Button></p>}
+          {declineFlag?.programDecline&&<div role="status" className="proposal-change-alert">
+            <strong>Proposal declined · Signing closed</strong>
+            <p>{declineFlag.reference} · {declineFlag.programDecline.label}. This closes the entire program. No binding request can proceed.</p>
+            <Button onClick={()=>{setProgramId(declineFlag.optionId);setSignerRequest(n=>n+1);}}>Review decline</Button>
+          </div>}
+          {removalFlag?.removalRequest&&<div role="status" className="proposal-change-alert">
+            <strong>Removal requested · Signing paused</strong>
+            <p>{removalFlag.removalRequest.labels.join(' · ')}</p>
+            <Button onClick={()=>{setProgramId(removalFlag.optionId);setSignerRequest(n=>n+1);}}>Review request</Button>
+          </div>}
           {!!plan.options.length && <div className="proposal-unified-actions" ref={comparisonRef} tabIndex={-1}>
 
-            <div><strong>{plan.options.length} alternative{plan.options.length===1?'':'s'} · One client proposal</strong><p className="small muted">{tracked && remaining && remaining.length < tracked.quoteIds.length
+            <div className="proposal-base-picker">
+              <label className="field">Proposed package
+                <Select value={proposed.id} disabled={saving||!!chosenOption} onChange={event=>setProgramId(event.target.value)}>
+                  {plan.options.map(o=><option key={o.id} value={o.id}>{o.name}{incomplete.includes(o)?' — needs review':programs.some(p=>p.optionId===o.id&&p.programDecline)?' — declined':programs.some(p=>p.optionId===o.id)?' — issued':''}</option>)}
+                </Select>
+              </label><p className="small muted">{tracked && remaining && remaining.length < tracked.quoteIds.length
               ? remaining.length
                 ? <>Continue binding for {remaining.map(id => quotes.find(q=>q.id===id)?.lines?.join(' / ') || 'missing quote').join(', ')}. Check each carrier’s progress below.</>
                 : 'All selected policies are bound. Review outstanding handoff tasks in Policies.'
-              : incomplete.length ? <>Complete {incomplete.map(o=>o.name).join(', ')} to unlock preview and signing. <Button type="button" variant="link" controlSize="compact" onClick={() => {
+              : needsReview ? <>Complete {proposed.name} to unlock preview and signing. <Button type="button" variant="link" controlSize="compact" onClick={() => {
               const panel=comparisonRef.current?.parentElement?.querySelector<HTMLDetailsElement>('.package-management');
               if(panel){
                 panel.open=true;
@@ -436,19 +485,19 @@ function QuotePackagesContent({
                 target?.scrollIntoView?.({block:'start'});
                 target?.focus({preventScroll:true});
               }
-            }}>Review missing items</Button></> : 'Ready to customize. Choose a recommendation and any additions in the next step.'}</p></div>
+            }}>Review missing items</Button></> : 'Review included policies, total cost and other quotes in the next step.'}</p></div>
 
             <div className="form-actions">
 
-              <ProposalPreviewButton openRequest={prepareRequest} onOpenHandled={()=>setPrepareRequest(0)} onContinue={()=>setSignerRequest(v=>v+1)} accountId={accountId} optionId={plan.options[0].id} alternativeOptionIds={plan.options.map(o=>o.id)} disabled={saving || incomplete.length > 0} />
+              <ProposalPreviewButton removal={removalFlag?.optionId===proposed.id?removalFlag.removalRequest:undefined} key={'draft-'+proposed.id} openRequest={prepareRequest} onOpenHandled={()=>setPrepareRequest(0)} onContinue={()=>setSignerRequest(v=>v+1)} accountId={accountId} optionId={proposed.id} alternativeOptionIds={[proposed.id]} disabled={saving || !!needsReview} />
 
-              <ProposalAcceptancePanel alternatives={plan.options.map(o=>({id:o.id,name:o.name,quoteIds:o.quoteIds}))} openRequest={signerRequest} onOpenHandled={()=>setSignerRequest(0)} onPrepare={()=>setPrepareRequest(v=>v+1)} accountId={accountId} optionId={plan.options[0].id} alternativeOptionIds={plan.options.map(o=>o.id)} baseQuoteIds={[...new Set(plan.options.flatMap(o=>o.quoteIds))]} quotes={quotes} carriers={carriers} disabled={saving || incomplete.length > 0} />
+              <ProposalAcceptancePanel onDismiss={()=>setRefreshVersion(n=>n+1)} key={'sign-'+proposed.id} alternatives={[proposed]} openRequest={signerRequest} onOpenHandled={()=>setSignerRequest(0)} onPrepare={()=>setPrepareRequest(v=>v+1)} accountId={accountId} optionId={proposed.id} alternativeOptionIds={[proposed.id]} baseQuoteIds={proposed.quoteIds} quotes={quotes} carriers={carriers} disabled={saving || !!needsReview} />
 
             </div>
 
           </div>}
 
-          {comparisons.length>1&&<div className="package-comparison-table" role="region" aria-label="Quote alternatives comparison" tabIndex={0}><p className="package-swipe-hint">Swipe to compare all {comparisons.length} options</p><Table><thead><tr><th scope="col">Compare options</th>{comparisons.map(({option})=><th scope="col" key={option.id}><span className="small muted">{plan.selectedOptionId===option.id?'Client selected':incomplete.includes(option)?'Needs review':'Included in proposal'}</span><h3>{option.name}</h3><Button variant="link" disabled={saving||!permissions.edit} onClick={()=>edit(option)}>Edit option</Button></th>)}</tr></thead><tbody>{compareLabels.map(label=><tr key={label} className={label==='Total quoted policy cost'?'package-total':undefined}><th scope="row">{label}</th>{comparisons.map(c=><td key={c.option.id}>{c.rows[label]||'Not recorded'}</td>)}</tr>)}</tbody></Table></div>}
+          {comparisons.length>1&&<div className="package-comparison-table" role="region" aria-label="Quote alternatives comparison" tabIndex={0}><p className="package-swipe-hint">Swipe to compare all {comparisons.length} options</p><Table><thead><tr><th scope="col">Compare options</th>{comparisons.map(({option})=><th scope="col" key={option.id}><span className="small muted">{plan.selectedOptionId===option.id?'Client selected':incomplete.includes(option)?'Needs review':option.id===proposed.id?'Proposed package':'Internal comparison'}</span><h3>{option.name}</h3><Button variant="link" disabled={saving||!permissions.edit} onClick={()=>edit(option)}>Edit option</Button></th>)}</tr></thead><tbody>{compareLabels.map(label=><tr key={label} className={label==='Total quoted policy cost'?'package-total':undefined}><th scope="row">{label}</th>{comparisons.map(c=><td key={c.option.id}>{c.rows[label]||'Not recorded'}</td>)}</tr>)}</tbody></Table></div>}
 
           <details className="package-management" open={plan.options.length<=1||incomplete.length>0}><summary>Option readiness, management &amp; binding progress</summary>
 

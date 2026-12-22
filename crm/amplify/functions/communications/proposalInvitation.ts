@@ -1,3 +1,4 @@
+import {includedDecision} from '../../../../shared/proposalProgram';
 import { proposalInvitationContent } from "../../../../shared/proposalInvitation";
 import { createHash } from "node:crypto";
 import { SendEmailCommand } from "@aws-sdk/client-sesv2";
@@ -97,8 +98,8 @@ export async function sendProposalInvitation(
         proposalId,
         signerId,
         intent: "ACKNOWLEDGMENT",
-        blankDecisions: true,
-        decision: {
+        blankDecisions: !p.snapshot.singleProgram,
+        decision: p.snapshot.singleProgram?includedDecision(optionId,p.snapshot.options):{
           packageId: optionId,
           elections: p.snapshot.options.map((o) => ({
             optionId: o.id,
@@ -148,7 +149,7 @@ export async function sendProposalInvitation(
     attachment.data.signerId !== signerId ||
     attachment.data.pdfKey !== invitation.data.pdfKey ||
     attachment.data.intent !== "ACKNOWLEDGMENT" ||
-    !attachment.data.blankDecisions
+    !!attachment.data.blankDecisions===!!p.snapshot.singleProgram
   )
     throw new Error(
       "The retained invitation attachment does not match this signer and proposal.",
