@@ -48,6 +48,7 @@
  * handler rather than passing it down from here. `assertNoEscapingImports`
  * below enforces that, because a note in a comment would not have.
  */
+import { checkCommunicationsEnvironment } from "./check-communications-environment";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -136,7 +137,7 @@ try {
   // Imported for its side effects first: this is where construct constructors
   // run, and where the W7 bug threw.
   const { backend } = await import("../amplify/backend");
-  const { migrationDestination, migrationPreview, migrationExecution, providerBranch, businessBranch } = await import("../amplify/migration-config");
+  const { migrationDestination, migrationPreview, migrationExecution, providerBranch, businessBranch, steadyStateDeployment } = await import("../amplify/migration-config");
 
   // Then the assembly itself, which is the half an import alone would miss.
   const app = backend.stack.node.root as App;
@@ -253,11 +254,21 @@ try {
   const receiptIndex = paymentIndexes.find(index => index.indexName === "dashboardPaymentsByDate");
   if (!receiptIndex || JSON.stringify(receiptIndex.keySchema) !== JSON.stringify([{ attributeName: "__typename", keyType: "HASH" }, { attributeName: "postedAt", keyType: "RANGE" }]) || receiptIndex.projection.projectionType !== "INCLUDE" || !["accountId", "interest"].every(field => receiptIndex.projection.nonKeyAttributes?.includes(field))) throw new Error("Dashboard receipts must have a projected date index");
   if (!paymentIndexes.some(index => index.indexName === "crmBy_loanId") || !paymentIndexes.some(index => index.indexName !== "crmBy_loanId" && index.keySchema.some(key => key.attributeName === "loanId"))) throw new Error("Dashboard index must preserve existing payment relation and access indexes");
-  const reportEnv = Stack.of(backend.communications.resources.lambda).resolve((backend.communications.resources.lambda.node.defaultChild as CfnFunction).environment);
+  const communications = backend.communications.resources.lambda.node.defaultChild as CfnFunction;
+  const communicationStack = Stack.of(communications);
+  const template = JSON.parse(readFileSync(join(outdir, communicationStack.templateFile), "utf8"));
+  const variables = template.Resources[communicationStack.getLogicalId(communications)]?.Properties?.Environment?.Variables;
+  const bytes = checkCommunicationsEnvironment(variables);
+  console.log(`Communications Lambda environment: estimated ${bytes} / 4096 bytes.`);
+  const reportEnv = communicationStack.resolve(communications.environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
-  for (const alias of ["DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE", "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE"]) {
-    if (reportEnv.variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
+  for (const alias of [
+    "DASHBOARD_PAYMENT_TABLE", "DASHBOARD_POLICY_TABLE", "DASHBOARD_QUOTE_TABLE", "DASHBOARD_INVOICE_LINE_TABLE",
+    "LEAD_DELETION_POLICY_TABLE", "LEAD_DELETION_INVOICE_TABLE", "CARRIER_LOSS_TABLE",
+    "PARTY_TABLE", "PARTY_AFFILIATION_TABLE", "ACCOUNT_RELATIONSHIP_TABLE", "CONTACT_TABLE", "PRIOR_CARRIER_TABLE", "LEAD_REPLY_TABLE",
+  ]) {
+    if (variables[alias] !== undefined) throw new Error(`Redundant communications table alias exceeds the environment budget: ${alias}`);
   }
   for (const [model, expectedIndex, hash, range] of [["Quote", "dashboardQuotesByStatus", "status", ""], ["Policy", "dashboardPoliciesByBindDate", "__typename", "datePolicyBound"]]) {
     const table = app.node.findAll().find((node): node is CfnResource => node instanceof CfnResource && node.cfnResourceType === "Custom::AmplifyDynamoDBTable" && node.node.path.endsWith(`/${model}/${model}Table/Default/Default`));
@@ -269,7 +280,7 @@ try {
     if (!props.globalSecondaryIndexes.some(item => item.keySchema[0]?.attributeName === "accountId" && item.projection.projectionType === "ALL")) throw new Error(`Dashboard must preserve ${model} account relation`);
   }
   if (!reportEnv.variables.DASHBOARD_QUOTE_ACCOUNT_INDEX || !reportEnv.variables.DASHBOARD_INVOICE_LINE_INDEX) throw new Error("Batched dashboard joins need configured relation indexes");
-  // Inspect what will deploy, scoped to the communications execution role.
+  // Inspect what will deploy, scoped to each execution role.
   // CDK can emit inline Role policies, AWS::IAM::Policy, or the newer
   // AWS::IAM::RolePolicy. Inspecting only CfnPolicy constructs misses the
   // latter even when its Deny is present in the synthesized template.
@@ -279,23 +290,47 @@ try {
     Policies?: { PolicyDocument?: IamDocument }[];
     PolicyDocument?: IamDocument; Roles?: unknown[]; RoleName?: unknown;
   } };
-  const reportRole = backend.communications.resources.lambda.role!.node.defaultChild as CfnResource;
-  const reportRoleStack = Stack.of(reportRole);
-  const reportRoleId = reportRoleStack.getLogicalId(reportRole);
-  const reportTemplate = JSON.parse(readFileSync(join(outdir, reportRoleStack.templateFile), "utf8")) as { Resources: Record<string, IamResource> };
-  const reportRoleResource = reportTemplate.Resources[reportRoleId];
-  if (reportRoleResource?.Type !== "AWS::IAM::Role") throw new Error("Missing synthesized communications execution role");
-  const referencesReportRole = (value: unknown) => JSON.stringify(value) === JSON.stringify({ Ref: reportRoleId });
-  const reportDocuments = [
-    ...(reportRoleResource.Properties?.Policies ?? []).flatMap(policy => policy.PolicyDocument ? [policy.PolicyDocument] : []),
-    ...Object.values(reportTemplate.Resources).flatMap(resource => {
-      const props = resource.Properties;
-      const attached = resource.Type === "AWS::IAM::RolePolicy"
-        ? referencesReportRole(props?.RoleName)
-        : ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"].includes(resource.Type) && props?.Roles?.some(referencesReportRole);
-      return attached && props?.PolicyDocument ? [props.PolicyDocument] : [];
-    }),
-  ];
+  const roleDocuments = (fn: typeof backend.communications) => {
+    const role = fn.resources.lambda.role!.node.defaultChild as CfnResource;
+    const stack = Stack.of(role);
+    const roleId = stack.getLogicalId(role);
+    const template = JSON.parse(readFileSync(join(outdir, stack.templateFile), "utf8")) as { Resources: Record<string, IamResource> };
+    const resource = template.Resources[roleId];
+    if (resource?.Type !== "AWS::IAM::Role") throw new Error(`Missing synthesized execution role for ${roleId}`);
+    const referencesRole = (value: unknown) => JSON.stringify(value) === JSON.stringify({ Ref: roleId });
+    return [
+      ...(resource.Properties?.Policies ?? []).flatMap(policy => policy.PolicyDocument ? [policy.PolicyDocument] : []),
+      ...Object.values(template.Resources).flatMap(policy => {
+        const props = policy.Properties;
+        const attached = policy.Type === "AWS::IAM::RolePolicy"
+          ? referencesRole(props?.RoleName)
+          : ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"].includes(policy.Type) && props?.Roles?.some(referencesRole);
+        return attached && props?.PolicyDocument ? [props.PolicyDocument] : [];
+      }),
+    ];
+  };
+  const reportDocuments = roleDocuments(backend.communications);
+  const queryResourcesFor = (documents: IamDocument[]) => documents.flatMap(document => document.Statement ?? [])
+    .filter(statement => statement.Effect === "Allow" && [statement.Action].flat().includes("dynamodb:Query"))
+    .flatMap(statement => [statement.Resource].flat()).map(resource => JSON.stringify(resource));
+  const queryResources = queryResourcesFor(reportDocuments);
+  const worker = backend.assignmentIndexWorker.resources.lambda;
+  const workerEnv = Stack.of(worker).resolve((worker.node.defaultChild as CfnFunction).environment);
+  const api = backend.data.resources.graphqlApi;
+  const dataStack = Stack.of(api);
+  for (const [name, env, grants, keys] of [
+    ["communications", reportEnv, queryResources, ["Contact.accountId", "Document.entityId"]],
+    ["assignment index worker", workerEnv, queryResourcesFor(roleDocuments(backend.assignmentIndexWorker)), ["Contact.accountId"]],
+  ] as const) {
+    const indexes = JSON.parse(env.variables.ACCESS_INDEXES ?? "{}");
+    for (const key of keys) {
+      const [model] = key.split(".");
+      const indexArn = dataStack.formatArn({ service: "dynamodb", resource: "table", resourceName: `${model}-${api.apiId}-NONE/index/${indexes[key]}` });
+      if (!indexes[key] || !grants.includes(JSON.stringify(dataStack.resolve(indexArn)))) {
+        throw new Error(`Duplicate review needs an exact Query grant for ${name} on ${key}`);
+      }
+    }
+  }
   for (const model of ["Policy", "Invoice", "UploadPortal", "Loss"]) {
     const table = app.node.findAll().find((node): node is CfnResource => node instanceof CfnResource && node.cfnResourceType === "Custom::AmplifyDynamoDBTable" && node.node.path.endsWith(`/${model}/${model}Table/Default/Default`));
     if (!table) throw new Error(`Missing ${model} table for account lookup`);
@@ -305,9 +340,6 @@ try {
     const index = props.globalSecondaryIndexes.find(item => item.indexName === indexName);
     if (!index || index.keySchema.length !== 1 || index.keySchema[0].attributeName !== "accountId" || index.keySchema[0].keyType !== "HASH" || index.projection.projectionType !== "ALL") throw new Error(`Account lookup must use the existing ${model} account relation index`);
     if (model === 'UploadPortal' && !props.globalSecondaryIndexes.some(item => item.keySchema[0]?.attributeName === 'token')) throw new Error('Upload portal token lookup must be preserved');
-    const queryResources = reportDocuments.flatMap(document => document.Statement ?? [])
-      .filter(statement => statement.Effect === "Allow" && [statement.Action].flat().includes("dynamodb:Query"))
-      .flatMap(statement => [statement.Resource].flat()).map(resource => JSON.stringify(resource));
     if (!queryResources.some(resource => resource?.includes(`table/${model}-`) && resource.includes(`/index/${indexName}`) && !resource.includes("*"))) throw new Error(`Account lookup needs an exact Query grant on the ${model} account relation index`);
   }
   const reportDenyResources = reportDocuments.flatMap(document => document.Statement ?? []).filter(statement =>
@@ -327,6 +359,19 @@ try {
   const apiEnv = Stack.of(backend.marketingReportApi.resources.lambda).resolve((backend.marketingReportApi.resources.lambda.node.defaultChild as CfnFunction).environment);
   const workerName = (marketingWorker.node.defaultChild as CfnFunction).functionName;
   if (typeof workerName !== "string" || workerName.length > 64 || apiEnv.variables.MARKETING_REPORT_WORKER !== workerName) throw new Error("Marketing API must invoke the exact named worker without a cross-stack reference");
+  const payrollWorker = backend.commissionPayrollWorker.resources.lambda;
+  const payrollStack = Stack.of(payrollWorker);
+  const payrollSchedule = payrollStack.node.findChild("CommissionPayrollSchedule").node.defaultChild as CfnSchedule;
+  const payrollEnv = payrollStack.resolve((payrollWorker.node.defaultChild as CfnFunction).environment).variables;
+  const payrollReleased = steadyStateDeployment && businessBranch === "main";
+  const payrollStart = payrollStack.resolve(payrollSchedule.startDate);
+  const payrollOutput = assembly.getStackArtifact(backend.stack.artifactId).template.Outputs?.CommissionPayrollStart?.Value;
+  if (payrollStack.resolve(payrollSchedule.state) !== (payrollReleased ? "ENABLED" : "DISABLED")
+    || payrollEnv.COMMISSION_PAYROLL_FIRST_MONTH !== (payrollReleased ? "2027-01" : undefined)
+    || payrollOutput !== (payrollReleased ? "2027-01-01T05:00:00Z" : undefined)
+    || (payrollReleased ? Date.parse(payrollStart) !== Date.parse(payrollOutput) : payrollStart !== undefined)) {
+    throw new Error("Commission payroll must start in January 2027 only on the permanent main backend");
+  }
   const marketingSchedule = Stack.of(marketingWorker).node.findChild("WeeklyMarketingReportSchedule").node.defaultChild as CfnSchedule;
   const scheduleStack = Stack.of(marketingSchedule);
   if (scheduleStack.resolve(marketingSchedule.scheduleExpression) !== "cron(0 8 ? * FRI *)" || scheduleStack.resolve(marketingSchedule.scheduleExpressionTimezone) !== "America/New_York") throw new Error("Marketing report must run Friday at 08:00 America/New_York, including DST");

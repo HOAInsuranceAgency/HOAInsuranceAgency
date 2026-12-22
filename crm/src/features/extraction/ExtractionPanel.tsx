@@ -1,3 +1,4 @@
+import { useDuplicates } from "../duplicates/integration";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SaveStatus, useSaveStatus } from "../../components/SaveStatus";
 import { Button } from "../../components/ui/Button";
@@ -19,6 +20,7 @@ function ExtractionPanelContent({
   account: Account;
   onChange: (a: Account) => void;
 }) {
+  const duplicates = useDuplicates();
   const reviewId = useId();
   const [starting, setStarting] = useState(false);
   // `error` now belongs to `start()` alone; `apply()`'s whole lifecycle —
@@ -150,7 +152,7 @@ function ExtractionPanelContent({
     applyLock.current = true;
     try {
       await applyStatus.run(
-        () => applyExtractionReview({ account, result, alreadyApplied, force, selected, selectedContacts, selectedLosses, selectedBuildings, contactCandidates, lossCandidates, buildingCandidates, existingContacts: contactsRes.data, refreshContacts: contactsRes.refetch, refreshLosses: lossesRes.refetch, refreshBuildings: buildingsRes.refetch, onApplied: data => { if (live.current) onChange(data); } }),
+        () => applyExtractionReview({ account, duplicates, result, alreadyApplied, force, selected, selectedContacts, selectedLosses, selectedBuildings, contactCandidates, lossCandidates, buildingCandidates, existingContacts: contactsRes.data, refreshContacts: contactsRes.refetch, refreshLosses: lossesRes.refetch, refreshBuildings: buildingsRes.refetch, onApplied: data => { if (live.current) onChange(data); } }),
         {
           savedMessage: "Applied to the account.",
           errorMessage: "Apply failed",

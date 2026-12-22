@@ -1,6 +1,7 @@
 import {
   DIRECTORY_READS,
   relationshipRead,
+  relationshipTable as table,
   relationshipBatch,
   relationshipCursor,
   relationshipToken,
@@ -38,11 +39,6 @@ export const RELATIONSHIP_WRITES = new Set([
   'relationshipEnd',
   'relationshipChangeManagement',
 ]);
-const table = (model: string) => {
-  const name = process.env[`${model.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase()}_TABLE`];
-  if (!name) throw new Error('Relationship storage is not configured.');
-  return name;
-};
 async function read(model: string, id: string): Promise<RecordData | undefined> {
   return (await db.send(new GetCommand({ TableName: table(model), Key: { id }, ConsistentRead: true }))).Item;
 }

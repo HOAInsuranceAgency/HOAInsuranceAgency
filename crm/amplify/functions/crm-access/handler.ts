@@ -43,7 +43,16 @@ export async function handler(event: Event) {
   if (event.mode === "quote-delete") { await assertUserSession(event.identity); return deleteQuoteAtomically(access, event); }
   if (event.mode === "quote-financial") { await assertUserSession(event.identity); return updateFeeQuoteAtomically(access, event); }
   if (event.mode === "invoice-line-draft") { await assertUserSession(event.identity); return writeInvoiceDraftLine(access, event); }
-  if (event.mode === "write") { await access.write(id(event.model), id(event.operation), object(args.input)); return event.previous; }
+  if (event.mode === "write") {
+    const input = object(args.input);
+    await access.write(id(event.model), id(event.operation), input);
+    // Account identity is checked and written in a single CRM transaction.
+    if (event.model === "Account" && (event.operation === "create" ||
+      event.operation === "update" && ["fein", "name", "legalName", "address", "city", "state", "zip"].some(k => Object.hasOwn(input, k)))) {
+      throw new Error("Use the duplicate-checked CRM form to save account identity fields.");
+    }
+    return event.previous;
+  }
   if (event.mode === "custom-pre") {
     const field = id(event.field);
     await authorizeCustom(access, field, args);

@@ -8,6 +8,7 @@ import { DEFAULT_ACCOUNT_TYPE, DEFAULT_CONTACT_TYPE, isAccountType } from "../..
 import { contactKey, priorCarrierKey } from "../../../../shared/extractionKeys";
 import { NO_UPLOAD_WINDOW_MINUTES } from "../../../../shared/leadUpload";
 import { parsePolicyExpiration, parseUnitCount } from "./fields";
+import { webKey } from '../communications/duplicateIndex';
 import { canonical, hash, get, row, put, commit, conflict, retryableStorage, type Write } from "../communications/store";
 import { pendingWebLeadWorkflow, webLeadAssignmentRow } from "./assignment";
 import { stripLegacyWebsiteAgentNote } from "./brief";
@@ -72,6 +73,7 @@ export const handler: Schema["submitWebLead"]["functionHandler"] = async event =
   const estimateToken = estimationEnabled && carrierInput ? randomBytes(32).toString("base64url") : undefined;
   const submission: Submission = { fingerprint, proofHash: hash(proof), accountId: id, uploadToken: token, estimateToken, snapshot, receivedAt: at };
   const writes: Write[] = [put(row("SUBMISSION", key, submission)), modelPut("Account", id, account),
+    put(row("DUPLICATE_INTAKE", webKey(id), { id })),
     put(row("WORKFLOW", `workflow:${id}`, pendingWebLeadWorkflow(id, name), { accountId: id })), put(webLeadAssignmentRow(id)),
     put(row("OPERATION", `op:intake:${submissionId}`, { type: "IMPORT", state: "READY", submissionId, accountId: id, attempts: 0 }, { accountId: id, dueAt: at })),
     put(row("OPERATION", `op:sms-alert:${submissionId}`, { type: "SMS_ALERT", state: "READY", accountId: id, attempts: 0,

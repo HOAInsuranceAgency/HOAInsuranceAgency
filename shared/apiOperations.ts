@@ -73,6 +73,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   relationshipEnd: 'write',
   relationshipChangeManagement: 'write',
   relationshipSaveAffiliation: 'write',
+  duplicateReview: 'write',
   createLead: 'write',
   prepareLeadDeletion: 'write',
 } as const;
@@ -164,3 +165,7 @@ export const COMMISSION_OPERATION_NAMES = [
 export type CommissionOperationName = typeof COMMISSION_OPERATION_NAMES[number];
 const commissions = new Set<string>(COMMISSION_OPERATION_NAMES);
 export const isCommissionOperationName = (operation: unknown): operation is CommissionOperationName => typeof operation === 'string' && commissions.has(operation);
+
+/** These operations must not invalidate their own CRM readers. */
+export const isDuplicateLookup = (op: unknown) =>
+  op === 'summary' || op === 'audit' || op === 'check' || op === 'flags';

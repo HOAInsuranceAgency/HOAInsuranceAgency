@@ -12,6 +12,7 @@ import { AddressAutocomplete } from "../../lib/googlePlaces";
 import { useFormState } from "../../lib/useFormState";
 import { SaveStatus, useSaveStatus } from "../SaveStatus";
 import { inputValue, num, str } from "../../lib/formCodec";
+import { useDuplicates } from "../../features/duplicates/integration";
 import { IntegerInput, PercentInput } from "../inputs";
 import { PROPERTY_TYPES, PROPERTY_TYPE_LABELS, normalizePropertyType } from "../../../../shared/propertyType";
 import "./DetailsCard.css";
@@ -26,7 +27,8 @@ export default function DetailsCard({
   // One owner for "is the confirmation still true": `useFormState`'s `saved`
   // is left unread and `useSaveStatus` carries saving/saved/error together.
   const saveStatus = useSaveStatus();
-  const { form, setF, patch, markSaved } = useFormState({
+  const duplicates = useDuplicates();
+  const { form, setF, patch, markSaved, dirty } = useFormState({
     address: inputValue(account.address),
     city: inputValue(account.city),
     county: inputValue(account.county),
@@ -61,26 +63,25 @@ export default function DetailsCard({
     }
     await saveStatus.run(
       async () => {
-        onChange(
-          unwrap(
-            await client.models.Account.update({
-              id: account.id,
-              address: str(form.address),
-              city: str(form.city),
-              county: str(form.county),
-              state: str(form.state),
-              zip: str(form.zip),
-              unitCount: num(form.unitCount),
-              propertyType: normalizePropertyType(form.propertyType),
-              rentalPct: num(form.rentalPct),
-              firewallsVerified: form.firewallsVerified,
-              coastal: form.coastal,
-              milesToCoast: form.coastal ? num(form.milesToCoast) : null,
-              otherUpdates: str(form.otherUpdates),
-              fireDistrict: str(form.fireDistrict),
-            })
-          )
-        );
+        const changes = {
+          id: account.id,
+          ...duplicates?.version(account),
+          address: str(form.address),
+          city: str(form.city),
+          county: str(form.county),
+          state: str(form.state),
+          zip: str(form.zip),
+          unitCount: num(form.unitCount),
+          propertyType: normalizePropertyType(form.propertyType),
+          rentalPct: num(form.rentalPct),
+          firewallsVerified: form.firewallsVerified,
+          coastal: form.coastal,
+          milesToCoast: form.coastal ? num(form.milesToCoast) : null,
+          otherUpdates: str(form.otherUpdates),
+          fireDistrict: str(form.fireDistrict),
+        };
+        const result = duplicates?.update ? await duplicates.update(changes) : await client.models.Account.update(changes);
+        onChange(unwrap(result));
         markSaved(submitted);
       },
       { errorMessage: "Save failed" }
@@ -130,6 +131,7 @@ export default function DetailsCard({
         </div>
       </div>
 
+      {dirty && duplicates?.check(account.id, form)}
       <div className="property-details-section">
         <h3>Property facts</h3>
         <div className="property-details-grid">

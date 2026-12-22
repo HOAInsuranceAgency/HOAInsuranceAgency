@@ -54,6 +54,10 @@ export const handler = async () => {
   let producerFailure: unknown;
   try { await migrateProducerIndex({ budgetMs: 10_000 }); }
   catch (error) { producerFailure = error; }
-  await migrateAssignmentIndex();
+  await migrateAssignmentIndex({ budgetMs: 32_000 });
+  if (process.env.DUPLICATE_MAINTENANCE === 'true') {
+    const { runDuplicateMaintenance } = await import('./duplicateMaintenance');
+    await runDuplicateMaintenance(Date.now() + 10_000);
+  }
   if (producerFailure) throw producerFailure;
 };

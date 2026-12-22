@@ -1,4 +1,6 @@
 import { useLiveMembership } from "./lib/useLiveMembership";
+import { HostedDuplicates } from "./features/duplicates/HostedDuplicates";
+import { useDuplicates } from "./features/duplicates/integration";
 import { LiveUpdatesProvider } from "./lib/LiveUpdatesProvider";
 import { Button } from "./components/ui/Button";
 import { Select } from "./components/ui/Select";
@@ -225,7 +227,9 @@ function ProfileGate({ user, signOut }: { user: AuthUser; signOut: () => void })
       <AdminContext.Provider value={(activeRole === "OWNER" || activeRole === "ADMIN") && groups.includes(activeRole)}>
         <LeadDraftScope key={`${user.userId}:${activeRole}`} userId={user.userId} role={activeRole}>
           <LiveUpdatesProvider userId={user.userId} role={activeRole}>
-          <Shell key={activeRole} profile={profile} signOut={guardedSignOut} activeRole={activeRole} roles={rolesFromGroups(groups)} onRoleChange={switchRole} />
+            <HostedDuplicates>
+              <Shell key={activeRole} profile={profile} signOut={guardedSignOut} activeRole={activeRole} roles={rolesFromGroups(groups)} onRoleChange={switchRole} />
+            </HostedDuplicates>
           </LiveUpdatesProvider>
         </LeadDraftScope>
       </AdminContext.Provider>
@@ -369,7 +373,7 @@ function AgencyIdentifiers() {
   );
 }
 
-function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
+export function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
   profile: UserProfile;
   signOut: () => void;
   activeRole: Role;
@@ -379,7 +383,8 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
   const location = useLocation();
   const isAdmin = useIsAdmin();
   const isOwner = useIsOwner();
-  const homePath = isAdmin ? "/" : "/leads";
+  const duplicates = useDuplicates();
+  const homePath = isAdmin && !duplicates?.offline ? "/" : "/leads";
   const [menuOpen, setMenuOpen] = useState(false);
   const navItems = [
     ...NAV_ITEMS.slice(0, 1),
@@ -387,8 +392,9 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
     { to: "/commissions", label: "Commissions", icon: <IconCoin /> },
     ...NAV_ITEMS.slice(1, 4),
     { to: "/relationships", label: "Relationships", icon: <IconUsers /> },
+    ...(duplicates && isOwner ? [{ to: "/duplicate-review", label: "Duplicate review", icon: <IconGrid /> }] : []),
     ...NAV_ITEMS.slice(4),
-  ].filter((item) => item.to !== "/" || isAdmin);
+  ].filter((item) => duplicates?.offline ? ["/leads", "/clients", "/duplicate-review", "/settings"].includes(item.to) : item.to !== "/" || isAdmin);
 
   if (/^\/front-sidebar\/?$/.test(location.pathname)) return <FrontSidebar />;
 
@@ -429,16 +435,18 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
               </Select>
             </div>
           ) : <div className="muted small">{activeRole}</div>}
-          <Button variant="inverse" controlSize="compact" onClick={signOut}>Sign out</Button>
+          {!duplicates?.offline && <Button variant="inverse" controlSize="compact" onClick={signOut}>Sign out</Button>}
         </div>
       </aside>
       <main className="main">
         <UniversalSearch />
+        {duplicates?.notice}
         <AccountsListDataProvider>
           <Routes>
+            {duplicates && isOwner && <Route path="/duplicate-review" element={duplicates.queue} />}
             <Route
               path="/"
-              element={isAdmin ? <Dashboard /> : <Navigate to="/leads" replace />}
+              element={isAdmin && !duplicates?.offline ? <Dashboard /> : <Navigate to="/leads" replace />}
             />
             <Route path="/commissions" element={<Commissions />} />
             <Route path="/owner" element={isOwner ? <OwnerProfitability /> : <Navigate to={homePath} replace />} />

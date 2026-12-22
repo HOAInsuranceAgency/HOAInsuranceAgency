@@ -1,4 +1,4 @@
-import { Stack, RemovalPolicy, Duration, Names, TimeZone } from 'aws-cdk-lib';
+import { CfnOutput, Stack, RemovalPolicy, Duration, Names, TimeZone } from 'aws-cdk-lib';
 import { Schedule, ScheduleExpression, ScheduleTargetInput, ContextAttribute } from 'aws-cdk-lib/aws-scheduler';
 import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets';
 import { Alarm, TreatMissingData } from 'aws-cdk-lib/aws-cloudwatch';
@@ -7,7 +7,7 @@ import type { ITopic } from 'aws-cdk-lib/aws-sns';
 import { Queue, QueueEncryption } from 'aws-cdk-lib/aws-sqs';
 import { fileURLToPath } from 'node:url';
 import { CfnFunction, Code, LayerVersion, type Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
-import { businessBranch, migrationExecution } from './migration-config';
+import { businessBranch, migrationExecution, migrationSchedulesEnabled, steadyStateDeployment } from './migration-config';
 import { AttributeType, BillingMode, Table, TableEncryption } from 'aws-cdk-lib/aws-dynamodb';
 import { Bucket, BucketEncryption, BlockPublicAccess, HttpMethods } from 'aws-cdk-lib/aws-s3';
 import { PolicyStatement, type Policy } from 'aws-cdk-lib/aws-iam';
@@ -102,9 +102,15 @@ export function installCommissions(backend: typeof Backend, communicationTable: 
   const scheduleName = `commission-payroll-${Names.uniqueId(backend.stack).slice(-40)}`;
   worker.addEnvironment('COMMISSION_PAYROLL_SCHEDULE_ARN', workerStack.formatArn({ service: 'scheduler', resource: 'schedule', resourceName: `default/${scheduleName}` }));
   const failed = new Queue(workerStack, 'PayrollScheduleFailures', { encryption: QueueEncryption.SQS_MANAGED, retentionPeriod: Duration.days(14) });
+  const automaticPayroll = steadyStateDeployment && businessBranch === 'main' && migrationSchedulesEnabled && migrationExecution.workersEnabled;
+  const firstPayrollStart = '2027-01-01T05:00:00Z'; // Midnight Eastern, January 1.
+  if (automaticPayroll) {
+    worker.addEnvironment('COMMISSION_PAYROLL_FIRST_MONTH', firstPayrollStart.slice(0, 7));
+    // Preflight must distinguish the prior disabled stack from a released schedule that drifted.
+    new CfnOutput(backend.stack, 'CommissionPayrollStart', { value: firstPayrollStart });
+  }
   new Schedule(workerStack, 'CommissionPayrollSchedule', {
-    // Report emails remain disabled for this release, including production.
-    scheduleName, enabled: false,
+    scheduleName, enabled: automaticPayroll, start: automaticPayroll ? new Date(firstPayrollStart) : undefined,
     description: 'Check approved commission payroll and review deadlines hourly, 8 AM to 5 PM Eastern. Delivery defaults off in settings.',
     schedule: ScheduleExpression.cron({ minute: '0', hour: '8-17', timeZone: TimeZone.AMERICA_NEW_YORK }),
     target: new LambdaInvoke(worker.resources.lambda, { retryAttempts: 2, maxEventAge: Duration.hours(1), deadLetterQueue: failed, input: ScheduleTargetInput.fromObject({ trigger: 'scheduled', scheduleArn: ContextAttribute.scheduleArn, scheduledAt: ContextAttribute.scheduledTime }) }),

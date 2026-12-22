@@ -1,3 +1,4 @@
+import { isDuplicateLookup } from '../../../shared/apiOperations';
 import { formatUsdDollars } from '../../../shared/money';
 import { liveUpdates } from "./liveUpdates";
 import { assertGraphqlErrors } from './apiResponse';
@@ -87,10 +88,10 @@ function isReadOnlyMutation(field: string, argument: unknown): boolean {
   const input = argument && typeof argument === 'object' ? argument as Record<string, unknown> : {};
   if (field === 'commissionAction') return ['intakeWorkspace', 'getStatementIntake', 'previewIntakeSettlement', 'policyIntakeContext', 'getIntakeWorkingDraft', 'payrollWorkspace', 'payrollAudit', 'commissionExceptions', 'commissionRunWorkspace', 'commissionRunReceiptChoices'].includes(String(input.operation));
   if (field === 'crmFile') return input.operation === 'read' || input.operation === 'list';
-  if (field === 'brokerFeeAction') {
+  if (field === 'brokerFeeAction' || (field === 'communicationWrite' && input.operation === 'duplicateReview')) {
     try {
       const value = typeof input.input === 'string' ? JSON.parse(input.input) : input.input;
-      return value?.op === 'status';
+      return field === 'brokerFeeAction' ? value?.op === 'status' : isDuplicateLookup(value?.op);
     } catch { return false; }
   }
   return false;

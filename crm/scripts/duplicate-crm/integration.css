@@ -1,0 +1,23 @@
+@import '../../src/features/duplicates/integration.css';
+.crm-local-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.crm-local-note {
+  color: #335579;
+  background: #edf4fc;
+  border: 1px solid #cfdef0;
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 10px 14px;
+  margin: 0 0 18px;
+}
+.crm-local-note span {
+  margin-right: auto;
+}
+.crm-local-note a {
+  font-weight: 600;
+}

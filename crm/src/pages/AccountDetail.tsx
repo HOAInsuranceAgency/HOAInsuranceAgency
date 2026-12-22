@@ -1,4 +1,5 @@
 import type { LeadSnooze } from "../../../shared/leadSnooze";
+import { useDuplicates } from "../features/duplicates/integration";
 import SuggestedCarriers from '../components/SuggestedCarriers';
 import PackageBrokerFees from '../components/PackageBrokerFees';
 import LeadRecordBrief from "../components/LeadRecordBrief";
@@ -114,6 +115,7 @@ export default function AccountDetail({ profile }: { profile: UserProfile }) {
 }
 
 function AccountDetailPage({ profile }: { profile: UserProfile }) {
+  const duplicates = useDuplicates();
   const [contactRevision, setContactRevision] = useState(0);
   const [headerSnooze, setHeaderSnooze] = useState<LeadSnooze | null | undefined>(undefined);
   const isAdmin = useIsAdmin();
@@ -216,6 +218,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         {account.convertedAt && ` · client since ${fmtDate(account.convertedAt.slice(0, 10))}`}
       </p>
 
+      {duplicates?.check(account.id)}
       <div className="account-workspace-frame">
       <Tabs variant="workspace" id="account-detail" label="Account views" items={tabs.map(([value, label]) => ({ value, label }))} value={activeTab} onChange={selectTab} />
       <TabPanel className="account-workspace-panel" tabsId="account-detail" value={activeTab}>

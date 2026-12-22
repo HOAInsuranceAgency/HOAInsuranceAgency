@@ -7,6 +7,7 @@ import { assertGraphqlErrors } from "../lib/apiResponse";
 import { communicationRequest } from "../lib/communications";
 import { validateAccountFields } from "../lib/accountValidation";
 import { useLiveUpdateBlock } from "../lib/useLiveUpdates";
+import { useDuplicates } from "../features/duplicates/integration";
 import LeadProgressSelect from "./LeadProgressSelect";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
@@ -24,6 +25,7 @@ export default function AccountInlineField({
   children: ReactNode;
   onSaved: () => Promise<void>;
 }) {
+  const duplicates = useDuplicates();
   const field = ACCOUNT_LIST_FIELDS[fieldKey],
     source = fieldKey === "renewal" ? "currentPolicyExpiration" : field.source;
   const [open, setOpen] = useState(false),
@@ -104,10 +106,12 @@ export default function AccountInlineField({
         throw new Error(
           "This field changed while you were editing. Cancel and reopen it to review the latest value.",
         );
-      const result = await client.models.Account.update({
+      const changes = {
         id: accountId,
+        ...duplicates?.version(latest.data),
         [source]: next,
-      });
+      };
+      const result = duplicates?.update ? await duplicates.update(changes) : await client.models.Account.update(changes);
       assertGraphqlErrors(result);
       if (!result.data)
         throw new Error(
