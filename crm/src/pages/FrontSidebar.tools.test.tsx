@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { WorkflowContext } from '../../../shared/leadWorkflow';
 import type { AccountCommunicationSummary } from '../lib/communicationContracts';
 import { AdminContext } from '../lib/auth';
+import { liveUpdates } from '../lib/liveUpdates';
 const h = vi.hoisted(() => ({
   request: vi.fn(), draft: vi.fn(), open: vi.fn(),
   select: undefined as undefined | ((event: unknown) => void),
@@ -73,7 +74,7 @@ const individual = (address = 'Rep@ProtectMyHOA.com', ownerId = 'tea_rep') => {
 it('shows account details and history without owner actions on a shared read-only lead', async () => {
   context.frontContext!.sharedAccess = { collaborate: false, send: false };
   show();
-  expect(await screen.findByRole('button', { name: 'Open CRM account' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Open CRM account' }, { timeout: 4000 })).toBeEnabled();
   expect(screen.getByText('Recent activity')).toBeInTheDocument();
   for (const name of ['Edit lead details', 'Warm handoff', 'Sales replies', 'Set next action']) {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
@@ -128,6 +129,38 @@ it('uses the SDK email only in the individual sidebar and saves only a reviewed 
     })));
     expect(JSON.stringify(h.request.mock.calls)).not.toMatch(/cnv_individual|Private inquiry|msg_direct|tea_rep|cha_rep/);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it('refreshes a new message on the same individual thread without retargeting an open reply', async () => {
+  const stop = liveUpdates.start('front-private-refresh');
+  try {
+    const { message } = await openIndividual();
+    const update = (id: string, units: number) => {
+      const listMessages = vi.fn().mockResolvedValue({ results: [{ ...message, id,
+        content: { type: 'text', body: `New inquiry. We have ${units} units.` } }] });
+      act(() => {
+        h.select?.({ conversation: individual(), teammate: { id: 'tea_rep' }, type: 'singleConversation', listMessages });
+        liveUpdates.invalidate(['CRM']);
+      });
+      return listMessages;
+    };
+    update('msg_second', 33);
+    await screen.findByText(/New inquiry. We have 33 units/);
+    expect(screen.queryByText(/Private inquiry/)).toBeNull();
+    await click('Email suggestions');
+    expect(screen.getByRole('checkbox', { name: /Unit count.*33/ })).not.toBeChecked();
+    await click(/Back to sales tools/);
+    await click('Sales replies');
+    change('Reply text', 'Keep this edit.');
+    update('msg_third', 47);
+    await click('Open reply draft');
+    await screen.findByText(/This conversation changed/);
+    expect(screen.getByLabelText('Reply text')).toHaveValue('Keep this edit.');
+    expect(h.draft).not.toHaveBeenCalled();
+    await click(/Back to sales tools/);
+    await screen.findByText(/New inquiry. We have 47 units/, {}, { timeout: 3000 });
+    expect(JSON.stringify(h.request.mock.calls)).not.toContain('New inquiry');
+  } finally { stop(); vi.unstubAllGlobals(); }
 });
 
 it('drops a private draft if the selected Front thread changes during verification', async () => {

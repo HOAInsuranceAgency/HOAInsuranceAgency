@@ -9,6 +9,9 @@ import { assertGraphqlErrors } from './apiResponse';
 import { client } from './client';
 import { currentContacts, primaryContact } from '../../../shared/contacts';
 import { listAllPages } from '../../../shared/pagination';
+import { reasons as duplicateReasons } from '../../../shared/duplicateRules';
+import type { Check } from '../../../shared/duplicates/model';
+import { buildDraft, call } from '../features/duplicates/service';
 import type { CommunicationInput } from './communicationContracts';
 
 export const blankLead = {
@@ -52,39 +55,59 @@ export function suggestedLead({ subject = '', recipient }: Thread): LeadDraft {
   };
 }
 
-const normalize = (s?: string | null) => (s ?? '').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-function associationKey(s?: string | null) {
-  return normalize(s).replace(/^(the )/, '').replace(/ (?:inc|llc|incorporated)$/, '')
-    .replace(/ (?:h o a|hoa|poa|(?:home ?owners|property owners|condo(?:minium)?)? ?association|condominiums?)$/, '');
+export interface PossibleLead { id: string; name: string; location: string; reasons: string[] }
+export interface LeadReview { matches: PossibleLead[]; nextToken?: string }
+
+type Candidate = { id: string; name: string; address?: string | null; city?: string | null; state?: string | null; zip?: string | null };
+function possibleLead(a: Candidate, reasons: string[]): PossibleLead {
+  return { id: a.id, name: a.name, reasons, location: [a.address, a.city, a.state, a.zip].filter(Boolean).join(', ') };
 }
 
-export interface PossibleLead { id: string; name: string; location: string; reasons: string[] }
-
-export async function findPossibleLeads(draft: LeadDraft): Promise<PossibleLead[]> {
+export async function findPossibleLeads(draft: LeadDraft, session: string, previous?: LeadReview): Promise<LeadReview> {
+  const matches = new Map(previous?.matches.map(m => [m.id, m]));
+  if (!previous) {
+    // Use the same indexed identity check as the save gate. A restricted
+    // warning has no record and must never become a linkable account.
+    const check = await call<Check>({ op: 'check', draft: buildDraft(undefined, draft), session });
+    if (!Array.isArray(check?.matches) || check.invalid) throw new Error('Could not verify duplicate accounts. Try again.');
+    for (const { record, reason } of check.matches) {
+      if (record) matches.set(record.id, possibleLead(record, [duplicateReasons[reason]]));
+    }
+  }
+  // Contact-only similarities are supplemental. Contact has an account index
+  // but no normalized email/phone index. Read one authorized page per click.
   const email = draft.contactEmail.trim().toLowerCase();
   const phone = normalizePhone(draft.contactPhone);
-  // Like CRM search, request only searchable columns through the user's scoped
-  // model lists. Don't declare "no match" if any page of either list failed.
-  const [accounts, contacts] = await Promise.all([
-    listAllPages(nextToken => client.models.Account.list({
-      nextToken, limit: 200, selectionSet: ['id', 'name', 'legalName', 'address', 'city', 'state', 'zip'],
-    })),
-    email || phone ? listAllPages(nextToken => client.models.Contact.list({
-      nextToken, limit: 200, selectionSet: ['accountId', 'email', 'phone', 'validFrom', 'validUntil'],
-    })) : [],
-  ]);
-  const active = currentContacts(contacts);
-  const byEmail = new Set(active.filter(c => email && c.email?.trim().toLowerCase() === email).map(c => c.accountId));
-  const byPhone = new Set(active.filter(c => phone && normalizePhone(c.phone ?? '') === phone).map(c => c.accountId));
-  const name = associationKey(draft.name), address = normalize(draft.address);
-  return accounts.flatMap(a => {
-    const reasons: string[] = [];
-    if (name && [a.name, a.legalName].some(value => associationKey(value) === name)) reasons.push('Name');
-    if (address && address === normalize(a.address) && (!draft.state || !a.state || a.state === draft.state)) reasons.push('Address');
-    if (byEmail.has(a.id)) reasons.push('Contact email');
-    if (byPhone.has(a.id)) reasons.push('Contact phone');
-    return reasons.length ? [{ id: a.id, name: a.name, reasons, location: [a.address, a.city, a.state, a.zip].filter(Boolean).join(', ') }] : [];
-  }).sort((a, b) => b.reasons.length - a.reasons.length || a.name.localeCompare(b.name));
+  if (!email && !phone) return { matches: [...matches.values()] };
+  const page = await client.models.Contact.list({ nextToken: previous?.nextToken, limit: 100,
+    selectionSet: ['accountId', 'email', 'phone', 'validFrom', 'validUntil'] });
+  assertGraphqlErrors(page);
+  if (!Array.isArray(page.data) || page.nextToken && page.nextToken === previous?.nextToken)
+    throw new Error('Could not verify more contacts. Try again.');
+  const contacts = new Map<string, Set<string>>();
+  for (const c of currentContacts(page.data)) {
+    const reasons = contacts.get(c.accountId) ?? new Set<string>();
+    if (email && c.email?.trim().toLowerCase() === email) reasons.add('Contact email');
+    if (phone && normalizePhone(c.phone ?? '') === phone) reasons.add('Contact phone');
+    if (reasons.size) contacts.set(c.accountId, reasons);
+  }
+  // Read account details only for actual contact hits, with bounded concurrency.
+  const ids = [...contacts.keys()];
+  for (let i = 0; i < ids.length; i += 5) {
+    await Promise.all(ids.slice(i, i + 5).map(async id => {
+      const reasons = contacts.get(id)!;
+      const known = matches.get(id);
+      if (known) {
+        matches.set(id, { ...known, reasons: [...new Set([...known.reasons, ...reasons])] });
+        return;
+      }
+      const result = await client.models.Account.get({ id }, { selectionSet: ['id', 'name', 'address', 'city', 'state', 'zip'] });
+      assertGraphqlErrors(result);
+      if (result.data?.id === id) matches.set(id, possibleLead(result.data, [...reasons]));
+    }));
+  }
+  return { matches: [...matches.values()].sort((a, b) => b.reasons.length - a.reasons.length || a.name.localeCompare(b.name)),
+    nextToken: page.nextToken ?? undefined };
 }
 
 export async function loadFrontLead(accountId: string) {

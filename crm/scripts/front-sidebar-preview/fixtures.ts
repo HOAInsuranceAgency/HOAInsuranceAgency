@@ -43,6 +43,9 @@ function notice(message:string) { window.dispatchEvent(new CustomEvent('preview-
 export async function communicationRequest<T=Record<string,unknown>>(op:string,input?:Record<string,unknown>,_write?:boolean):Promise<T> {
   let result:unknown={notice:'Preview only. No real records changed.'};
   if (op === 'context') result = linked ? structuredClone(context) : { workflow: null, team, actorId: role, issues: [], communications: [], tasks: [] };
+  else if (op === 'duplicateReview' && input?.op === 'check') result = {
+    result: { matches: scenario === 'match' ? [{ reason: 'name', record: account }] : [], invalid: false },
+  };
   else if (op === 'linkConversation') { linked = true; result = {}; }
   else if (op === 'createLead' && input) {
     const front = input.front as import('../../../shared/frontLead').FrontLeadCreation;

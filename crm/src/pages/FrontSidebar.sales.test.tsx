@@ -5,7 +5,7 @@ import { addCalendarDays } from '../../../shared/renewalPolicy';
 import { agencyDay } from '../../../shared/agencyTime';
 
 const h = vi.hoisted(() => ({
-  beforeCreate: vi.fn(), request: vi.fn(), accounts: vi.fn(), contacts: vi.fn(), account: vi.fn(), carriers: vi.fn(),
+  beforeCreate: vi.fn(), request: vi.fn(), check: vi.fn(), accounts: vi.fn(), contacts: vi.fn(), account: vi.fn(), carriers: vi.fn(),
   select: undefined as undefined | ((event: unknown) => void),
 }));
 vi.mock('../features/duplicates/integration', () => ({
@@ -33,11 +33,13 @@ beforeEach(() => {
   vi.resetAllMocks();
   linked = false;
   h.beforeCreate.mockResolvedValue({ draft: {}, proof: 'approved-check' });
+  h.check.mockResolvedValue({ matches: [], invalid: false });
   h.accounts.mockResolvedValue({ data: [] });
   h.contacts.mockResolvedValue({ data: [] });
   h.carriers.mockResolvedValue({ data: [] });
   h.account.mockResolvedValue({ data: lead });
   h.request.mockImplementation(async (op, input) => {
+    if (op === 'duplicateReview' && input.op === 'check') return { result: await h.check(input) };
     if (op === 'context') return {
       workflow: linked ? { accountId: 'a1', name: lead.name, disposition: 'ACTIVE', salespersonId: 'rep', version: 1 } : null,
       snooze: linked ? emptyLeadSnooze('a1') : undefined, communications: [], issues: [], tasks: [],
@@ -52,10 +54,15 @@ beforeEach(() => {
   render(<FrontSidebar />);
 });
 
-it('reviews Front details and links a later-page match without creating another lead', async () => {
-  h.accounts.mockResolvedValueOnce({ data: [], nextToken: 'second' })
-    .mockResolvedValueOnce({ data: [{ id: 'existing', name: 'The Oak Lane Homeowners Association, Inc.', state: 'MA' }] });
-  h.contacts.mockResolvedValueOnce({ data: [{ accountId: 'existing', email: 'PAT@example.test' }] });
+// The read-only duplicate index uses the communicationWrite transport.
+const hasWrites = () => h.request.mock.calls.some(([op, input, write]) =>
+  write && !(op === 'duplicateReview' && input.op === 'check'));
+
+it('links an indexed match and checks additional contacts only on request without listing accounts', async () => {
+  const existing = { id: 'existing', name: 'The Oak Lane Homeowners Association, Inc.', state: 'MA' };
+  h.check.mockResolvedValueOnce({ matches: [{ record: existing, reason: 'name' }, { reason: 'address', token: 'restricted' }] });
+  h.contacts.mockResolvedValueOnce({ data: [], nextToken: 'second' })
+    .mockResolvedValueOnce({ data: [{ accountId: 'existing', email: 'PAT@example.test' }] });
   select('cnv_1');
   await click('Create lead');
   expect(screen.getByLabelText('Association or client')).toHaveValue('Oak Lane HOA');
@@ -63,8 +70,19 @@ it('reviews Front details and links a later-page match without creating another 
   expect(screen.getByLabelText('Contact email')).toHaveValue('pat@example.test');
   expect(screen.getByLabelText('Lead source')).toHaveValue('EMAIL');
   await click('Check for duplicates');
-  await screen.findByText('Name and Contact email match');
-  expect(h.request.mock.calls.some(([, , write]) => write)).toBe(false);
+  await screen.findByText('Similar name');
+  expect(h.check).toHaveBeenCalledWith(expect.objectContaining({
+    draft: expect.objectContaining({ name: 'Oak Lane HOA', contactEmail: 'pat@example.test' }), session: expect.any(String),
+  }));
+  expect(h.contacts).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole('button', { name: /^Link to / })).toHaveLength(1);
+  await click('Check more contacts');
+  await screen.findByText('Similar name · Contact email');
+  expect(h.contacts).toHaveBeenLastCalledWith(expect.objectContaining({ nextToken: 'second', limit: 100 }));
+  expect(h.check).toHaveBeenCalledTimes(1);
+  expect(h.accounts).not.toHaveBeenCalled();
+  expect(h.account).not.toHaveBeenCalled();
+  expect(hasWrites()).toBe(false);
   await click('Link to The Oak Lane Homeowners Association, Inc.');
   await screen.findByText('Conversation linked to the existing account.');
   expect(h.request).toHaveBeenCalledWith('linkConversation', { accountId: 'existing', conversationId: 'cnv_1', purpose: 'PROSPECT' }, true);
@@ -109,7 +127,7 @@ it('prefills labeled association fields and reviews them before creating a lead 
   expect(screen.getByLabelText('State')).toHaveValue('MA');
   await click('Check for duplicates');
   await screen.findByText('42 units');
-  expect(h.request.mock.calls.some(([, , write]) => write)).toBe(false);
+  expect(hasWrites()).toBe(false);
   await click('Create and link lead');
   await screen.findByText('Lead created and linked to this conversation.');
   expect(h.request).toHaveBeenCalledWith('createLead', expect.objectContaining({
@@ -119,8 +137,8 @@ it('prefills labeled association fields and reviews them before creating a lead 
 });
 
 it('stops on an incomplete duplicate check and lets a rep deliberately create a separate association for the same manager', async () => {
-  h.accounts.mockResolvedValueOnce({ data: [], errors: [{ message: 'Search temporarily unavailable' }] })
-    .mockResolvedValueOnce({ data: [{ id: 'other', name: 'Birch HOA' }] });
+  h.check.mockRejectedValueOnce(new Error('Search temporarily unavailable'));
+  h.account.mockResolvedValueOnce({ data: { id: 'other', name: 'Birch HOA' } });
   h.contacts.mockResolvedValue({ data: [{ accountId: 'other', email: 'pat@example.test' }] });
   select('cnv_2');
   await click('Create lead');
@@ -139,28 +157,37 @@ it('stops on an incomplete duplicate check and lets a rep deliberately create a 
 });
 
 it('recognizes a phone inquiry even when the CRM formats the number differently', async () => {
-  h.accounts.mockResolvedValue({ data: [{ id: 'a2', name: 'Beach HOA' }] });
-  h.contacts.mockResolvedValue({ data: [{ accountId: 'a2', phone: '(617) 555-0101' }] });
+  h.account.mockResolvedValueOnce({ data: { id: 'a2', name: 'Beach HOA' } });
+  h.contacts.mockResolvedValueOnce({ data: [{ accountId: 'retired', phone: '(617) 555-0101', validUntil: '1999-01-01' }], nextToken: 'more' })
+    .mockResolvedValueOnce({ data: [], errors: [{ message: 'Contact check failed' }] })
+    .mockResolvedValueOnce({ data: [{ accountId: 'a2', phone: '(617) 555-0101' }] });
   select('cnv_sms', { type: 'phone', handle: '+16175550101', name: 'Jules' });
   await click('Create lead');
   expect(screen.getByLabelText('Lead source')).toHaveValue('PHONE');
   await click('Check for duplicates');
-  expect(await screen.findByText('Contact phone match')).toBeVisible();
+  await click('Check more contacts');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Contact check failed');
+  expect(screen.queryByText(/No matches found/)).toBeNull();
+  expect(h.account).not.toHaveBeenCalled();
+  await click('Check more contacts');
+  expect(await screen.findByText('Contact phone')).toBeVisible();
+  expect(h.account).toHaveBeenCalledTimes(1);
+  expect(h.account).toHaveBeenCalledWith({ id: 'a2' }, expect.anything());
   expect(screen.getByRole('button', { name: 'Link to Beach HOA' })).toBeVisible();
 });
 
 it('discards the old review when switching Front conversations during the duplicate search', async () => {
   let finish!: (value: unknown) => void;
-  h.accounts.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  h.check.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   select('cnv_3');
   await click('Create lead');
   await click('Check for duplicates');
   select('cnv_4', { name: 'Alex', handle: 'alex@example.test', type: 'email' });
   await click('Create lead');
-  await act(async () => finish({ data: [lead] }));
+  await act(async () => finish({ matches: [{ record: lead, reason: 'name' }] }));
   expect(screen.getByLabelText('Contact name')).toHaveValue('Alex');
   expect(screen.queryByText('Review new lead')).not.toBeInTheDocument();
-  expect(h.request.mock.calls.some(([, , write]) => write)).toBe(false);
+  expect(hasWrites()).toBe(false);
 });
 
 it('edits only the chosen contact and coverage and updates the address, count and expiration', async () => {

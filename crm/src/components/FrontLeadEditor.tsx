@@ -7,7 +7,7 @@ import { communicationRequest } from '../lib/communications';
 import { isAuthorizationError } from '../../../shared/authorizationError';
 import {
   findPossibleLeads, leadUpdate, loadFrontLead, newLeadRequest,
-  type LeadDraft, type LeadDetails, type PossibleLead,
+  type LeadDraft, type LeadDetails, type LeadReview,
 } from '../lib/frontLead';
 import { useAsyncResource } from '../lib/useAsyncResource';
 import { changesFrontIdentity } from '../../../shared/frontLead';
@@ -44,7 +44,8 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
   const [contactId, setContactId] = useState(saved?.contact?.id ?? '');
   const [carrierId, setCarrierId] = useState(saved?.carrier?.id ?? '');
   const duplicates = useDuplicates();
-  const [matches, setMatches] = useState<PossibleLead[]>();
+  const [review, setReview] = useState<LeadReview>();
+  const matches = review?.matches;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestId = useRef(crypto.randomUUID());
@@ -92,8 +93,8 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
       }
       const request = newLeadRequest(draft, conversationId, requestId.current, salespersonId);
       if (!matches) {
-        const found = await findPossibleLeads(draft);
-        if (mounted.current) setMatches(found);
+        const found = await findPossibleLeads(draft, requestId.current);
+        if (mounted.current) setReview(found);
         return;
       }
       const duplicateCheck = await duplicates?.beforeCreate(draft, salespersonId ?? '', requestId.current);
@@ -136,7 +137,7 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
           {draft.carrierName && <span>Current carrier · {draft.carrierName}</span>}
           {draft.currentPolicyExpiration && <span>Policy expires {draft.currentPolicyExpiration}</span>}
           <span>{[draft.contactName, draft.contactEmail, draft.contactPhone].filter(Boolean).join(' · ')}</span>
-          <Button type="button" variant="link" onClick={() => { setMatches(undefined); setError(''); }}>Edit details</Button>
+          <Button type="button" variant="link" onClick={() => { setReview(undefined); setError(''); }}>Edit details</Button>
         </div>
         {matches.length ? <>
           <h3>Possible duplicates ({matches.length})</h3>
@@ -144,10 +145,17 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
           {matches.map(match => <div className="front-match" key={match.id}>
             <strong>{match.name}</strong>
             {match.location && <span>{match.location}</span>}
-            <span className="muted small">{match.reasons.join(' and ')} match</span>
+            <span className="muted small">{match.reasons.join(' · ')}</span>
             <Button type="button" variant="primary" aria-label={`Link to ${match.name}`} onClick={() => linkExisting(match.id)}>Link this account</Button>
           </div>)}
-        </> : <p className="small" role="status">No matches found in the leads and clients you can access.</p>}
+        </> : !review?.nextToken && <p className="small" role="status">No matches found in the leads and clients you can access.</p>}
+        {review?.nextToken && <>
+          <p className="small" role="status">Account check complete. More contacts are available to check for shared email addresses or phone numbers.</p>
+          <Button type="button" onClick={() => void perform(async () => {
+            const next = await findPossibleLeads(draft, requestId.current, review);
+            if (mounted.current) setReview(next);
+          })}>Check more contacts</Button>
+        </>}
         <p className="muted small">Creating a lead links this conversation as new business.</p>
       </> : <>
         {!saved && <p className="small muted">Review the details from Front before saving.</p>}
@@ -201,7 +209,7 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
       {error && <p role="alert" className="error-text">{error}</p>}
       <div className="front-lead-buttons">
         <Button variant={matches?.length ? 'secondary' : 'primary'} type="submit">
-          {busy ? !saved && !matches ? 'Checking…' : 'Saving…' : saved ? 'Save changes' : !matches ? 'Check for duplicates' : matches.length ? 'Create a separate lead' : 'Create and link lead'}
+          {busy ? !saved && !matches ? 'Checking…' : 'Working…' : saved ? 'Save changes' : !matches ? 'Check for duplicates' : matches.length ? 'Create a separate lead' : 'Create and link lead'}
         </Button>
         <Button variant="link" type="button" onClick={onCancel}>Cancel</Button>
       </div>

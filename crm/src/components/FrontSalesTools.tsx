@@ -67,7 +67,10 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
   const individual = isIndividualThread(conversationId);
   const mail = useAsyncResource(() => individualActivity(context, readIndividual),
     [conversationId, workflow.accountId, context.frontContext?.purpose, refreshKey],
-    { initialData: [], manual: !individual, clearDataOnError: () => true });
+    // The SDK can switch readers without switching conversations. The CRM's
+    // refresh coordinator defers reads during edits and discards stale results.
+    { initialData: [], manual: !individual, clearDataOnError: () => true,
+      live: individual && { intervalMs: 15_000, paused: !!mode } });
   const { response, outreach, email } = customerActivity({ ...context, communications: [...mail.data, ...context.communications] });
   const suggestions = email && summary.updatedAt ? emailSuggestions(email, summary, seed) : [];
   const checklist = submissionChecklist(summary);
@@ -180,7 +183,7 @@ export default function FrontSalesTools({ context, workflow, conversationId, sum
   };
   return <section className="front-sales" aria-label="Sales tools">
     {individual && mail.loading && <p role="status">Checking this conversation in Front…</p>}
-    {individual && mail.error && <p className="front-sales-warning">Front could not load this email. Refresh to try again or copy a reply.</p>}
+    {individual && (mail.error || mail.refreshError) && <p className="front-sales-warning">Front could not load the latest email. Refresh to try again or copy a reply.</p>}
     {notice && <p className="front-sales-success" role="status">{notice}</p>}
     {!mode ? <>
       <div className="front-sales-menu">
