@@ -19,6 +19,11 @@ it('prioritizes overdue follow-up and opens the existing activity workspace', as
   expect(navigate).toHaveBeenCalledWith('activity');
   expect(h.request.mock.calls.every(([operation]) => operation === 'context')).toBe(true);
 });
+it('shows the action saved in Front alongside its note when the follow-up is due', async () => {
+  h.request.mockResolvedValue({ ...context, snooze: { followUpOn: '2026-12-07', action: 'Call the manager', note: 'Ask for loss runs' } });
+  render(<LeadRecordBrief accountId="a" onNavigate={vi.fn()} />);
+  expect(await screen.findByText('Call the manager · Ask for loss runs')).toBeVisible();
+});
 it('shows newest communications and record changes without duplicating notes or exposing internal reports', async () => {
   h.request.mockResolvedValue({ ...context, communications: [
     { id: 'note', at: '2026-12-07T14:00:00Z', channel: 'NOTE', direction: 'INTERNAL', text: 'Board asked for a call' },

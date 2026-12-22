@@ -24,6 +24,10 @@ vi.mock("@aws-sdk/lib-dynamodb", async importOriginal => {
         return { Count: Math.min(matches.length, p.Limit) };
       }
       if (p.IndexName === "website-producers" && h.queryError) throw h.queryError;
+      if (p.IndexName === 'gsi-Account.contacts' && p.ExpressionAttributeValues[':id']) {
+        return { Items: [...h.records.entries()].filter(([key,row]) =>
+          key.startsWith(p.TableName + ':') && row.accountId === p.ExpressionAttributeValues[':id']).map(([, row]) => structuredClone(row)) };
+      }
       if (p.ExpressionAttributeValues[':account']) return { Items: [...h.records.entries()].filter(([key,row]) => key.startsWith(`${p.TableName}:`) && row.accountId === p.ExpressionAttributeValues[':account']).map(([,row])=>row) };
       const v = p.ExpressionAttributeValues;
       let items = [...h.records.entries()].filter(([k,r]) => k.startsWith(`${p.TableName}:`) && r[p.ExpressionAttributeNames["#k"] ?? p.ExpressionAttributeNames["#group"]] === (v[":k"] ?? v[":group"]) && (!v[":after"] || r.id > v[":after"]) && (!v[":through"] || r.id <= v[":through"]) && (!v[":prefix"] || r.accountSort?.startsWith(v[":prefix"])) && (!v[":now"] || r.dueAt <= v[":now"])).map(([,r]) => r);
@@ -63,6 +67,11 @@ vi.mock("@aws-sdk/lib-dynamodb", async importOriginal => {
         }
         if (entry.Update) {
           const v = w.ExpressionAttributeValues;
+          if (v[':previous'] !== undefined && v[':parent'] !== undefined) {
+            if (old?.updatedAt !== v[':previous'] || old?.[w.ExpressionAttributeNames['#parent']] !== v[':parent'])
+              throw Object.assign(new Error('Lead record changed'), { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'ConditionalCheckFailed' }] });
+            continue;
+          }
           const changed = v[":before"] != null ? old?.currentPolicyExpiration !== v[":before"] || old?.updatedAt !== v[":version"] || old?.stage !== v[":lead"] : old?.updatedAt !== v[":old"] || v[":quoted"] && old?.status !== v[":quoted"];
           if (changed) throw Object.assign(new Error("Source record changed"), { name: "TransactionCanceledException", CancellationReasons: [{ Code: "ConditionalCheckFailed" }] });
           continue;
@@ -269,6 +278,281 @@ describe('complete communications reads', () => {
     const { handler } = await import('../../amplify/functions/communications/handler');
     expect(await handler({ arguments: { readOperation: 'team' }, identity: { sub: 'brian', groups: ['ADMIN'] } as never })).toMatchObject({ ok: false, error: 'Could not load teammates' });
     expect(h.profileList).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Front sidebar leads', () => {
+  beforeEach(() => {
+    vi.stubEnv('ACCESS_API_ID', 'fixture');
+    vi.stubEnv('ACCESS_TABLES', JSON.stringify({ Account: 'Account', Contact: 'Contact', Quote: 'Quote' }));
+    vi.stubEnv('ACCESS_INDEXES', JSON.stringify({ 'Contact.accountId': 'gsi-Account.contacts', 'Quote.accountId': 'gsi-Account.quotes' }));
+    const key = 'duplicate-review:v1:state';
+    h.records.set('comms:' + key, row('DUPLICATE_STATE', key, {
+      ready: true, secret: 'fixture', seq: 0, actors: [], actions: [],
+    }));
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const account = { name: 'Maple Court HOA', leadSource: 'EMAIL', address: '10 Willow Ave', unitCount: 12 };
+  const input = {
+    requestId: 'front-create-lead-123456789', fields: account,
+    front: { conversationId: 'cnv_maple', carrierName: 'Example Mutual', contact: { name: 'Pat', email: 'pat@example.test' } },
+  };
+  async function run(operation: string, values: unknown, actor = 'brian') {
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    return handler({ arguments: { operation, input: values }, identity: { sub: actor, groups: ['PRODUCER'] } as never }) as Promise<{ ok: boolean; id: string; error?: string }>;
+  }
+  it('saves the reviewed lead, primary contact, coverage and link together, without sending a reply', async () => {
+    const count = h.transactions.length;
+    const result = await run('createLead', input);
+    expect(result.ok, result.error).toBe(true);
+    expect(h.transactions).toHaveLength(count + 1);
+    expect(h.records.get('Account:' + result.id)).toMatchObject({ ...account, stage: 'LEAD', lastWriteBy: 'brian' });
+    expect(record('workflow:' + result.id).data).toMatchObject({ salespersonId: 'brian', conversationId: 'cnv_maple' });
+    expect(record('front-link:cnv_maple').data).toMatchObject({ accountId: result.id, purpose: 'PROSPECT', context: 'LEAD' });
+    expect(record('conversation-backfill:cnv_maple').accountId).toBe(result.id);
+    const created = [...h.records.values()].filter(item => item.accountId === result.id);
+    expect(created).toContainEqual(expect.objectContaining({ __typename: 'Contact', name: 'Pat', isPrimary: true, email: 'pat@example.test' }));
+    expect(created).toContainEqual(expect.objectContaining({ __typename: 'PriorCarrier', carrierName: 'Example Mutual' }));
+    expect(entries('OPERATION').filter(entry => entry.data.type !== 'ASSIGN')).toEqual([]);
+    expect(await run('createLead', input)).toEqual(result);
+    expect(await run('createLead', { ...input, fields: { ...account, name: 'Other' } })).toMatchObject({ ok: false });
+    expect(await run('createLead', { ...input, requestId: 'front-another-request-12345' })).toMatchObject({ ok: false });
+    expect(h.transactions).toHaveLength(count + 1);
+  });
+  it('uses the production model bindings without separate contact or prior carrier variables', async () => {
+    vi.stubEnv('CONTACT_TABLE', undefined);
+    vi.stubEnv('PRIOR_CARRIER_TABLE', undefined);
+    const created = await run('createLead', input);
+    expect(created.ok, created.error).toBe(true);
+    const keys = [...h.records.keys()];
+    expect(keys.some(k => k.startsWith('Contact-fixture-NONE:'))).toBe(true);
+    expect(keys.some(k => k.startsWith('PriorCarrier-fixture-NONE:'))).toBe(true);
+    const { frontAccountRows } = await import('../../amplify/functions/communications/frontLead');
+    const result = await frontAccountRows('Contact', created.id);
+    expect(result.data).toMatchObject([{ name: 'Pat', accountId: created.id }]);
+    vi.stubEnv('ACCESS_INDEXES', '{}');
+    await expect(frontAccountRows('Contact', created.id)).rejects.toThrow('Account lookup is not configured.');
+  });
+
+  it('requires CRM duplicate review before linking a second conversation to a newly created copy', async () => {
+    const created = await run('createLead', input);
+    expect(created.ok, created.error).toBe(true);
+    const duplicate = await run('createLead', {
+      ...input, requestId: 'front-create-duplicate-12345',
+      front: { ...input.front, conversationId: 'cnv_copy' },
+    });
+    expect(duplicate.ok, duplicate.error).toBe(false);
+    expect(entries('MANUAL_REQUEST')).toHaveLength(1);
+    expect(record('front-link:cnv_copy')).toBeUndefined();
+    expect(h.records.has('Account:' + created.id)).toBe(true);
+  });
+
+  it('rejects invalid contacts, out-of-scope conversations and concurrent links without leaving a lead', async () => {
+    expect((await run('createLead', { ...input, front: { ...input.front, contact: { name: 'Pat', email: 'broken' } } })).ok).toBe(false);
+    vi.mocked(permittedConversation).mockRejectedValueOnce(new Error('Outside permitted inboxes'));
+    expect((await run('createLead', input)).ok).toBe(false);
+    h.beforeWrite = () => h.records.set('comms:front-link:cnv_maple', row('LINK', 'front-link:cnv_maple', { accountId: 'winner' }, { accountId: 'winner' }));
+    expect((await run('createLead', input)).ok).toBe(false);
+    expect(entries('MANUAL_REQUEST')).toEqual([]);
+    expect([...h.records.keys()].some(key => /^(Account|Contact|PriorCarrier):/.test(key))).toBe(false);
+    expect(record('front-link:cnv_maple').accountId).toBe('winner');
+  });
+
+  it('rechecks assignment when linking and leaves a newly deleted account untouched', async () => {
+    await lead();
+    const link = { accountId: 'a1', conversationId: 'cnv_a', purpose: 'PROSPECT' };
+    expect((await run('linkConversation', link, 'sally')).ok).toBe(false);
+    h.beforeWrite = () => h.records.set('comms:deleted-account:a1', row('DELETED_ACCOUNT', 'deleted-account:a1', { accountId: 'a1' }));
+    expect((await run('linkConversation', link)).ok).toBe(false);
+    expect(h.records.has('comms:front-link:cnv_a')).toBe(false);
+  });
+  async function editable() {
+    await lead();
+    await save(row('LINK', 'front-link:cnv_a', { accountId: 'a1', conversationId: 'cnv_a' }, { accountId: 'a1' }));
+    h.records.set('Account:a1', { id: 'a1', ...account, updatedAt: NOW, stage: 'LEAD', notes: 'Existing notes' });
+    h.records.set('Contact:c1', { id: 'c1', accountId: 'a1', updatedAt: NOW, name: 'Pat', phone: '6175550100', isPrimary: true });
+    h.records.set('PriorCarrier:p1', { id: 'p1', accountId: 'a1', updatedAt: NOW, carrierName: 'Old', policyNumber: 'ABC123' });
+    return {
+      accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW,
+      fields: { name: 'Maple Grove HOA', zip: '02110', currentPolicyExpiration: '2027-11-10', unitCount: 32, stage: 'CLIENT', leadSource: 'PHONE' },
+      contact: { id: 'c1', updatedAt: NOW, name: 'Pat Lee', email: 'pat@example.test' },
+      carrier: { id: 'p1', updatedAt: NOW, carrierName: 'Maple Insurance' },
+    };
+  }
+  it('updates the selected current rows only, preserves unrelated fields and rejects a stale replay', async () => {
+    const edit = await editable();
+    const result = await run('updateFrontLead', edit);
+    expect(result.ok, result.error).toBe(true);
+    expect(entries('DUPLICATE_INDEX').length).toBeGreaterThan(0);
+    expect(h.records.get('Account:a1')).toMatchObject({ name: 'Maple Grove HOA', unitCount: 32, zip: '02110', notes: 'Existing notes', stage: 'LEAD', leadSource: 'EMAIL', lastWriteBy: 'brian' });
+    expect(record('workflow:a1').data.name).toBe('Maple Grove HOA');
+    expect(h.records.get('Contact:c1')).toMatchObject({ name: 'Pat Lee', isPrimary: true, phone: null });
+    expect(h.records.get('PriorCarrier:p1')).toMatchObject({ carrierName: 'Maple Insurance', policyNumber: 'ABC123' });
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+  });
+  it('refuses cross-account, former contact, reassigned, client and racing edits without partial writes', async () => {
+    const edit = await editable();
+    const count = h.transactions.length;
+    expect((await run('updateFrontLead', edit, 'sally')).ok).toBe(false);
+    expect((await run('updateFrontLead', { ...edit, conversationId: 'cnv_other' })).ok).toBe(false);
+    h.records.get('Contact:c1')!.validUntil = '2026-08-27';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    delete h.records.get('Contact:c1')!.validUntil;
+    h.records.get('PriorCarrier:p1')!.accountId = 'unrelated';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    h.records.get('PriorCarrier:p1')!.accountId = 'a1';
+    h.records.get('Account:a1')!.stage = 'CLIENT';
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    h.records.get('Account:a1')!.stage = 'LEAD';
+    h.beforeWrite = () => { h.records.get('Contact:c1')!.updatedAt = '2026-09-08T15:00:00Z'; };
+    expect((await run('updateFrontLead', edit)).ok).toBe(false);
+    expect(h.transactions).toHaveLength(count);
+    expect(h.records.get('Account:a1')!.unitCount).toBe(12);
+  });
+  it('adds an approved email contact alongside the primary and rejects duplicate and stale updates', async () => {
+    await editable();
+    // A filtered hasMany scan can report a cursor for other accounts.
+    h.records.get('Account:a1')!.contacts = async () => ({ data: [], nextToken: 'unrelated' });
+    const changes = { accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW, fields: { currentPolicyExpiration: '2027-10-31' },
+      contact: { addContact: true, name: 'Alex Rivera', email: 'alex@example.test' } };
+    expect((await run('updateFrontLead', changes)).ok).toBe(true);
+    expect(h.records.get('Contact:c1')).toMatchObject({ name: 'Pat', isPrimary: true });
+    expect([...h.records.entries()].filter(([key]) => key.startsWith('Contact:')).map(([,v]) => v))
+      .toContainEqual(expect.objectContaining({ name: 'Alex Rivera', isPrimary: false }));
+    expect((await run('updateFrontLead', changes)).ok).toBe(false);
+    const updatedAt = h.records.get('Account:a1')!.updatedAt;
+    expect(await run('updateFrontLead', { ...changes, updatedAt, fields: { unitCount: 27 },
+      contact: { ...changes.contact, email: 'ALEX@example.test' } })).toMatchObject({ ok: false, error: expect.stringMatching(/already/) });
+    expect(h.records.get('Account:a1')!.unitCount).toBe(12);
+  });
+  const transfer = { accountId: 'a1', conversationId: 'cnv_a', version: 1, handoffVersion: 0,
+    decision: 'REQUEST', details: { to: 'sally', summary: 'Renewal soon', outstanding: 'Loss runs', nextAction: 'Call Pat' } };
+  async function access(operation: string, input: unknown, admin = true, read = false) {
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    return handler({ arguments: read ? { readOperation: operation, input } : { operation, input },
+      identity: { sub: admin ? 'admin' : 'brian', groups: [admin ? 'ADMIN' : 'PRODUCER'] } as never });
+  }
+  const bookmark = 'pvt_' + '1'.repeat(64);
+  it('creates a personal bookmark without a shared Front link, history import, assignment or provider access', async () => {
+    const { permittedConversation } = await import('../../amplify/functions/communications/providers');
+    vi.mocked(permittedConversation).mockClear();
+    const personal = { ...input, front: { ...input.front, conversationId: bookmark } };
+    const created = await run('createLead', personal);
+    expect(created.ok, created.error).toBe(true);
+    expect(await run('createLead', personal)).toEqual(created);
+    expect(record('front-bookmark:brian:' + bookmark)).toMatchObject({ kind: 'FRONT_BOOKMARK', accountId: created.id });
+    expect(record('workflow:' + created.id).data.conversationId).toBeUndefined();
+    expect(await access('context', { conversationId: bookmark }, false, true)).toMatchObject({ workflow: { accountId: created.id } });
+    expect(await access('context', { conversationId: bookmark }, true, true)).toMatchObject({ workflow: null });
+    expect((await run('createLead', { ...personal, requestId: 'duplicate-creation-in-front-1234' })).ok).toBe(false);
+    expect(entries('LINK')).toHaveLength(0);
+    expect(h.records.has('comms:conversation-backfill:' + bookmark)).toBe(false);
+    expect(entries('OPERATION')).toHaveLength(0);
+    expect(permittedConversation).not.toHaveBeenCalled();
+  });
+  it('links an existing lead only for its owner and keeps private mail out of the admin transfer', async () => {
+    const edit = await editable();
+    const link = { accountId: 'a1', conversationId: bookmark };
+    const primary = record('workflow:a1').data.conversationId;
+    expect((await run('linkConversation', link, 'sally')).ok).toBe(false);
+    expect((await run('linkConversation', link)).ok).toBe(true);
+    expect(record('workflow:a1').data.conversationId).toEqual(primary);
+    expect((await run('updateFrontLead', { ...edit, ...link, fields: { unitCount: 21 } }, 'sally')).ok).toBe(false);
+    expect((await run('updateFrontLead', { ...edit, ...link, fields: { unitCount: 21 } })).ok).toBe(true);
+    expect((await run('frontHandoff', { ...transfer, ...link })).ok).toBe(true);
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ items: [
+      { accountId: 'a1', conversationId: bookmark, review: { summary: 'Renewal soon', version: 1, handoffVersion: 1 } },
+    ] });
+    const approve = { ...transfer, ...link, decision: 'APPROVE', handoffVersion: 1 };
+    expect(await access('frontHandoff', { ...approve, conversationId: 'pvt_' + '2'.repeat(64) })).toMatchObject({ ok: false });
+    expect(await access('frontHandoff', approve)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('sally');
+    expect(await access('context', { conversationId: bookmark }, false, true)).toMatchObject({ ok: false });
+    expect(entries('COMMUNICATION').every(r => !r.data.conversationId)).toBe(true);
+    expect(entries('OPERATION')).toHaveLength(0);
+  });
+  it('does not hide suggestions or imply more quotes when only unrelated scan results remain', async () => {
+    await editable();
+    const unrelated = async () => ({ data: [], nextToken: 'another-account' });
+    Object.assign(h.records.get('Account:a1')!, { contacts: unrelated, quotes: unrelated });
+    for (let i = 0; i < 30; i++) {
+      h.records.set('Contact:other' + i, { id: 'other' + i, accountId: 'elsewhere' });
+      h.records.set('Quote:other' + i, { id: 'other' + i, accountId: 'elsewhere' });
+    }
+    expect(await access('accountSummary', { accountId: 'a1' }, false, true)).toMatchObject({ ok: true, summary: {
+      contacts: [{ id: 'c1', name: 'Pat' }], quotes: [], moreContacts: false, moreQuotes: false, more: false,
+    } });
+    for (const index of ['gsi-Account.contacts', 'gsi-Account.quotes']) {
+      expect(h.queries).toContainEqual(expect.objectContaining({
+        IndexName: index, KeyConditionExpression: 'accountId = :account',
+        ExpressionAttributeValues: { ':account': 'a1' }, Limit: 26,
+      }));
+    }
+  });
+  it('summarizes only this account’s documents and reports incomplete pages', async () => {
+    await editable();
+    h.records.set('Document:d', { id: 'd', entityId: 'a1', entityType: 'ACCOUNT', name: 'Claims.pdf', category: 'LOSS_RUNS' });
+    h.records.set('Document:e', { id: 'e', entityId: 'a2', entityType: 'ACCOUNT', name: 'Other.pdf', category: 'LOSS_RUNS' });
+    for (let i = 0; i < 26; i++) h.records.set('Quote:q' + i, { id: 'q' + i, accountId: 'a1', status: 'QUOTED' });
+    expect(await access('accountSummary', { accountId: 'a1' }, false, true)).toMatchObject({ ok: true, summary: {
+      address: '10 Willow Ave', unitCount: 12, updatedAt: NOW, moreQuotes: true, moreDocuments: false,
+      documents: [{ name: 'Claims.pdf', category: 'LOSS_RUNS' }],
+    } });
+  });
+  it('requires admin approval, keeps the original briefing, and transfers ownership with a single internal note', async () => {
+    await editable();
+    expect(await run('frontHandoff', transfer)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+    expect(record('front-handoff:a1').data).toMatchObject({ status: 'PENDING', requestedBy: 'brian', ...transfer.details });
+    expect(await access('frontHandoffQueue', {}, false, true)).toMatchObject({ ok: false });
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ ok: true, items: [{ accountId: 'a1', conversationId: 'cnv_a' }] });
+    expect(await access('context', { conversationId: 'cnv_a' }, true, true)).toMatchObject({ frontHandoff: { status: 'PENDING' } });
+    const approval = { ...transfer, handoffVersion: 1, decision: 'APPROVE', details: { ...transfer.details, to: 'tampered' } };
+    expect((await run('frontHandoff', approval)).ok).toBe(false);
+    expect((await run('frontHandoff', { ...transfer, decision: 'TRANSFER' })).ok).toBe(false);
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: true });
+    expect(record('workflow:a1').data.salespersonId).toBe('sally');
+    expect(record('front-handoff:a1').data).toMatchObject({ status: 'COMPLETED', to: 'sally', nextAction: 'Call Pat' });
+    expect(entries('COMMUNICATION').filter(r => r.data.text.includes('Handoff completed'))).toHaveLength(1);
+    expect(entries('OPERATION').filter(r => r.data.type !== 'ASSIGN')).toHaveLength(0);
+    expect(await access('frontHandoffQueue', {}, true, true)).toMatchObject({ items: [] });
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: false });
+  });
+  it('blocks wrong threads, ineligible recipients, stale requests and partial transfers', async () => {
+    await editable();
+    expect((await run('frontHandoff', { ...transfer, conversationId: 'cnv_x' })).ok).toBe(false);
+    expect((await run('frontHandoff', transfer, 'unassigned')).ok).toBe(false);
+    expect((await run('frontHandoff', { ...transfer, details: { ...transfer.details, nextAction: ' ' } })).ok).toBe(false);
+    h.nonProducers.add('sally');
+    expect((await run('frontHandoff', transfer)).ok).toBe(false);
+    h.nonProducers.clear();
+    h.beforeWrite = () => { record('front-link:cnv_a').version++; };
+    expect(await access('frontHandoff', { ...transfer, decision: 'TRANSFER' })).toMatchObject({ ok: false });
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+    expect(entries('COMMUNICATION')).toHaveLength(0);
+    expect((await run('frontHandoff', transfer)).ok).toBe(true);
+    expect((await run('frontHandoff', transfer)).ok).toBe(false);
+    const approval = { ...transfer, handoffVersion: 1, decision: 'APPROVE' };
+    h.disabledUsers.add('sally');
+    expect(await access('frontHandoff', approval)).toMatchObject({ ok: false });
+    expect(record('front-handoff:a1').data.status).toBe('PENDING');
+    expect((await run('frontHandoff', { ...approval, decision: 'CANCEL' })).ok).toBe(true);
+    expect(record('front-handoff:a1').data.status).toBe('CANCELLED');
+    expect(record('workflow:a1').data.salespersonId).toBe('brian');
+  });
+  it('preserves next actions across CRM rescheduling and clears them on completion', async () => {
+    await editable();
+    const { saveLeadSnooze } = await import('../../amplify/functions/communications/snooze');
+    const values = { accountId: 'a1', followUpOn: '2026-09-10', note: 'Ask about the renewal.' };
+    await expect(saveLeadSnooze({ ...values, version: 0, action: ' ' }, 'brian', false)).rejects.toThrow(/action/);
+    const saved = await saveLeadSnooze({ ...values, version: 0, action: ' Call Pat ' }, 'brian', false);
+    expect(saved.action).toBe('Call Pat');
+    const moved = await saveLeadSnooze({ ...values, version: 1, followUpOn: '2026-09-11' }, 'brian', false);
+    expect(moved.action).toBe('Call Pat');
+    const done = await saveLeadSnooze({ accountId: 'a1', version: 2, followUpOn: null, note: '' }, 'brian', false);
+    expect(done.action).toBeUndefined();
+    expect(done.note).toBe('');
   });
 });
 

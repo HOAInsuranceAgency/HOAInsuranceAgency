@@ -119,6 +119,16 @@ function Connected({ children }: { children: ReactNode }) {
     }
   }
   const accounts = data?.accounts ?? [];
+  const beforeEdit: NonNullable<DuplicateIntegration['beforeEdit']> = async (values, requestId) => {
+    let base = accounts.find((a) => a.id === values.id);
+    if (!base || base.version !== values.duplicateVersion) {
+      const fresh = await call<Summary>({ op: 'summary', queue: false, focus: [values.id] });
+      base = fresh.accounts.find((a) => a.id === values.id);
+    }
+    if (!base || base.version !== values.duplicateVersion)
+      throw new Error('Refresh this account before saving changes.');
+    return prepare(buildDraft(base, values), requestId);
+  };
   const duplicates: DuplicateIntegration = {
     notice: active && (
       <div className="crm-duplicates">
@@ -176,16 +186,10 @@ function Connected({ children }: { children: ReactNode }) {
     version: (account) => ({
       duplicateVersion: Date.parse(String((account as { updatedAt?: string }).updatedAt)) || 1,
     }),
+    beforeEdit,
     update: async (values) => {
-      let base = accounts.find((a) => a.id === values.id);
-      if (!base || base.version !== values.duplicateVersion) {
-        const fresh = await call<Summary>({ op: 'summary', queue: false, focus: [values.id] });
-        base = fresh.accounts.find((a) => a.id === values.id);
-      }
-      if (!base || base.version !== values.duplicateVersion)
-        throw new Error('Refresh this account before saving changes.');
       const requestId = crypto.randomUUID();
-      const prepared = await prepare(buildDraft(base, values), requestId);
+      const prepared = await beforeEdit(values, requestId);
       if (!prepared) throw new Error('Changes were not saved. Review the duplicate warning.');
       const result = await call<Result>({ op: 'edit', values, proof: prepared.proof, requestId });
       if (result.blocked || !result.id) throw new Error(result.message);

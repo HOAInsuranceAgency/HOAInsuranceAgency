@@ -15,6 +15,10 @@ export interface DuplicateIntegration {
   ) => Promise<{ data: import('../../lib/client').Account | null; errors?: { message: string }[] }>;
   version: (account: object) => { duplicateVersion?: number };
   check: (id?: string, edits?: Record<string, unknown>, session?: string, salesperson?: string) => ReactNode;
+  beforeEdit?: (
+    values: Record<string, unknown> & { id: string },
+    requestId: string,
+  ) => Promise<{ proof?: string } | null>;
   beforeCreate: (
     values: Record<string, string>,
     salesperson: string,

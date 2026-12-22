@@ -6,11 +6,14 @@ import { useAsyncResource } from "../lib/useAsyncResource";
 import { fmtDate, fmtProviderPhone } from "../lib/client";
 import { leadSourceLabel } from "../lib/communicationLabels";
 import ContactActions from "./ContactActions";
-export default function CommunicationAccountSummary({ accountId, open }: { accountId: string; open: (url: string) => void }) {
-  const resource = useAsyncResource(() => request("accountSummary", { accountId }), [accountId], { initialData: null, errorMessage: "Account details are temporarily unavailable" , live: true });
+import FrontSalesTools, { type SalesThread } from './FrontSalesTools';
+export default function CommunicationAccountSummary({ accountId, open, sales, children }: {
+  accountId: string; open: (url: string) => void; sales?: SalesThread; children?: React.ReactNode;
+}) {
+  const resource = useAsyncResource(() => request("accountSummary", { accountId }), [accountId, sales?.refreshKey], { initialData: null, errorMessage: "Account details are temporarily unavailable" , live: true });
   if (!resource.data) return <div className="front-lead-summary"><p className="muted small">{resource.error || "Loading account details…"}</p>{resource.error && <Button variant="secondary"  onClick={() => void resource.refetch()}>Retry account details</Button>}</div>;
   const s = resource.data.summary;
-  return <section className="front-lead-summary" aria-label="Lead summary">
+  return <><section className="front-lead-summary" aria-label="Lead summary">
     <p className="front-eyebrow">{s.leadSource ? acquisitionLabel(s.leadSource) : leadSourceLabel(s.source)}</p><h1>{s.name}</h1>
     {s.contacts.map(c => <div className="front-contact" key={c.id}>
       {c.name && c.name !== s.name && <strong>{c.name}</strong>}
@@ -31,5 +34,9 @@ export default function CommunicationAccountSummary({ accountId, open }: { accou
       </div>
       {s.more && <p className="muted small">More account details are available in the CRM.</p>}
     </details>
-  </section>;
+  </section>
+    {children}
+    {resource.error ? <p className="error-text" role="alert">{resource.error}</p> :
+      sales && <FrontSalesTools key={accountId} {...sales} summary={s} open={open} refreshSummary={resource.refetch} />}
+  </>;
 }

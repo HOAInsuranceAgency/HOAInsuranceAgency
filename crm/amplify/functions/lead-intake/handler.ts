@@ -25,8 +25,9 @@ export function replay(existing: Submission, fingerprint: string, proof: string)
   }
   return { ok: true, duplicate: true, id: existing.accountId, estimateToken: existing.estimateToken, uploadToken: existing.uploadToken, uploadWindowMinutes: existing.uploadToken ? NO_UPLOAD_WINDOW_MINUTES : null };
 }
-export function modelPut(name: string, id: string, fields: Record<string, unknown>): Write {
-  const tableName = process.env[`${name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`];
+export function modelPut(name: string, id: string, fields: Record<string, unknown>,
+  tableName = process.env[`${name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`],
+): Write {
   if (!tableName) throw new Error("Lead storage needs configuration");
   const at = new Date().toISOString();
   return { Put: { TableName: tableName, Item: { id, __typename: name, createdAt: at, updatedAt: at, ...fields }, ConditionExpression: "attribute_not_exists(id)" } };

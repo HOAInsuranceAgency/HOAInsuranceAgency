@@ -13,14 +13,18 @@ import { retiredTaskOperation } from "../../../../shared/retiredTaskOperations";
 import { tasksRemoved, currentCommunicationIssues } from "./retiredTasks";
 import { isLeadSource } from "../../../../shared/leadSource";
 import { accountPropertyType, normalizePropertyType } from "../../../../shared/propertyType";
-import { historyStopped, restartHistory, type HistoryJob } from "./history";
+import { restartHistory, type HistoryJob } from "./history";
+import { conversationLinkWrites, sidebarThread } from "./conversationLink";
+import { isIndividualThread, sidebarLinkKey } from "../../../../shared/frontLead";
+import { frontAccountRows, frontCreation, updateFrontLead } from "./frontLead";
+import { frontHandoff, frontHandoffQueue, readFrontHandoff } from "./frontHandoff";
 import { reviewOperation, recordCallOutcome, linkActivity } from "./review";
 import { archiveAllowed } from "./cleanup";
 import { randomUUID } from "node:crypto";
 import type { AppSyncIdentityCognito } from "aws-lambda";
 import type { Communication, IntegrationConfig, LeadWorkflow, TeamEligibility } from "../../../../shared/leadWorkflow";
 import { normalizePhone } from "../../../../shared/leadWorkflow";
-import { batchGet, get, row, query, save, put, commit, audit, conflict, check, hash } from "./store";
+import { absent, batchGet, get, row, query, save, put, commit, audit, conflict, check, hash, canonical } from "./store";
 import { authorizedQuoteTerms } from "../../../../shared/quoteAuthorization";
 import { validCalendarDate } from "../../../../shared/renewalPolicy";
 import { config, credentials, saveCredentials, saveConfig, type Credentials } from "./config";
@@ -152,14 +156,35 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         }
         return { ok: true, items };
       }
+      if (op === "frontHandoffQueue") {
+        requireAdmin();
+        const page = await frontHandoffQueue(text(input, 'nextToken', 4000) || undefined);
+        if (page.items.some(row => row.review)) {
+          const names = new Map((await roster()).map(user => [user.userId, user.name]));
+          for (const row of page.items) if (row.review) {
+            row.review.from = names.get(row.review.from) || 'Previous salesperson';
+            row.review.to = names.get(row.review.to) || 'Unavailable salesperson';
+          }
+        }
+        return { ok: true, ...page };
+      }
       if (op === "accountSummary") {
         const id = text(input, "accountId"), client = await dataClient(), account = await client.models.Account.get({ id });
         if (account.errors?.length || !account.data) throw new Error("Could not load this account");
-        const [contacts, quotes, documents] = await Promise.all([account.data.contacts({ limit: 25 }), account.data.quotes({ limit: 25 }), client.models.Document.listDocumentByEntityId({ entityId: id }, { limit: 25 })]);
-        if (contacts.errors?.length || quotes.errors?.length || documents.errors?.length) throw new Error("Could not load account context");
+        const [contacts, quotes, documents] = await Promise.all([
+          frontAccountRows('Contact', id), frontAccountRows('Quote', id),
+          client.models.Document.listDocumentByEntityId({ entityId: id }, { limit: 25 }),
+        ]);
+        if (documents.errors?.length) throw new Error("Could not load account context");
         return { ok: true, summary: { name: account.data.name, source: account.data.source, leadSource: account.data.leadSource, notes: account.data.notes, currentPolicyExpiration: account.data.currentPolicyExpiration,
-          contacts: currentContacts(contacts.data).map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })), quotes: quotes.data.map(q => ({ id: q.id, status: q.status, lines: q.lines })), documents: documents.data.map(d => ({ id: d.id, name: d.name, status: d.ocrStatus })),
-          more: !!(contacts.nextToken || quotes.nextToken || documents.nextToken), url: `${process.env.CRM_BASE_URL}${accountPath(id)}` } };
+          type: account.data.type, updatedAt: account.data.updatedAt, address: account.data.address,
+          city: account.data.city, state: account.data.state, zip: account.data.zip, unitCount: account.data.unitCount,
+          moreDocuments: !!documents.nextToken, moreQuotes: quotes.more, moreContacts: contacts.more,
+          contacts: currentContacts(contacts.data).map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })),
+          quotes: quotes.data.map(q => ({ id: q.id, status: q.status, lines: q.lines })),
+          documents: documents.data.filter(d => d.entityType === 'ACCOUNT' && d.entityId === id)
+            .map(d => ({ id: d.id, name: d.name, status: d.ocrStatus, category: d.category })),
+          more: contacts.more || quotes.more || !!documents.nextToken, url: `${process.env.CRM_BASE_URL}${accountPath(id)}` } };
       }
       if (op === "activity") { const r = await get<Communication>(text(input, "id")); if (!r || r.kind !== "COMMUNICATION") throw new Error("Communication not found"); return { ok: true, communication: safeCommunication({ ...r.data, version: r.version }) }; }
       if (op === "smsComposer") { const c = await config(); if (!c.frontSmsChannelId || !c.activatedAt || c.paused) throw new Error("Activate the shared-line text channel first"); await verifySmsChannel(); return { ok: true, channelId: c.frontSmsChannelId, sender: c.sharedSmsNumber }; }
@@ -191,19 +216,29 @@ export const handler = async (event: { arguments: { operation?: string; readOper
         let accountId = text(input, "accountId");
         let frontContext: import("../../../../shared/leadWorkflow").WorkflowContext["frontContext"] | undefined;
         const conversationId = text(input, "conversationId");
-        if (conversationId) { const conversation = await permittedConversation(conversationId); const link = await get<ConversationLink>(`front-link:${conversation.id}`); accountId = link?.data.accountId ?? ""; frontContext = { conversationId: conversation.id, assigneeId: conversation.assignee?.id, routing: link?.data.routing, purpose: link?.data.purpose, context: link?.data.context, policyId: link?.data.policyId }; }
+        if (conversationId) {
+          const conversation = await sidebarThread(conversationId);
+          const link = await get<ConversationLink>(sidebarLinkKey(actor, conversation.id));
+          accountId = link?.data.accountId ?? "";
+          frontContext = { conversationId: conversation.id, assigneeId: conversation.assignee?.id,
+            routing: link?.data.routing, purpose: link?.data.purpose, context: link?.data.context, policyId: link?.data.policyId };
+        }
         if (!accountId) return { ok: true, workflow: null, tasks: [], communications: [], issues: [], team: await roster() };
-        const [wf, communications, issues, members, settings, health, monitor, syncGap, { account, snooze }] = await Promise.all([
+        const [wf, communications, issues, members, settings, health, monitor, syncGap, handoff, { account, snooze }] = await Promise.all([
           get<LeadWorkflow>(`workflow:${accountId}`),
           query<Communication>("account", accountId, text(input, "nextToken") || undefined, 50, "COMMUNICATION#"),
           accountRows<{ message: string; at: string; resolved?: boolean; sourceId?: string }>(accountId, "ISSUE"), roster(), config(),
           get("health:worker"), get("health:monitor"), get("issue:sync-gap"),
+          conversationId ? readFrontHandoff(accountId) : undefined,
           (async () => {
             const result = await (await dataClient()).models.Account.get({ id: accountId });
             if (result.errors?.length || !result.data) throw new Error("Could not load this account");
             return { account: result.data, snooze: result.data.stage === "LEAD" ? await readLeadSnooze(accountId) : undefined };
           })(),
         ]);
+        if (conversationId && !admin && (wf?.data.salespersonId !== actor || await get(`deleted-account:${accountId}`))) {
+          throw new Error("This record is not available to your account. Contact an administrator if it needs to be assigned to you.");
+        }
         const recent = (value: unknown, maxAge: number) => {
           const age = typeof value === "string" ? Date.now() - Date.parse(value) : NaN;
           return age >= 0 && age <= maxAge;
@@ -214,6 +249,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
           && Array.isArray(monitor?.data.errors) && monitor.data.errors.length === 0 && recent(monitor.data.at, 600_000)
           && (!syncGap || syncGap.data.resolved === true);
         return { ok: true, actorId: actor, trackingHealthy, frontContext, ...(account.stage === "LEAD" ? { snooze } : {}), workflow: wf ? { ...salespersonWorkflow(wf.data), version: wf.version } : null,
+          ...(handoff && account.stage === 'LEAD' ? { frontHandoff: handoff } : {}),
           tasks: [], communications: communications.items.filter(r => r.data.status !== "DRAFT").map(r => safeCommunication({ ...r.data, version: r.version })),
           communicationNextToken: communications.nextToken, issues: issues.filter((_, i) => issueVisibility[i]).map(r => ({ id: r.id, ...r.data })), team: members };
       }
@@ -396,30 +432,21 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       return { ok: true, notice: "The team has taken over and future AI sends are blocked. An email already dispatched may still arrive; this action cannot recall it. Check its delivery state in Front before replying." };
     }
     if (op === "linkConversation") {
-      const accountId = text(input, "accountId"), cnv = (await permittedConversation(text(input, "conversationId"))).id;
-      const wf = await ensureWorkflow(accountId), old = await get<ConversationLink>(`front-link:${cnv}`);
-      if (old && old.accountId !== accountId) throw new Error("This conversation already belongs to another account; review its link first");
+      const accountId = text(input, "accountId"), cnv = (await sidebarThread(text(input, "conversationId"))).id;
+      const wf = await ensureWorkflow(accountId), old = await get<ConversationLink>(sidebarLinkKey(actor, cnv));
+      if (!admin && wf.data.salespersonId !== actor) throw new Error("This record is not available to your account. Contact an administrator if it needs to be assigned to you.");
+      if (old && (old.accountId !== accountId || old.data.accountId !== accountId)) throw new Error("This conversation already belongs to another account. Review its link first.");
       const purpose = input.purpose === "CARRIER" ? "CARRIER" : input.purpose === "PROSPECT" ? "PROSPECT" : old?.data.purpose ?? "PROSPECT";
       const context = ["LEAD", "RENEWAL", "SERVICE"].includes(String(input.context)) ? input.context as Communication["context"] : old?.data.context ?? (wf.data.disposition === "BOUND" ? "SERVICE" : "LEAD");
       const policyId = context === "RENEWAL" ? text(input, "policyId") || old?.data.policyId : undefined;
       if (policyId) { const policy = await (await dataClient()).models.Policy.get({ id: policyId }); if (policy.errors?.length || policy.data?.accountId !== accountId) throw new Error("Choose a policy on this account"); }
       if (context === "RENEWAL" && !policyId) throw new Error("Choose the policy this renewal concerns");
-      const changed = old?.data.purpose !== purpose || old?.data.context !== context || old?.data.policyId !== policyId;
-      const writes = [];
-      if (changed) writes.push(put(row("LINK", `front-link:${cnv}`, { accountId, conversationId: cnv, purpose, context, policyId, routing: old?.data.routing === "MANUAL" ? "MANUAL" : "SALESPERSON" }, { accountId, previous: old }), old));
-      if (!wf.data.conversationId && purpose === "PROSPECT") writes.push(put(row("WORKFLOW", wf.id, { ...wf.data, conversationId: cnv, version: wf.version + 1 }, { accountId, previous: wf }), wf));
-      if (changed) {
-        writes.push(put(row("LIFECYCLE", `lifecycle:conversation-context:${cnv}:${old?.version ?? 0}`, { accountId }, { accountId, dueAt: new Date().toISOString() })));
-        const handlerId = wf.data.salespersonId;
-        const handler = handlerId ? await get<TeamEligibility>(`eligibility:${handlerId}`) : undefined;
-        if (handler?.data.frontId) writes.push(put(operationRow(`op:link-route:${cnv}:${old?.version ?? 0}`, { type: "ASSIGN", accountId, conversationId: cnv, assigneeId: handler.data.frontId })));
-      }
-      const backfillId = `conversation-backfill:${cnv}`, backfill = await get<HistoryJob>(backfillId);
-      if (changed || !backfill || historyStopped(backfill)) writes.push(put(restartHistory(backfillId, cnv, accountId, backfill), backfill));
-      if (writes.length) {
-        if (!changed && old) writes.push(check(old));
-        writes.push(audit(accountId, actor, changed ? "Conversation linked" : "Conversation link repaired", { cnv, purpose }));
-      }
+      const makePrimary = !isIndividualThread(cnv) && !wf.data.conversationId && purpose === "PROSPECT";
+      const writes = await conversationLinkWrites({ accountId, conversationId: cnv, purpose, context, policyId }, old, wf.data.salespersonId, actor, makePrimary);
+      if (makePrimary) {
+        writes.push(put(row("WORKFLOW", wf.id, { ...wf.data, conversationId: cnv, version: wf.version + 1 }, { accountId, previous: wf }), wf));
+      } else if (writes.length) writes.push(check(wf));
+      if (writes.length) writes.push(absent(`deleted-account:${accountId}`));
       await commit(writes); return { ok: true };
     }
     if (op === "linkActivity") { await linkActivity(input as unknown as Parameters<typeof linkActivity>[0], actor); return { ok: true }; }
@@ -457,11 +484,23 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       if (input.publishToFront === true) writes.push(put(operationRow(`op:${id}`, { type: "COMMENT", accountId, text: body })));
       await commit(writes); return { ok: true };
     }
+    if (op === "frontHandoff") return { ok: true, ...await frontHandoff(input, actor, admin) };
+    if (op === "updateFrontLead") {
+      await updateFrontLead(input, identity, admin, event.request);
+      return { ok: true };
+    }
     if (op === "createLead") {
       const requestId = text(input, "requestId"), fields = object(input.fields), name = text(fields, "name", 200);
       if (!name || !/^[a-zA-Z0-9-]{20,100}$/.test(requestId)) throw new Error("A name and valid request ID are required");
-      const key = `manual:${actor}:${requestId}`, existing = await get<{ accountId: string }>(key);
-      if (existing) return { ok: true, id: existing.data.accountId };
+      const key = `manual:${actor}:${requestId}`;
+      type Receipt = { accountId: string; frontFingerprint?: string };
+      const frontFingerprint = input.front === undefined ? undefined : hash(canonical({ fields, front: input.front, salespersonId: input.salespersonId }));
+      function replay(receipt: Receipt) {
+        if (receipt.frontFingerprint !== frontFingerprint) throw new Error("This request already created a different lead. Refresh the conversation before continuing.");
+        return { ok: true, id: receipt.accountId };
+      }
+      const existing = await get<Receipt>(key);
+      if (existing) return replay(existing.data);
       if (!isLeadSource(fields.leadSource)) throw new Error("Choose a lead source before creating the lead");
       if (fields.propertyType != null && fields.propertyType !== "" && !normalizePropertyType(fields.propertyType)) throw new Error("Choose a valid property type");
       const id = randomUUID(), wf = await defaultWorkflow(id, name);
@@ -477,10 +516,30 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       for (const field of ["unitCount", "totalInsuredValue"]) if (fields[field] != null && fields[field] !== "") {
         const value = Number(fields[field]); if (!Number.isFinite(value) || value < 0 || field === "unitCount" && !Number.isInteger(value)) throw new Error("Enter valid units and insured value"); account[field] = value;
       }
+      const extra = input.front === undefined ? [] : await frontCreation(input.front, fields, wf, actor);
       const { duplicateCreate } = await import('./duplicates');
-      const reviewWrites = await duplicateCreate(identity, event.request, account, id, requestId, object(input.duplicateCheck));
-      try { await commit([...reviewWrites, modelPut("Account", id, account), put(row("WORKFLOW", `workflow:${id}`, wf, { accountId: id })), ...(wf.salespersonId && !wf.assignmentIssue ? [activeTeamUserCheck(wf.salespersonId)] : []), put(row("MANUAL_REQUEST", key, { accountId: id })), audit(id, actor, "Lead created", { name })]); }
-      catch(e) { if (conflict(e)) { const winner = await get<{ accountId: string }>(key); if (winner) return { ok: true, id: winner.data.accountId }; } throw e; }
+      const duplicateCheck = { ...object(input.duplicateCheck) };
+      if (input.front !== undefined) {
+        // Front has no FEIN field. Review the same contact the transaction saves.
+        const contact = object(object(input.front).contact);
+        duplicateCheck.draft = { contactName: contact.name, contactEmail: contact.email, contactPhone: contact.phone };
+      }
+      const reviewWrites = await duplicateCreate(identity, event.request, account, id, requestId, duplicateCheck);
+      try {
+        await commit([
+          ...reviewWrites,
+          modelPut("Account", id, account), put(row("WORKFLOW", `workflow:${id}`, wf, { accountId: id })),
+          ...(wf.salespersonId && !wf.assignmentIssue ? [activeTeamUserCheck(wf.salespersonId)] : []),
+          put(row("MANUAL_REQUEST", key, { accountId: id, frontFingerprint })), audit(id, actor, "Lead created", { name }),
+          ...extra,
+        ]);
+      } catch (e) {
+        if (conflict(e)) {
+          const winner = await get<Receipt>(key);
+          if (winner) return replay(winner.data);
+        }
+        throw e;
+      }
       return { ok: true, id };
     }
     if (op === "backfill") {

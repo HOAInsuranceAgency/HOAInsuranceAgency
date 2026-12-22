@@ -30,7 +30,8 @@ export async function saveLeadProgress(accountId: string, progress: unknown, ver
     if (!followUp.followUpOn) throw new Error('Declined and Follow Up require a future follow-up date.');
     const values = validateLeadSnooze(followUp.followUpOn, followUp.note ?? old?.data.note ?? '', agencyDay(at));
     const nextSnooze = row<LeadSnooze>('LEAD_SNOOZE', `lead-snooze:${accountId}`, {
-      accountId, ...values, version: (old?.version ?? 0) + 1, updatedAt: at, updatedBy: actor,
+      accountId, ...values, ...(old?.data.action ? { action: old.data.action } : {}),
+      version: (old?.version ?? 0) + 1, updatedAt: at, updatedBy: actor,
     }, { accountId, previous: old });
     writes.push(put(nextSnooze, old), audit(accountId, actor, 'Lead follow-up scheduled with status', {
       from: old?.data.followUpOn ?? null, to: values.followUpOn, status: leadProgress,
