@@ -142,15 +142,6 @@
   gap: 4px 8px;
   margin-bottom: 3px;
 }
-.crm-match-name .ui-button[data-variant='link'] {
-  min-height: 0;
-  border: 0;
-  padding: 0;
-  font-size: 15px;
-  line-height: 1.4;
-  text-align: left;
-  white-space: normal;
-}
 .crm-match-evidence {
   border-left: 1px solid var(--match-line, var(--border));
   padding-left: 18px;
