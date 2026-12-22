@@ -12,7 +12,8 @@ const result = await build({
   plugins: [{ name: 'fictional-workspace', setup(b) {
     b.onResolve({ filter: /^\/fonts\/[\w.-]+\.woff2$/ }, args => ({ path: resolve(root, 'public', args.path.slice(1)) }));
     b.onResolve({ filter: /^\.\.\/lib\/auth$/ }, () => ({ path: resolve(root, 'scripts/preview-support/auth.ts') }));
-    b.onResolve({ filter: /^(?:@frontapp\/plugin-sdk|\.\.\/lib\/(?:communications|client)|\.\/client)$/ }, () => ({ path: mock }));
+    // The duplicate review service imports the same client from one level deeper.
+    b.onResolve({ filter: /^(?:@frontapp\/plugin-sdk|(?:\.\.\/)+lib\/(?:communications|client)|\.\/client)$/ }, () => ({ path: mock }));
   } }],
 });
 const css=result.outputFiles.find(f=>f.path.endsWith('.css'))?.text??'';
