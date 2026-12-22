@@ -15,7 +15,8 @@ it.each(['main','staging'])('keeps reminders off and protects payroll and polici
  const communication=table('Communication'),commission=table('Commission'),access=table('UserAccess'),account=table('Account');
  const lambda=new Function(stack,'Worker',{code:Code.fromInline('exports.handler=async()=>{}'),handler:'index.handler',runtime:Runtime.NODEJS_22_X});
  const fn={resources:{lambda},addEnvironment:(key:string,value:string)=>lambda.addEnvironment(key,value)};
- const backend:any={stack,salesWorkflowReminders:fn,communications:{addEnvironment:vi.fn()},data:{resources:{tables:{Account:account}}},auth:{resources:{userPool:{userPoolId:'pool',userPoolArn:'arn:aws:cognito-idp:us-east-1:123456789012:userpool/pool'}}}};
+ const reviewer=new Function(stack,'Reader',{code:Code.fromInline('exports.handler=async()=>{}'),handler:'index.handler',runtime:Runtime.NODEJS_22_X});
+ const backend:any={stack,salesWorkflowReminders:fn,communications:{addEnvironment:vi.fn(),resources:{lambda:reviewer}},data:{resources:{tables:{Account:account}}},auth:{resources:{userPool:{userPoolId:'pool',userPoolArn:'arn:aws:cognito-idp:us-east-1:123456789012:userpool/pool'}}}};
  vi.stubEnv('HOA_SALES_REMINDERS_RELEASE','false');
  try{installSalesWorkflowReminders(backend,communication,commission,access,new Topic(stack,'Alerts'),'sender@example.invalid','https://crm.example.invalid');
  const template=Template.fromStack(stack);

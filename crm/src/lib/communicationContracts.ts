@@ -72,7 +72,7 @@ export interface CommunicationReadContracts {
   packageProgress: Operation<{accountId:string;optionId:string},import('../../../shared/salesProgress').PackageProgress>;
   handoffResources: Operation<{accountId:string},import('../../../shared/salesProgress').HandoffResources>;
   paperProposalContext: Operation<{accountId:string;proposalId:string},import('../../../shared/proposalClient').PaperProposalContext>;
-  policyHandoffs: Operation<{accountId:string},{handoffs:import('../../../shared/policyHandoff').HandoffView[];actorId?:string;administrator?:boolean;canApprovePolicyNumber?:boolean}>;
+  policyHandoffs: Operation<{accountId:string},{handoffs:import('../../../shared/policyHandoff').HandoffView[];actorId?:string;accountEligibleIds?:string[];administrator?:boolean;canApprovePolicyNumber?:boolean}>;
   bindingEvidenceDocument: Operation<{accountId:string;quoteId:string;historyVersion?:number;proposalId?:string;intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'},{url:string}>;
   bindingWorkflow: Operation<{accountId:string;quoteId:string},import('../../../shared/bindingWorkflow').BindingContext>;
   proposalAcceptanceHistory: Operation<{accountId:string;optionId:string},{proposals:NonNullable<import('../../../shared/proposalClient').ProposalAcceptanceContext['proposal']>[]}>;
@@ -88,8 +88,9 @@ export interface CommunicationReadContracts {
   carrierWork: Operation<{ accountId: string }, { work: import('../../../shared/carrierWork').CarrierWork; losses: import('../../../shared/carrierWork').CarrierLossFact[] }>;
   documentUploadLink: Operation<{ accountId: string }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   leadProgress: Operation<{ accountId: string }, { workflow: LeadWorkflow | null; snooze: import("../../../shared/leadSnooze").LeadSnooze }>;
+  salesWorkflowReminderPreview: Operation<{version:number; settings?:SalesWorkflowSettings; nextToken?:string}, import('../../../shared/reminderRouting').ReminderPreview>;
   salesWorkflowReminderStatus: Operation<{ nextToken?: string }, WorkflowReminderStatus>;
-  salesWorkflowSettings: Operation<EmptyInput, { settings: SalesWorkflowSettings; version: number }>;
+  salesWorkflowSettings: Operation<EmptyInput, { settings: SalesWorkflowSettings; version: number; globalIds?: string[]; ownerIds?: string[]; enabledIds?: string[] }>;
   accountPermissions: Operation<{ accountId: string }, { assigned: boolean; level: 'OWN' | SalespersonAccessPolicy['level']; edit: boolean; collaborate: boolean; send: boolean; invoice: boolean; bind: boolean }>;
   salespersonAccessSettings: Operation<EmptyInput, { policy: SalespersonAccessPolicy; version: number; updatedAt?: string; updatedBy?: string }>;
   team: Operation<EmptyInput, { team: TeamEligibility[]; actorId?: string }>;
@@ -126,7 +127,7 @@ export interface CommunicationWriteContracts {
   duplicateReview: Operation<import('../features/duplicates/model').Request, {result: unknown}>;
   preparePaperProposal: Operation<{accountId:string;proposalId:string;signerId:string;intent:import('../../../shared/proposalAcceptance').ProposalSignedRecord['intent'];blankDecisions?:boolean;decision:import('../../../shared/proposalAcceptance').ProposalDecision},{packetId:string;url:string}>;
   verifyPaperProposal: Operation<{accountId:string;proposalId:string;packetId:string;documentId:string;documentVersion:string;name:string;title:string;signedAt:string;evidence:string;decision?:import('../../../shared/proposalAcceptance').ProposalDecision;exactVersionReviewed:boolean;signatureReviewed:boolean;authorityReviewed:boolean;decisionsReviewed:boolean},{recordId:string}>;
-  updatePolicyHandoff: Operation<{accountId:string;policyId:string;version:number;action:'TASK'|'REQUEST_OWNER'|'ACCEPT_OWNER'|'REQUEST_TASK_OWNER'|'ACCEPT_TASK_OWNER'|'TASK_BACKUPS'|'TASK_RESPONSIBILITY'|'REPORT_DISCREPANCY'|'PROPOSE_POLICY_NUMBER';missingNumberVersion?:string;policyNumber?:string;userId?:string;backupIds?:string[];taskId?:string;status?:string;evidence?:string;nextFollowUpAt?:string;carrierPromisedAt?:string},{version:number}>;
+  updatePolicyHandoff: Operation<{accountId:string;policyId:string;version:number;action:'START_TASK'|'RECALCULATE_DATES'|'TASK'|'REQUEST_OWNER'|'ACCEPT_OWNER'|'REQUEST_TASK_OWNER'|'ACCEPT_TASK_OWNER'|'TASK_BACKUPS'|'TASK_RESPONSIBILITY'|'REPORT_DISCREPANCY'|'PROPOSE_POLICY_NUMBER';startedAt?:string;dateChanges?:import('../../../shared/policyHandoff').DeadlineChange[];missingNumberVersion?:string;policyNumber?:string;userId?:string;backupIds?:string[];taskId?:string;status?:string;evidence?:string;nextFollowUpAt?:string;carrierPromisedAt?:string},{version:number}>;
   recordBindingRequest: Operation<{replaceConfirmedProposalId?:string;accountId:string;quoteId:string;proposalId:string;version:number;evidence:string;carrierDeadlineAt?:string;applicationRecordId?:string;applicationVerified?:boolean;documentId?:string;documentVersion?:string;requirementsReviewed:boolean},import('../../../shared/bindingWorkflow').BindingContext>;
   recordCarrierConfirmation: Operation<{accountId:string;quoteId:string;proposalId:string;version:number;evidence:string;documentId?:string;documentVersion?:string;requirementsReviewed:boolean;effectiveAt:string},import('../../../shared/bindingWorkflow').BindingContext>;
   sendProposalInvitation: Operation<{accountId:string;optionId:string;proposalId:string;signerId:string;url:string},{sent:true;signerId:string;reference:string}>;
@@ -140,7 +141,7 @@ export interface CommunicationWriteContracts {
   updateCarrierWork: Operation<{ accountId: string; version: number; carrierId: string; action: 'add' | 'remove' }, { work: import('../../../shared/carrierWork').CarrierWork }>;
   renewDocumentUploadLink: Operation<{ accountId: string; portalId: string | null; version: number }, import("../../../shared/documentUploadLink").DocumentUploadLink>;
   saveLeadProgress: Operation<{ accountId: string; leadProgress: import("../../../shared/leadProgress").LeadProgress; version: number; followUpOn?:string;snoozeVersion?:number;note?:string }, { workflow: LeadWorkflow; snooze:import("../../../shared/leadSnooze").LeadSnooze }>;
-  saveSalesWorkflowSettings: Operation<{ settings: SalesWorkflowSettings; version: number }, { settings: SalesWorkflowSettings; version: number }>;
+  saveSalesWorkflowSettings: Operation<{ settings: SalesWorkflowSettings; version: number }, { settings: SalesWorkflowSettings; version: number; globalIds?: string[]; ownerIds?: string[]; enabledIds?: string[] }>;
   saveSalespersonAccessSettings: Operation<{ policy: SalespersonAccessPolicy; version: number }, { policy: SalespersonAccessPolicy; version: number; updatedAt: string; updatedBy: string }>;
   setResponsibilities: Operation<{ accountId: string; salespersonId: string; version: number }, { workflow: LeadWorkflow }>;
   saveEligibility: Operation<{ userId: string; version: number } & EligibilityPatch, { member: TeamEligibility }>;

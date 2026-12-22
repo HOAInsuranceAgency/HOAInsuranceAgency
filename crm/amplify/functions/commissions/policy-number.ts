@@ -1,4 +1,4 @@
-import {internalDeadline} from '../../../../shared/salesWorkflowCalendar';
+import {startTarget} from '../../../../shared/handoffTiming';
 import {sendCrmWrite} from '../live-write';
 import {createHash} from 'node:crypto';
 import {QueryCommand} from '@aws-sdk/lib-dynamodb';
@@ -37,7 +37,7 @@ export async function reviewPolicyNumber(event:Event,input:Data){
   else if(pending)changes.push({kind:'PENDING_SETUP',value:{...pending,policyNumber:request.proposedNumber},previous:pending});
   extras.push({Update:{TableName:tableName('Policy'),Key:{id:policyId},UpdateExpression:'SET policyNumber = :number, updatedAt = :at, lastWriteBy = :actor',ConditionExpression:'updatedAt = :old',ExpressionAttributeValues:{':number':request.proposedNumber,':at':at,':actor':actor,':old':request.policyVersion}}});
   // Issued documents keep their original reference. The updated policy needs fresh review/delivery.
-  for(const task of data.tasks.filter(t=>['policyReview','policyDelivery'].includes(t.id))){task.status='OPEN';if(task.id==='policyReview')Object.assign(task,internalDeadline(at,settings.deadlines.policyReview,settings));delete task.completedAt;delete task.completedBy;delete task.nextFollowUpAt;}
+  for(const task of data.tasks.filter(t=>['policyReview','policyDelivery'].includes(t.id))){task.status='OPEN';if(task.id==='policyReview')startTarget(task,at,settings);delete task.completedAt;delete task.completedBy;delete task.nextFollowUpAt;}
  }else extras.push({ConditionCheck:{TableName:tableName('Policy'),Key:{id:policyId},ConditionExpression:'updatedAt = :at',ExpressionAttributeValues:{':at':policy.updatedAt}}});
  const next=row('POLICY_HANDOFF',handoff.id,data,{accountId,previous:handoff});
  extras.push(put(next,handoff),audit(accountId,actor,'Reviewed final policy number',{policyId,request:data.policyNumberChange}));

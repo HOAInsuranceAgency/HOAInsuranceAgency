@@ -123,3 +123,12 @@ it('clears a failed task update error when canceling the editor',async()=>{
  await userEvent.click(screen.getByRole('button',{name:'Cancel'}));
  expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('records receipt before starting the binder clock and keeps confirmation separate from delivery',async()=>{
+ handoff.tasks.unshift({id:'binderDelivery',label:'Deliver binder',ownerId:'rep',status:'OPEN',backupIds:[],awaitingStart:'BINDER_RECEIPT',dueAt:''});
+ render(<PolicyHandoffs accountId="a"/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Binder received'}));
+ expect(screen.getByLabelText(/Received at/)).toBeVisible();
+ await userEvent.click(screen.getByRole('button',{name:/Confirm and start/}));
+ expect(h.request).toHaveBeenCalledWith('updatePolicyHandoff',expect.objectContaining({action:'START_TASK',taskId:'binderDelivery',startedAt:expect.any(String)}),true);
+});

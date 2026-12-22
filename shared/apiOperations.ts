@@ -36,6 +36,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   documentUploadLink: 'read',
   renewDocumentUploadLink: 'write',
   salesWorkflowSettings: 'read',
+  salesWorkflowReminderPreview: 'read',
   salesWorkflowReminderStatus: 'read',
   saveSalesWorkflowSettings: 'write',
   salespersonAccessSettings: 'read',

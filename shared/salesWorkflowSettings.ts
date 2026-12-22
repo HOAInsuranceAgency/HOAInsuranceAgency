@@ -70,8 +70,21 @@ function days(value: unknown): number {
   if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 60) throw new Error('Choose 1–60 business days.');
   return Number(value);
 }
-/** Explicit parsing avoids persisting arbitrary permissions or unknown fields. */
+/** Keep older records readable so an administrator can repair a digest that
+ * was allowed on an early-closing day. New drafts and writes remain strict. */
 export function parseSalesWorkflowSettings(value: unknown): SalesWorkflowSettings {
+  const settings = parseStoredWorkflowSettings(value);
+  validateDigestWindow(settings);
+  return settings;
+}
+
+export function validateDigestWindow({digestAt, closeAt, closures}: SalesWorkflowSettings) {
+  if (digestAt >= closeAt) throw new Error('Choose a morning digest before closing time.');
+  const closure = closures.find(day => day.closeAt && digestAt >= day.closeAt);
+  if (closure) throw new Error('Choose a digest before the early closing time on ' + closure.date + '.');
+}
+
+export function parseStoredWorkflowSettings(value: unknown): SalesWorkflowSettings {
   const raw = record(value);
   const timezone = raw.timezone;
   if (typeof timezone !== 'string' || timezone.length > 80) throw new Error('Choose a valid timezone.');
@@ -109,7 +122,7 @@ export function parseSalesWorkflowSettings(value: unknown): SalesWorkflowSetting
 /** Missing or unavailable people remain visible, never silently replaced by a role label. */
 export function resolveWorkflowOwner(settings: SalesWorkflowSettings, role: OwnerRole, assignedRepId: string | undefined, availableUserIds: ReadonlySet<string>) {
   const rule = settings.owners[role];
-  const candidates = [rule.primaryUserId || (role === 'servicing' ? assignedRepId : undefined), ...rule.backupUserIds].filter((id): id is string => !!id);
+  const candidates = [rule.primaryUserId || (role === 'servicing' ? assignedRepId : undefined), ...rule.backupUserIds, role === 'servicing' ? assignedRepId : undefined].filter((id): id is string => !!id);
   const userId = candidates.find(id => availableUserIds.has(id)) ?? null;
   return { userId, needsAssignment: !userId, usedBackup: !!userId && userId !== candidates[0] };
 }
