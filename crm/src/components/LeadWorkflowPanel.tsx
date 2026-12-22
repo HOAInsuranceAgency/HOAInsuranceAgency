@@ -42,7 +42,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
   accountId?: string; conversationId?: string; onOpen?: (url: string) => void; seed?: LeadDraft;
   onReplyDraft?: (messageId: string, body: string) => Promise<void>;
 }) {
-  const permissions = useAccountPermissions();
+  const accountPermissions = useAccountPermissions();
   const isAdmin = useIsAdmin();
   const compact = !!onOpen;
   const [editingTeam, setEditingTeam] = useState(false);
@@ -66,6 +66,8 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
   useLiveUpdateBlock(busy || editingLead || salesInteracting || editingTeam || !!note.trim() || snoozeInteracting || loadingOlder);
   const resource = useAsyncResource(() => request("context", { accountId, conversationId }), [accountId, conversationId], { initialData: EMPTY, errorMessage: "Could not load account communications", clearDataOnError: isAuthorizationError, live: { intervalMs: 15_000 } });
   const { workflow, communications, team, issues } = resource.data;
+  const sharedAccess = resource.data.frontContext?.sharedAccess;
+  const permissions = sharedAccess ? { ...accountPermissions, ...sharedAccess, assigned: false } : accountPermissions;
   const currentData = useRef(resource.data);
   currentData.current = resource.data;
   useEffect(() => {
@@ -104,7 +106,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
   </section>;
   if (resource.loading && !workflow && !editingLead) return <div className="card" role="status" aria-busy="true">Loading account communications…</div>;
   if (resource.error && !workflow) return <div className="card"><p className="error-text" role="alert">{resource.error}</p><Button variant="secondary" onClick={() => void resource.refetch()}>Retry</Button></div>;
-  if (sidebar && editingLead && seed && conversationId) {
+  if (sidebar && !sharedAccess && editingLead && seed && conversationId) {
     const self = team.find(t => t.userId === resource.data.actorId && isAssignableSalesperson(t));
     return <div className="card"><FrontLeadEditor key={workflow?.accountId ?? 'new'} seed={seed}
       conversationId={resource.data.frontContext?.conversationId ?? conversationId}
@@ -158,7 +160,7 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     {!compact && <h3>Add an internal note</h3>}<div className="field"><Textarea disabled={busy || !permissions.collaborate} aria-label="Internal note" placeholder="Add a note for your team…" value={note} onChange={e => setNote(e.target.value)} rows={3} /></div>
     <div className="activity-note-actions">
     {!individual && <label className="workflow-note-publish"><Input type="checkbox" disabled={busy || !permissions.send} checked={publish} onChange={e => setPublish(e.target.checked)} /> Also post as a Front comment</label>}
-    <div className="toolbar"><Button variant="primary"  disabled={busy || !permissions.collaborate || !note.trim()} onClick={async () => { if (await run("addNote", { accountId: workflow.accountId, text: note, publishToFront: !individual && publish, requestId: noteId.current })) { setNote(""); noteId.current = crypto.randomUUID(); } }}>Save note</Button></div></div>  </>;
+    <div className="toolbar"><Button variant="primary"  disabled={busy || !permissions.collaborate || !note.trim()} onClick={async () => { if (await run("addNote", { accountId: workflow.accountId, text: note, publishToFront: !individual && permissions.send && publish, requestId: noteId.current })) { setNote(""); noteId.current = crypto.randomUUID(); } }}>Save note</Button></div></div>  </>;
   const conversationTools = <>
     {!individual && <BusinessDraftButton accountId={workflow.accountId} conversationId={conversationId ?? workflow.conversationId} />}
     {(conversationId ?? workflow.conversationId) && <ConversationContext accountId={workflow.accountId} conversationId={(conversationId ?? workflow.conversationId)!} bound={workflow.disposition === "BOUND"} saved={resource.data.frontContext} onSaved={() => void resource.refetch()} />}
@@ -193,14 +195,15 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
     <div className="toolbar workflow-heading"><div><h2>{clientWork ? "Client workspace" : "Account communications"}</h2>{!compact && <p className="muted small">Communication history, team notes, and account controls.</p>}</div><div className="grow" />{compact && <Button variant="secondary" disabled={resource.loading || salesInteracting || busy || editingLead || snoozeInteracting} onClick={() => {
       setSummaryRevision(n => n + 1); void resource.refetch();
     }}>{resource.loading ? "Refreshing…" : "Refresh"}</Button>}</div>
-    {sidebar && followUp}
+    {sharedAccess && <p className="muted small" role="status">Shared account. Open the CRM for all actions available to you.</p>}
+    {sidebar && !sharedAccess && followUp}
     {onOpen && <CommunicationAccountSummary accountId={workflow.accountId} open={open}
-      sales={sidebar && !clientWork && snooze && seed && conversationId && onReplyDraft ? {
+      sales={sidebar && !sharedAccess && !clientWork && snooze && seed && conversationId && onReplyDraft ? {
         onReplyDraft, readIndividual,
         workflow, context: { ...resource.data, snooze }, seed, conversationId: resource.data.frontContext?.conversationId ?? conversationId,
         onInteraction: setSalesInteracting, onDenied: resource.invalidate, refreshKey: summaryRevision, refreshContext: resource.refetch,
       } : undefined}>
-      {sidebar && !clientWork && snooze && <Button type="button" variant="secondary" className="front-edit-lead"
+      {sidebar && !sharedAccess && !clientWork && snooze && <Button type="button" variant="secondary" className="front-edit-lead"
         disabled={busy || resource.loading || editingTeam || salesInteracting || snoozeInteracting || !!note.trim() || loadingOlder}
         onClick={() => { setNotice(''); setEditingLead(true); }}>Edit lead details</Button>}
     </CommunicationAccountSummary>}
@@ -214,8 +217,8 @@ export default function LeadWorkflowPanel({ accountId, conversationId, onOpen, s
       {owner}
       {!sidebar && followUp}
       <details className="front-disclosure"><summary>Recent activity <span className="front-count">{communications.length}{resource.data.communicationNextToken ? "+" : ""}</span></summary>{history}</details>
-      <details className="front-disclosure"><summary>Add a note <span className="front-summary-hint">Internal to your team</span></summary>{noteEditor}</details>
-      <details className="front-disclosure"><summary>Conversation tools <span className="front-summary-hint">Routing and linked activity</span></summary>{conversationTools}</details>
+      {permissions.collaborate && <details className="front-disclosure"><summary>Add a note <span className="front-summary-hint">Internal to your team</span></summary>{noteEditor}</details>}
+      {!sharedAccess && <details className="front-disclosure"><summary>Conversation tools <span className="front-summary-hint">Routing and linked activity</span></summary>{conversationTools}</details>}
     </> : <div className="activity-workspace-grid">
       <div className="activity-content">
         <section className="activity-note-editor" aria-label="Add an internal note">{noteEditor}</section>

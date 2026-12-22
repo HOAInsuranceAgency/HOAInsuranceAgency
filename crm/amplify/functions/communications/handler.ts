@@ -236,8 +236,22 @@ export const handler = async (event: { arguments: { operation?: string; readOper
             return { account: result.data, snooze: result.data.stage === "LEAD" ? await readLeadSnooze(accountId) : undefined };
           })(),
         ]);
-        if (conversationId && !admin && (wf?.data.salespersonId !== actor || await get(`deleted-account:${accountId}`))) {
-          throw new Error("This record is not available to your account. Contact an administrator if it needs to be assigned to you.");
+        if (frontContext && !admin) {
+          // The canonical link can differ from the id checked by the API guard.
+          // Recheck the actual target using the same CRM visibility policy.
+          const access = new AccountAccess(identity, async (model, key) => {
+            if (model === 'Account' && key === accountId) return account;
+            if (model === 'Communication') return key === 'workflow:' + accountId ? wf : get(key);
+            return undefined;
+          }, event.request);
+          const assigned = wf?.data.salespersonId === actor;
+          if ((!assigned && isIndividualThread(frontContext.conversationId)) || !await access.canAccount(accountId)) {
+            throw new Error("This record is not available to your account. Contact an administrator if it needs to be assigned to you.");
+          }
+          if (!assigned) {
+            const policy = await access.accessPolicy();
+            frontContext.sharedAccess = { collaborate: policyAllows(policy, 'collaborate'), send: policy.send };
+          }
         }
         const recent = (value: unknown, maxAge: number) => {
           const age = typeof value === "string" ? Date.now() - Date.parse(value) : NaN;
@@ -249,7 +263,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
           && Array.isArray(monitor?.data.errors) && monitor.data.errors.length === 0 && recent(monitor.data.at, 600_000)
           && (!syncGap || syncGap.data.resolved === true);
         return { ok: true, actorId: actor, trackingHealthy, frontContext, ...(account.stage === "LEAD" ? { snooze } : {}), workflow: wf ? { ...salespersonWorkflow(wf.data), version: wf.version } : null,
-          ...(handoff && account.stage === 'LEAD' ? { frontHandoff: handoff } : {}),
+          ...(handoff && !frontContext?.sharedAccess && account.stage === 'LEAD' ? { frontHandoff: handoff } : {}),
           tasks: [], communications: communications.items.filter(r => r.data.status !== "DRAFT").map(r => safeCommunication({ ...r.data, version: r.version })),
           communicationNextToken: communications.nextToken, issues: issues.filter((_, i) => issueVisibility[i]).map(r => ({ id: r.id, ...r.data })), team: members };
       }

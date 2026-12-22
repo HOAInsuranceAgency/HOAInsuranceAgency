@@ -451,6 +451,29 @@ describe('Front sidebar leads', () => {
     expect(entries('OPERATION')).toHaveLength(0);
     expect(permittedConversation).not.toHaveBeenCalled();
   });
+  it('keeps configured shared visibility without enabling transfers, private bookmarks or edits', async () => {
+    await editable();
+    const { handler } = await import('../../amplify/functions/communications/handler');
+    const read = (conversationId: string) => handler({
+      arguments: { readOperation: 'context', input: { conversationId } },
+      identity: { sub: 'sally', groups: ['PRODUCER'] } as never,
+    });
+    expect(await read('cnv_a')).toMatchObject({ ok: false });
+    const key = 'settings:salesperson-access:v1';
+    h.records.set('comms:' + key, row('SETTINGS', key, {
+      policy: { visibility: 'LEADS', level: 'READ', send: false, invoice: false, bind: false },
+    }));
+    expect(await read('cnv_a')).toMatchObject({
+      ok: true, workflow: { accountId: 'a1' },
+      frontContext: { sharedAccess: { collaborate: false, send: false } },
+    });
+    expect(await run('frontHandoff', transfer, 'sally')).toMatchObject({ ok: false });
+    expect(await run('updateFrontLead', { accountId: 'a1', conversationId: 'cnv_a', updatedAt: NOW, fields: { unitCount: 29 } }, 'sally')).toMatchObject({ ok: false });
+    const personal = 'front-bookmark:sally:' + bookmark;
+    h.records.set('comms:' + personal, row('FRONT_BOOKMARK', personal, { accountId: 'a1' }, { accountId: 'a1' }));
+    expect(await read(bookmark)).toMatchObject({ ok: false });
+  });
+
   it('links an existing lead only for its owner and keeps private mail out of the admin transfer', async () => {
     const edit = await editable();
     const link = { accountId: 'a1', conversationId: bookmark };

@@ -70,6 +70,18 @@ const individual = (address = 'Rep@ProtectMyHOA.com', ownerId = 'tea_rep') => {
   } as unknown as Parameters<typeof individualChannel>[0];
 };
 
+it('shows account details and history without owner actions on a shared read-only lead', async () => {
+  context.frontContext!.sharedAccess = { collaborate: false, send: false };
+  show();
+  expect(await screen.findByRole('button', { name: 'Open CRM account' })).toBeEnabled();
+  expect(screen.getByText('Recent activity')).toBeInTheDocument();
+  for (const name of ['Edit lead details', 'Warm handoff', 'Sales replies', 'Set next action']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+  expect(screen.queryByText('Add a note')).not.toBeInTheDocument();
+  expect(screen.queryByText('Conversation tools')).not.toBeInTheDocument();
+});
+
 it('recognizes only the active teammate’s exact agency domain and preserves the shared inbox path', () => {
   expect(individualChannel(individual(), 'tea_rep')?.id).toBe('cha_rep');
   for (const bad of ['rep@protectmyhoa.com.example', 'rep@sub.protectmyhoa.com', 'rep@getgim.com', 'a@b@protectmyhoa.com'])

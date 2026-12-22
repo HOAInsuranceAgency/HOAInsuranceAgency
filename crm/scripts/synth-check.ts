@@ -319,7 +319,7 @@ try {
   const api = backend.data.resources.graphqlApi;
   const dataStack = Stack.of(api);
   for (const [name, env, grants, keys] of [
-    ["communications", reportEnv, queryResources, ["Contact.accountId", "Document.entityId"]],
+    ["communications", reportEnv, queryResources, ["Contact.accountId", "Document.entityId", "Quote.accountId"]],
     ["assignment index worker", workerEnv, queryResourcesFor(roleDocuments(backend.assignmentIndexWorker)), ["Contact.accountId"]],
   ] as const) {
     const indexes = JSON.parse(env.variables.ACCESS_INDEXES ?? "{}");

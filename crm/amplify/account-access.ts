@@ -115,9 +115,9 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
   guard.addEnvironment("ACCESS_INDEXES", JSON.stringify(indexes));
   const reviewIndexes = ['Document.entityId', 'Quote.accountId', 'Policy.accountId', 'Contact.accountId'] as const;
   // Imported table grants omit index ARNs. Both paths look up contacts.
-  // Only the Owner view queries documents, and its Quote and Policy indexes are already covered.
+  // Sidebar summaries query the account quote index. Dashboard PartiQL access alone does not grant Query.
   for (const [fn, queryKeys] of [
-    [backend.communications, ['Contact.accountId', 'Document.entityId']],
+    [backend.communications, ['Contact.accountId', 'Document.entityId', 'Quote.accountId']],
     [backend.assignmentIndexWorker, ['Contact.accountId']],
   ] as const) {
     fn.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(reviewIndexes.map(key => [key, indexes[key]]))));
