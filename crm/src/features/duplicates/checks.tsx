@@ -42,33 +42,65 @@ function Matches({ call, draft, check, compareId, select, feedback, session }: M
   return (
     <>
       {check.matches.map((hit) => (
-        <div key={hit.token} className="crm-match">
-          <div>
+        <div key={hit.record?.id || hit.token} className="crm-match">
+          <div className="crm-match-status">
+            <strong role="status">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {hit.priority === 'info' || compareId ? (
+                  <>
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 11v5m0-9v.1" />
+                  </>
+                ) : (
+                  <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 4v.1" />
+                )}
+              </svg>
+              {hit.reason === 'fein'
+                ? 'Duplicate FEIN · Save blocked'
+                : compareId
+                  ? 'Compare records'
+                  : hit.confirmed
+                    ? 'Confirmed duplicate'
+                    : priorities[hit.priority]}
+            </strong>
+            {hit.confirmed && <span>Confirmed by Owner</span>}
+            {hit.alreadyPending && <span>In Owner review</span>}
+            {hit.conflict && <span className="crm-match-conflict">Different FEINs</span>}
+          </div>
+          <div className="crm-match-record">
             {hit.record ? (
               <>
-                <Button
-                  type="button"
-                  controlSize="compact"
-                  variant="link"
-                  onClick={() => select({ hit, draft, compareId, session })}
-                  disabled={check.invalid || !draft.name}
-                >
-                  {hit.record.name}
-                </Button>{' '}
-                <span className="du-stage">{label(hit.record)}</span>
+                <div className="crm-match-name">
+                  <Button
+                    type="button"
+                    controlSize="compact"
+                    variant="link"
+                    onClick={() => select({ hit, draft, compareId, session })}
+                    disabled={check.invalid || !draft.name}
+                  >
+                    {hit.record.name}
+                  </Button>
+                  <span className={'du-stage ' + hit.record.stage}>{label(hit.record)}</span>
+                </div>
+                <div>{locationText(hit.record)}</div>
               </>
             ) : (
               <strong>Restricted record</strong>
             )}
-            <div className="crm-match-caption">
-              {hit.priority !== 'info' && priorities[hit.priority] + ' · '}
-              {reasons[hit.reason]}
-              {hit.confirmed && ' · Confirmed by Owner'}
-              {hit.alreadyPending ? ' · In Owner review' : ''}
-              {hit.conflict ? ' · Different FEINs' : ''}
-            </div>
-            {hit.record && <div className="crm-match-address">{locationText(hit.record)}</div>}
-            <div className="crm-match-address">
+          </div>
+          <div className="crm-match-evidence">
+            <strong>{hit.reason === 'shared' ? 'No confirmation required' : reasons[hit.reason]}</strong>
+            <div>
               {hit.inquiry && <b>{hit.inquiry} · </b>}
               {hit.basis}
             </div>
@@ -106,7 +138,12 @@ type PanelProps = Actions & {
   editing: boolean;
   revision: number;
 };
-export function CheckPanel({ hosted, accounts, draft, editing, revision, ...actions }: PanelProps) {
+export function CheckPanel(props: PanelProps) {
+  // A new account starts a fresh manual comparison and lookup session.
+  return <AccountCheck key={props.draft.id} {...props} />;
+}
+
+function AccountCheck({ hosted, accounts, draft, editing, revision, ...actions }: PanelProps) {
   const reviews = useContext(ReviewData)?.reviews ?? [];
   const relatedIds = new Set(
     reviews
@@ -121,12 +158,13 @@ export function CheckPanel({ hosted, accounts, draft, editing, revision, ...acti
   );
   const related = accounts.filter((a) => relatedIds.has(a.id));
   const [compareId, setCompareId] = useState('');
-  const [checked, setChecked] = useState<{ key: string; check: Check }>();
-  const [error, setError] = useState('');
+  const [checked, setChecked] = useState<{ key: string; check?: Check; error?: string }>();
   const fallback = useRef(crypto.randomUUID());
   const session = actions.session ?? fallback.current;
   const current = useRef(draft);
   current.current = draft;
+  // A refresh revalidates the same inputs in place. Changes to the inputs must
+  // hide the previous result immediately, including during the edit debounce.
   const key = JSON.stringify([
     draft.id,
     draft.version,
@@ -146,12 +184,12 @@ export function CheckPanel({ hosted, accounts, draft, editing, revision, ...acti
     draft.currentPolicyExpiration,
     draft.source,
     compareId,
-    revision,
+    session,
+    editing,
   ]);
   const empty = !draft.name && !draft.address && !draft.fein;
   useEffect(() => {
     let active = true;
-    setError('');
     if (empty) return;
     const timer = setTimeout(
       () => {
@@ -161,7 +199,7 @@ export function CheckPanel({ hosted, accounts, draft, editing, revision, ...acti
             if (active) setChecked({ key, check });
           })
           .catch((e) => {
-            if (active) setError(e.message);
+            if (active) setChecked({ key, error: e.message || 'Duplicate check unavailable.' });
           });
       },
       editing ? 320 : 0,
@@ -170,8 +208,8 @@ export function CheckPanel({ hosted, accounts, draft, editing, revision, ...acti
       active = false;
       clearTimeout(timer);
     };
-  }, [key, empty, editing, compareId, session, actions.call]);
-  const check = checked?.key === key ? checked.check : undefined;
+  }, [key, revision, empty, editing, compareId, session, actions.call]);
+  const { check, error } = checked?.key === key ? checked : {};
   const hard = check?.matches.some((hit) => hit.reason === 'fein');
   const show = check && (!editing || check.changed) && !!check.matches.length;
   const shared = check?.matches.every((hit) => hit.priority === 'info');
@@ -208,25 +246,16 @@ export function CheckPanel({ hosted, accounts, draft, editing, revision, ...acti
       )}
       {show && (
         <div className={'crm-matches' + (hard ? ' crm-blocked' : shared ? ' crm-shared' : '')}>
-          <strong role="status">
-            {hard
-              ? 'Duplicate FEIN · Save blocked'
-              : shared
-                ? 'Shared address · No confirmation required'
-                : compareId
-                  ? 'Compare records'
-                  : (first.confirmed ? 'Confirmed duplicate' : priorities[first.priority]) +
-                    (editing ? ' · Review before saving' : '')}
-          </strong>
-          {hard && <p>Saving will flag this FEIN for Owner review. Shared entities require review too.</p>}
           <Matches
             check={compareId ? check : { ...check, matches: [first] }}
             draft={draft}
             compareId={compareId}
             {...actions}
           />
+          {hard && <p>Saving will flag this FEIN for Owner review. Shared entities require review too.</p>}
+          {editing && !hard && !shared && <p>Review before saving</p>}
           {!!more.length && !compareId && (
-            <details className="crm-more" key={first.token}>
+            <details className="crm-more" key={first.record?.id || first.token}>
               <summary>
                 {more.length} more {more.length === 1 ? 'match' : 'matches'}
               </summary>
