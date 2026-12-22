@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { blank } from './model';
+import { CheckPanel } from './checks';
 import { useDuplicates } from './integration';
 import { StagingDuplicates } from './StagingDuplicates';
 
@@ -16,7 +17,7 @@ const account = {
   ...blank(),
   name: 'Fictional Arbor Place',
   address: '15 Arboretum Road',
-  stage: 'CLIENT',
+  stage: 'CLIENT' as const,
   id: 'example',
   version: 1,
 };
@@ -105,4 +106,98 @@ it('reports a duplicate FEIN and never offers a bypass', async () => {
   expect(blocked.queryByText('Create separate lead')).toBeNull();
   fireEvent.click(blocked.getByRole('button', { name: 'Return to editing' }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(null));
+});
+
+it('keeps the warning mounted during background checks and replaces it when the match clears', async () => {
+  const hit = {
+    record: { ...account, id: 'candidate', name: 'Fictional Arbor Place HOA' },
+    priority: 'likely',
+    reason: 'both',
+    basis: 'Same property and similar name',
+  };
+  let checks = 0;
+  let finish!: () => void;
+  mocks.request.mockImplementation(async (_, request) => {
+    if (request.op === 'summary') return { result: { accounts: [account], flagged: [], reviews: [] } };
+    if (request.op !== 'check') throw Error('Unexpected operation');
+    checks++;
+    if (checks === 2)
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return {
+      result: {
+        matches: checks > 2 ? [] : [{ ...hit, token: String(checks), alreadyPending: checks === 2 }],
+      },
+    };
+  });
+  function RecordPanel() {
+    return <>{useDuplicates()?.check(account.id)}</>;
+  }
+  render(
+    <MemoryRouter initialEntries={['/accounts/example']}>
+      <StagingDuplicates>
+        <RecordPanel />
+      </StagingDuplicates>
+    </MemoryRouter>,
+  );
+  const compare = await screen.findByRole('button', { name: 'Compare' });
+  compare.focus();
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(checks).toBe(2));
+  expect(compare).toHaveFocus();
+  finish();
+  expect(await screen.findByText(/In Owner review/)).toBeInTheDocument();
+  expect(compare).toHaveFocus();
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(compare).not.toBeInTheDocument());
+  expect(checks).toBe(3);
+  expect(screen.queryByText(hit.record.name)).not.toBeInTheDocument();
+});
+
+it('hides a stale result immediately on an edit and drops it if a refresh fails', async () => {
+  respond('name');
+  const panel = (name: string, revision: number) => (
+    <CheckPanel
+      draft={{ ...account, id: 'editing', name }}
+      accounts={[account]}
+      editing
+      revision={revision}
+      select={vi.fn()}
+      feedback={vi.fn()}
+    />
+  );
+  const { rerender } = render(panel('Arbor', 0));
+  const match = await screen.findByRole('button', { name: account.name });
+  rerender(panel('Oak', 0));
+  expect(match).not.toBeInTheDocument();
+  const next = await screen.findByRole('button', { name: account.name });
+  mocks.request.mockRejectedValueOnce(Error('Check unavailable'));
+  rerender(panel('Oak', 1));
+  expect(next).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check unavailable');
+  expect(next).not.toBeInTheDocument();
+});
+
+it('clears a manual comparison when opening another record', async () => {
+  respond('name');
+  const panel = (id: string) => (
+    <CheckPanel
+      draft={{ ...account, id }}
+      accounts={[account]}
+      editing={false}
+      revision={1}
+      select={vi.fn()}
+      feedback={vi.fn()}
+    />
+  );
+  const { rerender } = render(panel('a'));
+  fireEvent.click(screen.getByText('Compare with another lead or client'));
+  const select = screen.getByLabelText('Choose account to compare');
+  fireEvent.change(select, { target: { value: account.id } });
+  expect(await screen.findByText('Compare records')).toBeInTheDocument();
+  rerender(panel('b'));
+  expect(screen.getByLabelText('Choose account to compare')).toHaveValue('');
+  expect(screen.queryByText('Compare records')).not.toBeInTheDocument();
+  expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();
 });
