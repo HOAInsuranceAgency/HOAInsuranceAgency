@@ -1,12 +1,13 @@
+import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
 import { usesIpfs } from '../../../shared/ipfsCollection';
 import { getModel, modelTable, table, versionCheck, type Write } from './broker-fees/store';
 
 export class IpfsInvoiceBlocked extends Error {}
 
-type CollectionSource = { ipfsAmountFinanced?: unknown; ipfsRegisteredPolicyId?: unknown; clientBillingSelected?: unknown; billType?: unknown };
+type CollectionSource = { brokerFee?:unknown; ipfsAmountFinanced?: unknown; ipfsRegisteredPolicyId?: unknown; clientBillingSelected?: unknown; billType?: unknown };
 
 export function hoaCollectionBlockReason(source: CollectionSource | null | undefined) {
-  if (source?.clientBillingSelected === true && source.billType === 'DIRECT')
+  if (source?.clientBillingSelected === true && source.billType === 'DIRECT' && !carrierFeeOnly(source))
     return 'The carrier bills this client directly. Skip the HOA invoice.';
   if (usesIpfs(source)) return 'IPFS collects from the client. Do not create or collect an HOA invoice for this term.';
 }
@@ -19,9 +20,9 @@ export function assertHoaCollection(source: CollectionSource | null | undefined)
 export function hoaQuoteCollectionGuard(quote: { id:string; accountId?:unknown; updatedAt?:unknown }) {
   const version = versionCheck(modelTable('Quote'),quote).ConditionCheck!;
   return { ConditionCheck: { ...version,
-    ConditionExpression: version.ConditionExpression + ' AND accountId = :account AND (attribute_not_exists(ipfsAmountFinanced) OR ipfsAmountFinanced = :nil) AND (attribute_not_exists(ipfsRegisteredPolicyId) OR ipfsRegisteredPolicyId = :nil) AND NOT (#status = :bound) AND NOT (clientBillingSelected = :yes AND billType = :direct)',
+    ConditionExpression: version.ConditionExpression + ' AND accountId = :account AND (attribute_not_exists(ipfsAmountFinanced) OR ipfsAmountFinanced = :nil) AND (attribute_not_exists(ipfsRegisteredPolicyId) OR ipfsRegisteredPolicyId = :nil) AND NOT (#status = :bound) AND (NOT (clientBillingSelected = :yes AND billType = :direct) OR brokerFee > :zero)',
     ExpressionAttributeNames: { ...version.ExpressionAttributeNames, '#status':'status' },
-    ExpressionAttributeValues: { ...version.ExpressionAttributeValues, ':account':quote.accountId, ':nil':null, ':bound':'BOUND', ':yes':true, ':direct':'DIRECT' },
+    ExpressionAttributeValues: { ...version.ExpressionAttributeValues, ':account':quote.accountId, ':nil':null, ':bound':'BOUND', ':yes':true, ':direct':'DIRECT',':zero':0 },
   } };
 }
 
@@ -38,8 +39,8 @@ export async function policyCollectionWrites(accountId: string, invoiceId: strin
       assertHoaCollection(policy);
     }
     writes.push({ ConditionCheck: { TableName:modelTable('Policy'), Key:{id},
-      ConditionExpression:'accountId = :account AND (attribute_not_exists(ipfsAmountFinanced) OR ipfsAmountFinanced = :nil) AND NOT (clientBillingSelected = :yes AND billType = :direct)',
-      ExpressionAttributeValues:{':account':accountId,':nil':null,':yes':true,':direct':'DIRECT'} } });
+      ConditionExpression:'accountId = :account AND (attribute_not_exists(ipfsAmountFinanced) OR ipfsAmountFinanced = :nil) AND (NOT (clientBillingSelected = :yes AND billType = :direct) OR brokerFee > :zero)',
+      ExpressionAttributeValues:{':account':accountId,':nil':null,':yes':true,':direct':'DIRECT',':zero':0} } });
     writes.push({ Update: { TableName:table(), Key:{id:'hoa-collection-policy:' + id},
       UpdateExpression:'SET accountId = :account, invoiceId = :invoice, #kind = :kind ADD #version :one',
       ExpressionAttributeNames:{'#kind':'kind','#version':'version'},

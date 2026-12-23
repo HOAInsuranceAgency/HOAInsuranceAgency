@@ -45,13 +45,14 @@ it("opens legacy combined invoices without offering new combined financing to ow
 describe("invoice creation reliability", () => {
   it("lets staff consult the billing flowchart before choosing an invoice source", async () => {
     render(<InvoicesTab accountId="a1" />);
-    const guide = screen.getByText("Billing flowchart — carrier, HOA CRM or IPFS?");
+    const guide = screen.getByText("Billing flowchart — Carrier billed, Agency billed or IPFS?");
     const selector = await screen.findByRole("combobox");
     expect(guide.compareDocumentPosition(selector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     await userEvent.click(guide);
     expect(guide.closest("details")).toHaveAttribute("open");
     expect(screen.getByRole("link", { name: "Open printable flowchart (PDF)" })).toHaveAttribute("href");
+    expect(screen.getByText(/set Client pays to Agency billed or IPFS/)).toBeInTheDocument();
     expect(screen.getByText(/Skip the HOA CRM invoice/)).toBeInTheDocument();
     expect(screen.getByText(/set the billing address on the carrier’s bill to HOA Insurance Agency/)).toBeInTheDocument();
     expect(screen.getByText("IPFS with a broker fee above the cap → IPFS only")).toBeInTheDocument();
@@ -266,4 +267,21 @@ it('excludes finalized credit statements from the awaiting-payment summary',asyn
  const summary=await screen.findByRole('region',{name:'Invoice work summary'});
  const value=(label:string)=>[...summary.querySelectorAll('dt')].find(el=>el.textContent===label)?.nextElementSibling?.textContent;
  expect(value('Awaiting payment')).toBe('1');expect(value('Failed invoices')).toBe('1');expect(value('Paid')).toBe('1');
+});
+
+it.each(["policy", "quote"])("creates just the HOA fee from an explicitly carrier-billed %s", async kind => {
+  const terms = { ...policy, billType: "DIRECT", carrierBillType: "DIRECT", clientBillingSelected: true, brokerFee: 500 };
+  const fromPolicy = kind === "policy";
+  const anchor = fromPolicy ? {policyId: "p1"} : {quoteId: "q1"};
+  api.models.Policy.list.mockResolvedValue({data: fromPolicy ? [{...terms, quoteId: "q1"}] : []});
+  api.models.Quote.list.mockResolvedValue({data: fromPolicy ? [] : [{...terms, id: "q1", status: "QUOTED"}]});
+  api.models.Invoice.create.mockResolvedValue({data:{id:"inv1", accountId:"a1", ...anchor, status:"DRAFT", number:"INV-1"}});
+  render(<InvoicesTab accountId="a1" />);
+  await userEvent.selectOptions(await screen.findByRole("combobox"), fromPolicy ? "policy:p1" : "quote:q1");
+  await userEvent.click(screen.getByRole("button", { name: "New invoice" }));
+  expect(await screen.findByText("Editing inv1")).toBeInTheDocument();
+  expect(api.models.InvoiceLine.create).toHaveBeenCalledTimes(1);
+  expect(api.models.InvoiceLine.create.mock.calls[0][0]).toMatchObject({
+    kind: "BROKER_FEE", brokerFeeQuoteId: "q1", retailAmount: 500, invoiceId: "inv1",
+  });
 });

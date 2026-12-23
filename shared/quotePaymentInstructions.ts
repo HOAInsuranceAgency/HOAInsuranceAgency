@@ -1,3 +1,4 @@
+import { carrierFeeOnly } from './carrierFeeOnly';
 import { ipfsFeeSplit, usesIpfs, validateCollectionRoute, type IpfsCollectionSource } from './ipfsCollection';
 import { formatUsdCents } from './money';
 
@@ -16,6 +17,7 @@ export function quotePaymentInstructions(quote: IpfsCollectionSource): string {
     const invoice = 'Agency billed - pay HOA Insurance Agency using your invoice payment link.';
     return quote.brokerFee ? `${invoice} Your broker fee is due in full.` : invoice;
   }
+  if (carrierFeeOnly(quote)) return 'Pay the carrier directly for premium and carrier charges. Pay only the separate broker fee on your HOA Insurance Agency invoice.';
   if (quote.billType === 'DIRECT') return 'Pay the carrier directly according to its billing instructions.';
   return 'Contact HOA Insurance Agency to confirm the payment arrangements for this policy.';
 }

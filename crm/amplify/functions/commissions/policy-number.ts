@@ -1,8 +1,15 @@
+import {internalDeadline} from '../../../../shared/salesWorkflowCalendar';
+import {sendCrmWrite} from '../live-write';
+import {activeRole} from '../crm-access/active-role';
+import {required} from '../../../../shared/commissions';
+import type {PolicyHandoff} from '../../../../shared/policyHandoff';
+import {SALES_WORKFLOW_SETTINGS_KEY} from '../../../../shared/salesWorkflowSettings';
+import type {Event} from './handler';
 import { createHash } from 'node:crypto';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { tableName } from '../crm-access/access';
+import { AccountAccess, tableName } from '../crm-access/access';
 import { collectCompletePages } from '../storage/pages';
-import { db, get, table, type Data, type Transaction } from './store';
+import { commit, db, get, table, type Data, type Transaction } from './store';
 
 function claimKey(policy: Data, accountId: string, number: string) {
   const term = [accountId, policy.carrierId, policy.effectiveDate, number.trim().toUpperCase()];
@@ -58,4 +65,38 @@ export async function policyNumberClaim(policy: Data, accountId: string, policyI
       p.effectiveDate === policy.effectiveDate && String(p.policyNumber ?? '').trim().toUpperCase() === normalized))
     throw new Error('Another policy for this carrier and term already uses that number. Review the duplicate first.');
   return reservePolicyNumber(policy, accountId, policyId, number);
+}
+
+/** Only a policy reference changes. Financial entries and frozen payroll remain untouched. */
+export async function reviewPolicyNumber(event:Event,input:Data){
+ const actor=required(event.identity?.sub,'a signed-in user'),role=activeRole(event.identity,event.request);
+ const { readWorkflowSettings } = await import('../communications/salesWorkflowSettings');
+ const { get: getCommunication, row, put, check, absent, audit } = await import('../communications/store');
+ const {saved,settings}=await readWorkflowSettings();
+ if(role!=='OWNER'&&(role!=='ADMIN'||!settings.policyNumberApproverIds.includes(actor)))throw new Error('Only a configured policy-number administrator or active Owner can approve this correction.');
+ const policyId=required(input.policyId,'a policy'),accountId=required(input.accountId,'an account');
+ const access=new AccountAccess(event.identity,undefined,event.request),policy=await access.requireRecord('Policy',policyId);
+ if(policy.accountId!==accountId)throw new Error('Choose a policy on this account.');
+ const handoff=await getCommunication<PolicyHandoff>(`handoff:${policyId}`),request=handoff?.data.policyNumberChange;
+ if(!handoff||handoff.data.accountId!==accountId||handoff.version!==input.version||!request||request.id!==input.requestId||request.status!=='PENDING')throw new Error('Refresh the pending policy-number review.');
+ const reviewEvidence=required(input.evidence,'the review evidence',2000);
+ if(!['APPROVE','REJECT'].includes(String(input.decision)))throw new Error('Approve or return the policy-number proposal.');
+ const at=new Date().toISOString(),data=structuredClone(handoff.data),extras:Transaction=[saved?check(saved):absent(SALES_WORKFLOW_SETTINGS_KEY),absent(`deleted-account:${accountId}`)];
+ data.policyNumberChange={...request,status:input.decision==='APPROVE'?'APPLIED':'REJECTED',reviewedBy:actor,reviewedAt:at,reviewEvidence};
+ const changes:Parameters<typeof commit>[0]=[];
+ if(input.decision==='APPROVE'){
+  if(policy.updatedAt!==request.policyVersion||(policy.policyNumber??'')!==request.previousNumber)throw new Error('The policy changed after this proposal. Return it and review a fresh correction.');
+  extras.push(...await policyNumberClaim(policy,accountId,policyId,request.proposedNumber));
+  const snapshot=await get<Data & {id:string;version:number}>('POLICY',policyId),pending=await get<Data & {id:string;version:number}>('PENDING_SETUP',policyId);
+  if(!snapshot&&!pending||policy.commissionSnapshotId&&!snapshot)throw new Error('The tracked commission record is unavailable.');
+  if(snapshot)changes.push({kind:'POLICY',value:{...snapshot,policyNumber:request.proposedNumber},previous:snapshot});
+  else if(pending)changes.push({kind:'PENDING_SETUP',value:{...pending,policyNumber:request.proposedNumber},previous:pending});
+  extras.push({Update:{TableName:tableName('Policy'),Key:{id:policyId},UpdateExpression:'SET policyNumber = :number, updatedAt = :at, lastWriteBy = :actor',ConditionExpression:'updatedAt = :old',ExpressionAttributeValues:{':number':request.proposedNumber,':at':at,':actor':actor,':old':request.policyVersion}}});
+  // Issued documents keep their original reference. The updated policy needs fresh review/delivery.
+  for(const task of data.tasks.filter(t=>['policyReview','policyDelivery'].includes(t.id))){task.status='OPEN';if(task.id==='policyReview')Object.assign(task,internalDeadline(at,settings.deadlines.policyReview,settings));delete task.completedAt;delete task.completedBy;delete task.nextFollowUpAt;}
+ }else extras.push({ConditionCheck:{TableName:tableName('Policy'),Key:{id:policyId},ConditionExpression:'updatedAt = :at',ExpressionAttributeValues:{':at':policy.updatedAt}}});
+ const next=row('POLICY_HANDOFF',handoff.id,data,{accountId,previous:handoff});
+ extras.push(put(next,handoff),audit(accountId,actor,'Reviewed final policy number',{policyId,request:data.policyNumberChange}));
+ await sendCrmWrite(commit(changes,actor,extras));
+ return {version:next.version};
 }

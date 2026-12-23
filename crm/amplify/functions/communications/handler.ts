@@ -2,7 +2,6 @@ import { AccountAccess } from '../crm-access/access';
 import { policyAllows } from '../../../../shared/salespersonAccess';
 import { DEFAULT_SALESPERSON_ACCESS, SALESPERSON_ACCESS_KEY, parseSalespersonAccess } from '../../../../shared/salespersonAccess';
 import { accountPath } from '../../../../shared/crmRoutes';
-import { agencyDay } from '../../../../shared/agencyTime';
 import { assertPreviewRead } from "../migration-readonly";
 import { apiFailure, decodeAwsJson, isRecord } from '../../../../shared/apiResponse';
 import { communicationOperationMode } from '../../../../shared/apiOperations';
@@ -25,8 +24,6 @@ import type { AppSyncIdentityCognito } from "aws-lambda";
 import type { Communication, IntegrationConfig, LeadWorkflow, TeamEligibility } from "../../../../shared/leadWorkflow";
 import { normalizePhone } from "../../../../shared/leadWorkflow";
 import { absent, batchGet, get, row, query, save, put, commit, audit, conflict, check, hash, canonical } from "./store";
-import { authorizedQuoteTerms } from "../../../../shared/quoteAuthorization";
-import { validCalendarDate } from "../../../../shared/renewalPolicy";
 import { config, credentials, saveCredentials, saveConfig, type Credentials } from "./config";
 import { dataClient } from "./data";
 import { accountRows, defaultWorkflow, ensureWorkflow, expected, validRole, setResponsibilities, team, enabledUser, hasProducerRole } from "./workflow";
@@ -94,6 +91,21 @@ export const handler = async (event: { arguments: { operation?: string; readOper
       const next = row('ACCESS_SETTINGS', SALESPERSON_ACCESS_KEY, { policy, updatedBy: actor }, { previous });
       await commit([put(next, previous), put(row('ACCESS_SETTINGS_AUDIT', `access-settings-audit:${randomUUID()}`, { actor, before: previous?.data.policy ?? DEFAULT_SALESPERSON_ACCESS, after: policy }))]);
       return { ok: true, policy, version: next.version, updatedAt: next.updatedAt, updatedBy: actor };
+    }
+    if (op === 'proposalFormData') return {ok:true,...await (await import('./proposalFormData')).proposalFormData(input)};
+    if (op === 'sendProposalInvitation') return {ok:true,...await (await import('./proposalInvitation')).sendProposalInvitation(input,actor,admin)};
+    if (op && ['paperProposalContext','preparePaperProposal','verifyPaperProposal'].includes(op)) return {ok:true,...await (await import('./paperProposal')).paperProposalOperation(op,input,actor,admin)};
+    if (op === 'packageProgress') return {ok:true,...await (await import('./salesProgress')).packageProgress(input)};
+    if (op === 'handoffResources') return {ok:true,...await (await import('./salesProgress')).handoffResources(input)};
+    if (op && ['policyHandoffs','updatePolicyHandoff'].includes(op)) return {ok:true,...await (await import('./policyHandoff')).policyHandoffOperation(op,input,actor,admin,activeRole(event.identity,event.request)==='OWNER')};
+    if (op && ['bindingWorkflow','bindingEvidenceDocument','recordBindingRequest','recordCarrierConfirmation'].includes(op)) return {ok:true,...await (await import('./bindingWorkflow')).bindingWorkflowOperation(op,input,actor)};
+    if (op && ['proposalAcceptance','proposalAcceptanceHistory','proposalAcceptanceDocument','publishProposalAcceptance','revokeProposalAcceptance'].includes(op)) return {ok:true,...await (await import('./proposalAcceptance')).proposalAcceptanceOperation(op,input,actor,admin)};
+    if (op === 'proposalTemplate' || op === 'publishProposalTemplate') return {ok:true,...await (await import('./proposalDesign')).proposalTemplateOperation(op,input,actor,admin)};
+    if (op === 'proposalDesign' || op === 'saveProposalDesign' || op === 'previewProposalPdf') return {ok:true,...await (await import('./proposalDesign')).proposalDesignOperation(op,input,actor)};
+    if (op === 'salesWorkflowReminderStatus') { const { reminderStatus } = await import('./reminderStatus'); return {ok:true,...await reminderStatus(admin,input)}; }
+    if (op === 'salesWorkflowSettings' || op === 'saveSalesWorkflowSettings') {
+      const { workflowSettingsOperation } = await import('./salesWorkflowSettings');
+      return { ok: true, ...await workflowSettingsOperation(op, input, actor, admin, async () => new Set((await roster()).filter(user => user.enabled).map(user => user.userId))) };
     }
     if (op === 'quoteExtractionSource') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionSource(input)};
     if (op === 'quoteExtractionHistory') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionHistory(input)};
@@ -293,26 +305,7 @@ export const handler = async (event: { arguments: { operation?: string; readOper
     if (op === 'previewBusinessDelivery') return { ok: true, preview: await (await import('./businessDelivery')).previewBusinessDelivery(input as unknown as Parameters<typeof import('./businessDelivery').previewBusinessDelivery>[0], actor, { admin, identity, request: event.request }) };
     if (op === 'prepareBusinessDraft') return { ok: true, attempt: await (await import('./businessDelivery')).prepareBusinessDraft(input as unknown as Parameters<typeof import('./businessDelivery').prepareBusinessDraft>[0], actor, { admin, identity, request: event.request }) };
     if (op === 'reconcileBusinessDraft') return { ok: true, attempt: await (await import('./businessDelivery')).reconcileBusinessDraft({ accountId: text(input, 'accountId'), attemptId: text(input, 'attemptId'), recoveryMessageId: text(input, 'recoveryMessageId') || undefined }, actor, { admin, identity, request: event.request }) };
-    if (op === "authorizeBind") {
-      if (input.clientAuthorized !== true) throw new Error("Client authorization is required before requesting binding");
-      const q = await (await dataClient()).models.Quote.get({ id: text(input, "quoteId") });
-      if (q.errors?.length || !q.data) throw new Error("Could not load the quote");
-      const terms = authorizedQuoteTerms(q.data);
-      const commercial = await get<import('../../../../shared/quotePackages').CommercialPlan>(`commercial:${q.data.accountId}`);
-      if (commercial?.data.selectedOptionId && !q.data.renewalPolicyId) {
-        const selected = commercial.data.options.find(o => o.id === commercial.data.selectedOptionId);
-        if (!selected?.quoteIds.includes(q.data.id) || commercial.data.selectedTerms?.[q.data.id] !== (await import('../../../../shared/quotePackages')).packageTerms(q.data)) throw new Error('Review the client-selected package before requesting binding of this quote');
-      }
-      if (q.data.bindAuthorizedAt && q.data.bindAuthorizedTerms === terms) return { ok: true };
-      if (!["QUOTED", "PRESENTED"].includes(q.data.status) || !q.data.carrierId || !validCalendarDate(q.data.effectiveDate) || !validCalendarDate(q.data.expirationDate) || q.data.expirationDate <= q.data.effectiveDate || !(q.data.premium != null && q.data.premium > 0) || !q.data.lines?.filter(Boolean).length) throw new Error("Finish the usable quote before recording client authorization");
-      const today = agencyDay(new Date());
-      if (q.data.offerExpiresAt && (!validCalendarDate(q.data.offerExpiresAt) || q.data.offerExpiresAt < today)) throw new Error("The carrier offer has expired. Obtain current terms before requesting binding.");
-      if (q.data.updatedAt !== text(input, "updatedAt")) throw new Error("The quote changed. Review its current terms before authorizing binding.");
-      const now = new Date().toISOString();
-      await commit([...(commercial ? [check(commercial)] : []), { Update: { TableName: process.env.QUOTE_TABLE!, Key: { id: q.data.id }, UpdateExpression: "SET bindAuthorizedAt = :at, bindAuthorizedBy = :actor, bindAuthorizedTerms = :terms, updatedAt = :at, lastWriteBy = :actor", ConditionExpression: "updatedAt = :old", ExpressionAttributeValues: { ":at": now, ":actor": actor, ":terms": terms, ":old": q.data.updatedAt } } },
-        put(row("LIFECYCLE", `lifecycle:bind-authorization:${q.data.id}:${hash(`${terms}:${q.data.updatedAt}`).slice(0,16)}`, { accountId: q.data.accountId }, { accountId: q.data.accountId, dueAt: now })), audit(q.data.accountId, actor, "Client authorized binding of quoted terms", { quoteId: q.data.id })]);
-      return { ok: true };
-    }
+    if (op === "authorizeBind") throw new Error("Use Client review & signing to obtain verified authorization, then record the carrier request in Binding progress.");
     if (op === "refreshSeen") {
       const comm = await get<Communication>(text(input, "id"));
       if (!comm?.accountId || comm.kind !== "COMMUNICATION" || comm.data.provider !== "front" || comm.data.channel !== "EMAIL" || comm.data.direction !== "OUTBOUND" || comm.data.status === "DRAFT") throw new Error("Choose a sent Front email");

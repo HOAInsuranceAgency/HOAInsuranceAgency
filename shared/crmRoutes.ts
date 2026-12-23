@@ -12,6 +12,8 @@ export interface AccountQuery {
   management?: true;
   partyId?: string;
   estimate?: string;
+  link?: string;
+  invoice?: string;
 }
 export interface AccountLinkOptions extends AccountQuery { hash?: AccountAnchor }
 
@@ -36,6 +38,11 @@ export function accountSearch(options: AccountQuery): string {
   if (options.management) pairs.push('management=1');
   if (options.partyId !== undefined) pairs.push(`partyId=${encodeURIComponent(requiredId(options.partyId))}`);
   if (options.estimate !== undefined) pairs.push(`estimate=${encodeURIComponent(requiredId(options.estimate))}`);
+  if (options.link !== undefined) {
+    if (!/^(policy|quote):.+$/.test(options.link)) throw new Error('Choose a policy or quote document link.');
+    pairs.push(`link=${encodeURIComponent(options.link)}`);
+  }
+  if (options.invoice !== undefined) pairs.push(`invoice=${encodeURIComponent(requiredId(options.invoice))}`);
   return pairs.length ? `?${pairs.join('&')}` : '';
 }
 export function accountPath(accountId: string, options: AccountLinkOptions = {}): string {

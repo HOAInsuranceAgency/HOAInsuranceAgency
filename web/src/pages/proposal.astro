@@ -1,0 +1,7 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { ProposalAcceptance } from '../components/ProposalAcceptance';
+---
+<Layout title="Review your insurance proposal · HOA Insurance Agency" description="Privately review your insurance proposal, included policies and signing documents." canonicalPath="/proposal/" noindex private standalone>
+  <ProposalAcceptance client:only="react" />
+</Layout>

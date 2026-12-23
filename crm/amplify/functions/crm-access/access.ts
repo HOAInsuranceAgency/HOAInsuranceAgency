@@ -2,8 +2,9 @@ import { requireCertificatePolicy } from "../../../../shared/certificatePolicy";
 import { needsCertificatePolicies } from "../../../../shared/certificateReservation";
 import { assertQuoteDeletion } from './quote-deletion';
 import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
+import { carrierFeeOnly } from '../../../../shared/carrierFeeOnly';
 import { assertHoaCollection } from '../ipfs-invoice';
-import { needsIpfsClosure, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
+import { requireQuoteCollector, needsIpfsClosure, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
 import type { TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
 import { HeadObjectCommand } from '@aws-sdk/client-s3';
 import { fileClient } from './file-signing';
@@ -12,6 +13,7 @@ import { assertBrokerFeeAgencyBilling, brokerFeeCents, feeAllocations } from '..
 import { quoteSourceBillingHistory } from '../quote-source-billing';
 import { assertNoFeeLoanCheckout } from '../broker-fees/payments';
 import { getFee, getAgreement, getModel, getRow } from '../broker-fees/store';
+import { assertQuoteBuildingSource,quotePropertyScheduleIssues } from '../../../../shared/quotePropertySchedule';
 import { authorizedQuoteTerms } from '../../../../shared/quoteAuthorization';
 import { normalizeClientConditions, normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
 import { validateInvoiceSourceCharges } from '../send-invoice/passThroughInvoice';
@@ -325,7 +327,7 @@ export class AccountAccess {
       if (usesIpfs(quote)) throw new Error("Resolve the IPFS collection before removing this quote.");
       const fee=await getFee(id(input.id));
       if(fee&&(fee.signedAt||fee.submittedCents>0||fee.collectedCents>0||fee.policyId||fee.issuedInvoiceIds?.length||fee.issuedLoanIds?.length))throw new Error("Quotes with signed fee or payment history cannot be deleted. Preserve the record and its adjustments.");
-      if (!quote) throw new Error("Quote not found.");
+      if(!quote)throw new Error("Quote not found.");
       await assertQuoteDeletion(quote,(model,key)=>this.get(model,key));
     }
     if (["Quote", "Policy"].includes(model) && ["create", "update"].includes(operation) && Object.hasOwn(input, "coverageDetails")) {
@@ -343,6 +345,12 @@ export class AccountAccess {
       if (reviewRequired === true && ['QUOTED','PRESENTED'].includes(String(input.status ?? previous?.status))) throw new Error('Review the retained terms before marking this revised offer ready.');
       if (previous?.ipfsRegisteredPolicyId != null) throw new Error('This registered IPFS quote is retained with its bound policy.');
       const nextBilling = { ...previous, ...input };
+      const schedule=normalizeCoverageDetails(nextBilling.coverageDetails).propertySchedule;
+      if(schedule&&previous?.status!=='BOUND'){
+        for(const b of schedule.buildings)assertQuoteBuildingSource(b,await this.get('Building',b.buildingId),String(nextBilling.accountId??''));
+        if(['QUOTED','PRESENTED'].includes(String(nextBilling.status))){const issues=quotePropertyScheduleIssues(schedule);if(issues.length)throw new Error(issues.join('. '));}
+      }
+      requireQuoteCollector(nextBilling, input, operation === 'create');
       validateCollectionRoute(nextBilling);
       const leavingIpfs = needsIpfsClosure(previous) && !usesIpfs(nextBilling);
       if (previous?.status === 'BOUND' && (usesIpfs(previous) || previous.carrierBillToAgency === true) &&
@@ -423,6 +431,11 @@ export class AccountAccess {
         if (operation !== 'delete') {
           const source = parent.policyId ? await this.get('Policy', id(parent.policyId)) : parent.quoteId ? await this.get('Quote', id(parent.quoteId)) : undefined;
           assertHoaCollection(source);
+          if (carrierFeeOnly(source) && (parent.sourcePricingVersion !== 1 || candidate.kind !== 'BROKER_FEE' ||
+              candidate.brokerFeeQuoteId !== (parent.policyId ? source?.quoteId : parent.quoteId) ||
+              (candidate.policyId && candidate.policyId !== parent.policyId))) {
+            throw new Error('A carrier-billed invoice can contain only the HOA broker fee for its source quote.');
+          }
         }
         if (["PAID","PROCESSING"].includes(String(parent.status))) throw new Error("Payment allocation lines cannot change after payment is submitted.");
         if([1,2].includes(Number(parent.sourcePricingVersion))&&(parent.status==="SENT"||parent.stripePaymentLinkId))throw new Error("Void the issued source-priced invoice before changing its payment lines.");
@@ -467,8 +480,9 @@ export class AccountAccess {
       // a concurrent number correction or reinstate a flag cleared by setup completion.
       if (Object.hasOwn(input, "commissionSnapshotId") || Object.hasOwn(input, "commissionSetupPending"))
         throw new Error("Commission provenance is server-owned.");
-      if (prior && ["brokerFee", "accountId", "quoteId", "carrierId", "premium", "commissionPct", "effectiveDate", "expirationDate", "datePolicyBound"].some(f => Object.hasOwn(input, f) && (input[f] ?? null) !== (prior[f] ?? null))) throw new Error("Bound financial terms are immutable. Record a reviewed adjustment instead.");
+      if (prior && ["clientBillingSelected", "brokerFee", "accountId", "quoteId", "carrierId", "premium", "commissionPct", "effectiveDate", "expirationDate", "datePolicyBound"].some(f => Object.hasOwn(input, f) && (input[f] ?? null) !== (prior[f] ?? null))) throw new Error("Bound financial terms are immutable. Record a reviewed adjustment instead.");
       if (["brokerFeeReportingKey","brokerFeeCollected","brokerFeeRefunded","brokerFeeCollectedAt"].some(key=>Object.hasOwn(input,key) && input[key]!==prior?.[key])) throw new Error("Actual broker fee receipts are server-owned.");
+      if (prior && Object.hasOwn(input, "policyNumber") && (input.policyNumber ?? null) !== (prior.policyNumber ?? null) && await this.get("Communication", `handoff:${prior.id}`)) throw new Error("Propose the final policy number in the policy handoff so its source and commission records stay synchronized.");
       if ((prior?.commissionSnapshotId || prior?.commissionSetupPending) && Object.hasOwn(input, "policyNumber"))
         throw new Error("The Owner must save this number separately in Policies so Commissions stays in sync.");
     }

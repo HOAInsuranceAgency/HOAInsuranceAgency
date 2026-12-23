@@ -1,0 +1,54 @@
+.policy-handoff { min-width:0; }
+.policy-handoff>details { border:1px solid var(--border); border-radius:10px; margin:16px 0; overflow:hidden; background:var(--panel,#fff); }
+.policy-handoff>details>summary { padding:16px 18px; font-weight:600; color:var(--text); cursor:pointer; background:#f7f9fc; }
+.policy-handoff>details>.toolbar { margin:0; padding:12px 18px; gap:12px; border-top:1px solid var(--border); }
+.policy-handoff .toolbar p { margin:0; flex:1; }
+.policy-handoff .table-wrap td { vertical-align:top; }
+.policy-handoff .table-wrap td:nth-child(2) { min-width:170px; }
+.policy-handoff .table-wrap td:nth-child(2)>button { display:block; }
+.policy-handoff .table-wrap td details { margin-top:6px; max-width:400px; }
+.policy-handoff .table-wrap td details p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.policy-handoff .quote-flow-panel { border:1px solid var(--border); border-top:3px solid #d5a84e; border-radius:10px; padding:18px; background:var(--panel,#fff); margin:16px 0; }
+.policy-handoff .quote-flow-panel h4 { margin:0 0 8px; }
+.policy-handoff .quote-flow-panel>.field { max-width:680px; }
+.policy-handoff .quote-flow-panel>details { margin-top:14px; }
+.policy-handoff .quote-flow-panel fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:8px; max-height:240px; overflow:auto; }
+.policy-handoff .checkbox-label { display:flex; align-items:center; gap:8px; font-size:13px; }
+.policy-handoff .checkbox-label input { width:16px; margin:0; }
+.policy-handoff .alert,.policy-handoff>details>div[role=status] { padding:12px 18px; border-top:1px solid var(--border); }
+.policy-handoff .alert.warning { background:#fff8e7; color:#6d4e13; border-left:3px solid #d5a84e; }
+.policy-handoff [role=status] p { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:700px){.policy-handoff .toolbar { flex-wrap:wrap; }.policy-handoff .toolbar p { flex-basis:100%; }.policy-handoff .form-actions { flex-wrap:wrap; }}
+
+.policy-handoff>.section-header{align-items:center;margin-bottom:16px}.policy-handoff>details>summary{display:flex;align-items:center;gap:14px;justify-content:space-between;padding:14px 18px;background:#f7f9fc}.policy-handoff>details>summary:before{content:'›';font-size:19px;color:var(--muted)}.policy-handoff>details[open]>summary:before{transform:rotate(90deg)}.handoff-policy-title{flex:1;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.handoff-policy-title strong{font-size:14px}.handoff-policy-title>span{font-size:12px;font-weight:400;color:var(--muted)}.policy-handoff>details{margin:12px 0}.policy-handoff>details>.toolbar{padding:10px 18px;gap:8px 14px;align-items:center}.policy-handoff .toolbar>p{font-size:12px;flex-basis:260px}.policy-handoff .table-wrap th{padding-top:12px;padding-bottom:12px;background:#fafbfd}.policy-handoff .table-wrap td{padding-top:14px;padding-bottom:14px}.policy-handoff .quote-flow-panel>.field{display:flex;flex-direction:column;gap:6px;margin:16px 0;max-width:none}.policy-handoff .quote-flow-panel>.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.policy-handoff .quote-flow-panel h4{font-size:15px}.policy-handoff .quote-flow-panel>.small{max-width:90ch}
+@media(max-width:600px){.policy-handoff>details>summary{padding:12px}.handoff-policy-title{gap:4px;flex-direction:column}.policy-handoff .quote-flow-panel>.form-grid{grid-template-columns:1fr}}
+
+/* Keep the task ledger readable independently of the generic Table component. */
+.policy-handoff.workflow-surface>details:not(.card)>summary{padding:14px 18px}
+.policy-handoff .table-wrap{overflow-x:auto}
+.policy-handoff .table-wrap table{width:100%;min-width:760px;table-layout:fixed}
+.policy-handoff .table-wrap th,.policy-handoff .table-wrap td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;line-height:1.5}
+.policy-handoff .table-wrap th{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.policy-handoff .table-wrap th:nth-child(1){width:24%}
+.policy-handoff .table-wrap th:nth-child(2){width:22%}
+.policy-handoff .table-wrap th:nth-child(3){width:22%}
+.policy-handoff .table-wrap th:nth-child(4){width:22%}
+.policy-handoff .table-wrap th:nth-child(5){width:10%}
+.policy-handoff .table-wrap td{font-size:12px}
+.policy-handoff .table-wrap td small{display:block;margin-top:3px;color:var(--muted);font-size:11px}
+.policy-handoff .table-wrap th:last-child,.policy-handoff .table-wrap td:last-child{text-align:right;padding-left:4px}
+
+.policy-handoff .table-wrap tr:last-child td{border-bottom:0}
+@media(max-width:600px){.policy-handoff.workflow-surface>details:not(.card)>summary{padding:12px}}
+
+.policy-handoff .quote-flow-panel h4 { scroll-margin-top: 80px; }
+
+.policy-handoff .preview-modal.handoff-modal { width: min(640px, calc(100vw - 28px)); border-top: 3px solid #d5a84e; }
+.policy-handoff .handoff-modal .quote-flow-panel { padding: 0; margin: 0; border: none; }
+.policy-handoff .handoff-modal .quote-flow-panel h4 { font-size: 19px; outline: none; }
+.policy-handoff .handoff-modal .quote-flow-panel > p { margin: 0 0 16px; line-height: 1.55; }
+.policy-handoff .handoff-modal .form-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr)); }
+.policy-handoff .handoff-modal .form-actions { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.policy-handoff .handoff-modal .workflow-optional summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.policy-handoff .handoff-modal .workflow-optional summary span { color:var(--muted); margin-left: 6px; font-weight: 400; }
+.policy-handoff .handoff-auto { font-size: 11px; color: var(--muted); }

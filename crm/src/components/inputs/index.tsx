@@ -67,6 +67,7 @@ export interface FormattedInputProps extends AriaAttributes {
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  maxLength?: number;
   /**
    * Passed straight through, for the add-a-row toolbars that submit on Enter
    * (`BuildingsCard`). Shared by all six so it doesn't break the swap-in-one-
@@ -144,7 +145,7 @@ interface BaseProps extends FormattedInputProps {
    * holds a number, so committing `4,200,000` would store `null`.
    */
   commitOnBlur?: boolean;
-  inputMode: "numeric" | "decimal" | "tel";
+  inputMode: "numeric" | "decimal" | "tel" | "text";
   type: "text" | "tel";
 }
 
@@ -200,7 +201,31 @@ function FormattedInput({
   );
 }
 
-/** `4200000` → `4,200,000`. Cents only if the user typed them. Store with `num()`. */
+/** Format the amount only for display, retaining fractional digits and the raw editing value. */
+export function dollarAmount(raw: string) {
+  const value = raw.trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return raw;
+  const [whole, fraction] = value.split(".");
+  return "$" + (whole || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",") +
+    (fraction === undefined ? "" : "." + fraction);
+}
+
+export function CurrencyInput(props: FormattedInputProps) {
+  return <FormattedInput {...props} format={dollarAmount} parse={parseDecimal} inputMode="decimal" type="text" />;
+}
+
+/** Preserve carrier wording, percentages and bases for free-text limit and deductible fields. */
+export function currencyTerms(raw: string) {
+  if (/^\s*\d+(?:\.\d+)?\s*$/.test(raw)) return dollarAmount(raw);
+  // Group bare amounts only. Preserve existing separators and adjacent punctuation verbatim.
+  return raw.replace(/\$(\d+(?:\.\d+)?)(?![\d,])/g, (_, value: string) => dollarAmount(value));
+}
+
+/** The carrier's original term remains intact for revision comparisons and evidence. */
+export function CurrencyTermsInput(props: FormattedInputProps) {
+  return <FormattedInput {...props} format={currencyTerms} parse={v => v} inputMode="text" type="text" />;
+}
+
 export function MoneyInput(props: FormattedInputProps) {
   return (
     <FormattedInput

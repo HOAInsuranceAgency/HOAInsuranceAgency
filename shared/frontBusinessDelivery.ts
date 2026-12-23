@@ -23,13 +23,13 @@ export interface BusinessDeliverySender {
   frontId: string; channelId: string; senderEmail: string; signatureId: string;
 }
 export interface PublicProposalQuote {
-  coverageDetails?: ReturnType<typeof publicCoverageDetails>;
-  id: string; carrierName: string; lines: string[]; premium: number; brokerFee?: number | null; billType?: string | null;
+  id: string; carrierName: string; lines: string[]; premium: number; brokerFee?: number | null; billType?: string | null; clientBillingSelected?: boolean | null;
   ipfsAmountFinanced?: number | null;
   ipfsPriorBrokerFees?: number | null;
   passThroughCharges?: PassThroughCharge[];
   /** Reviewed client-facing conditions; never the quote's internal notes. */
   clientConditions?: string | null;
+  coverageDetails?: ReturnType<typeof publicCoverageDetails>;
   effectiveDate: string; expirationDate: string; offerExpiresAt?: string | null;
   perOccurrenceDeductible?: number | null; perUnitDeductible?: number | null;
   blanketLimit?: number | null; coinsurancePct?: number | null;

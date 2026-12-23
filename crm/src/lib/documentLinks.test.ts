@@ -74,10 +74,15 @@ describe("labels", () => {
     expect(policyLinkLabel({})).toBe("Policy");
   });
 
-  it("a quote is identified by its lines — it has no number yet", () => {
+  it("distinguishes same-term quote alternatives and keeps the legacy fallback", () => {
     expect(
       quoteLinkLabel({ lines: ["Commercial Property", "General Liability"], effectiveDate: "2026-09-01" })
     ).toBe("Quote — Commercial Property, General Liability (2026-09-01)");
     expect(quoteLinkLabel({})).toBe("Quote — coverage");
+    const base = { lines: ["Commercial Property"], effectiveDate: "2027-02-01" };
+    const label = quoteLinkLabel({ ...base, coverageDetails: '{"quoteReference":"TEST-1"}', premium: 45000 });
+    expect(label).toContain("TEST-1");
+    expect(label).toContain("$45,000");
+    expect(quoteLinkLabel({ ...base, coverageDetails: "unknown", premium: 39500.75 })).toContain("$39,500.75");
   });
 });

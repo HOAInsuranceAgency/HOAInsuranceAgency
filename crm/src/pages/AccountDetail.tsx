@@ -263,7 +263,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
       {activeTab === "priorcarrier" && <PriorCarrierTab accountId={account.id} />}
       {activeTab === "losses" && <LossesTab accountId={account.id} />}
       {activeTab === "policies" && <PoliciesTab accountId={account.id} />}
-      {activeTab === "invoices" && <InvoicesTab accountId={account.id} />}
+      {activeTab === "invoices" && <InvoicesTab accountId={account.id} initialInvoiceId={searchParams.get("invoice") ?? undefined} />}
       {activeTab === "financing" && <FinancingTab account={account} />}
       {activeTab === "documents" && (
         <div className="account-documents">

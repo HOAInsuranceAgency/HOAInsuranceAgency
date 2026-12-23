@@ -17,3 +17,25 @@ it('refuses the wrong transport and leaves record editing permissions intact',as
   await expect(authorizeCustom(access,'communicationWrite',{operation:'accountViews',input:{stage:'LEAD'}})).rejects.toThrow();
   await expect(access.write('Account','update',{id:'someone-elses-lead',name:'Changed'})).rejects.toThrow();
 });
+
+it.each([
+  'accountPermissions', 'carrierWork', 'leadProgress', 'documentUploadLink',
+  'proposalFormData', 'proposalDesign', 'proposalAcceptance', 'proposalAcceptanceHistory',
+  'proposalAcceptanceDocument', 'paperProposalContext', 'handoffResources', 'bindingWorkflow',
+  'saveProposalDesign', 'previewProposalPdf', 'publishProposalAcceptance', 'sendProposalInvitation',
+  'revokeProposalAcceptance', 'recordBindingRequest', 'recordCarrierConfirmation',
+])('keeps %s scoped to the assigned account', async operation => {
+  const access = new AccountAccess({sub:'rep',groups:['PRODUCER']},async (model, id) => {
+    if (model === 'Account') return { id, stage: 'LEAD' };
+    if (id.startsWith('workflow:')) return { data: { salespersonId: id === 'workflow:mine' ? 'rep' : 'someone-else' } };
+    return undefined;
+  });
+  const read = communicationOperationMode(operation) === 'read';
+  const field = read ? 'communicationRead' : 'communicationWrite';
+  const check = (accountId:string) => authorizeCustom(access, field, {
+    ...(read ? {readOperation:operation} : {operation}), input: {accountId},
+  });
+  await expect(check('mine')).resolves.toBeUndefined();
+  await expect(check('theirs')).rejects.toThrow();
+  await expect(check('')).rejects.toThrow();
+});

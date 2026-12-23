@@ -15,14 +15,26 @@ vi.mock('../../amplify/functions/crm-access/user-status',()=>({activeTeamUserChe
 vi.mock('../../amplify/functions/communications/businessProposalPdf',()=>({createBusinessProposalPdf:h.pdf}));
 vi.mock('../../amplify/functions/communications/attachments',()=>({downloadFrontAttachment:h.attachment}));
 vi.mock('../../amplify/functions/communications/providers',async original=>({...await original<typeof import('../../amplify/functions/communications/providers')>(),front:h.front,assertRecipient:h.recipients,permittedConversation:async(id:string)=>h.conversationResolver?h.conversationResolver(id):({id:id==='cnv_old'?'cnv_client':id,subject:h.threadSubject})}));
-vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:Object.fromEntries(['Account','Quote','Carrier','Document','Certificate'].map(model=>[model,{get:async({id}:{id:string})=>({data:h.models.get(`${model}:${id}`)}),listDocumentByEntityId:h.documents}]))})}));
+vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{UserProfile:{listUserProfileByUserId:async()=>({data:[{id:'profile-actor',userId:'actor',firstName:'Actor',lastName:'Example',email:'actor@example.com'}]})},...Object.fromEntries(['Account','Quote','Carrier','Document','Certificate','Building'].map(model=>[model,{get:async({id}:{id:string})=>({data:h.models.get(`${model}:${id}`)}),listDocumentByEntityId:h.documents}]))}})}));
 vi.mock('../../amplify/functions/communications/store',async original=>{
   const actual=await original<typeof import('../../amplify/functions/communications/store')>();
   const execute=async(writes:any[])=>{
+    // DynamoDB rejects duplicate operations on a single key before evaluating conditions.
+    const keys=new Set<string>();
+    for (const op of writes) {
+      const write=op.Put??op.ConditionCheck??op.Update??op.Delete;
+      const id=write?.Item?.id??write?.Key?.id;
+      if (!id || !write.TableName) continue;
+      const key=write.TableName+':'+id;
+      if (keys.has(key)) throw new Error('Duplicate transaction target '+key);
+      keys.add(key);
+    }
     const callback=h.beforeCommit;h.beforeCommit=undefined;callback?.();
     for(const write of writes){const w=write.Put ?? write.ConditionCheck ?? write.Update;if(w.TableName==='UserAccess')continue;
       const old=w.TableName==='Communication'?h.rows.get(w.Item?.id ?? w.Key?.id):h.models.get(`${w.TableName}:${w.Key?.id}`);
-      const failed=w.ConditionExpression==='attribute_not_exists(id)'?!!old:w.ExpressionAttributeValues?.[':v']!==undefined?old?.version!==w.ExpressionAttributeValues[':v']:w.ExpressionAttributeValues?.[':at']!==undefined && write.ConditionCheck?old?.updatedAt!==w.ExpressionAttributeValues[':at']:write.Update?old?.updatedAt!==w.ExpressionAttributeValues[':old']:false;
+      const failed=w.ConditionExpression==='updatedAt = :v AND entityId = :account'
+        ? old?.updatedAt!==w.ExpressionAttributeValues[':v'] || old?.entityId!==w.ExpressionAttributeValues[':account']
+        : w.ConditionExpression==='attribute_not_exists(id)'?!!old:w.ExpressionAttributeValues?.[':v']!==undefined?old?.version!==w.ExpressionAttributeValues[':v']:w.ExpressionAttributeValues?.[':at']!==undefined && write.ConditionCheck?old?.updatedAt!==w.ExpressionAttributeValues[':at']:write.Update?old?.updatedAt!==w.ExpressionAttributeValues[':old']:false;
       if(failed)throw Object.assign(new Error('Conflict'),{name:'ConditionalCheckFailedException'});
     }
     for(const write of writes){if(write.Put)h.rows.set(write.Put.Item.id,structuredClone(write.Put.Item));if(write.Update){const u=write.Update,key=`${u.TableName}:${u.Key.id}`,next={...h.models.get(key)};
@@ -52,8 +64,8 @@ function sent(commId='msg_draft',at='2026-11-03T17:00:00.000Z'):Communication {
 }
 beforeEach(()=>{
   vi.useFakeTimers();vi.setSystemTime(new Date(NOW));vi.clearAllMocks();h.rows.clear();h.models.clear();h.objects.clear();h.messages.clear();h.posts=0;h.beforeCommit=undefined;h.threadSubject=undefined;h.conversationResolver=undefined;
-  for(const model of ['ACCOUNT','QUOTE','CARRIER','CERTIFICATE','DOCUMENT'])process.env[`${model}_TABLE`]=model[0]+model.slice(1).toLowerCase();
-  process.env.COMMUNICATION_TABLE='Communication';process.env.DOCUMENT_BUCKET='test';
+  for(const model of ['ACCOUNT','QUOTE','CARRIER','CERTIFICATE','DOCUMENT','BUILDING'])process.env[`${model}_TABLE`]=model[0]+model.slice(1).toLowerCase();
+  process.env.USER_PROFILE_TABLE='UserProfile';process.env.COMMUNICATION_TABLE='Communication';process.env.DOCUMENT_BUCKET='test';
   fee.agreement.mockResolvedValue({ id: 'bfa_test', quotes: [], stateForms: [] });
   fee.prepare.mockResolvedValue({ url: 'https://agency.example.test/broker-fee/?t=client-fee-token', agreementId: 'bfa_test' });
   fee.disclosure.mockResolvedValue({ bytes: PDF, filename: 'Broker fee disclosure.pdf', contentType: 'application/pdf' });
@@ -527,4 +539,33 @@ it('carries a reviewed IPFS quote through the email and attaches the original si
   fee.agreement.mockResolvedValue({ id: 'bfa_test', signature: { consent: true } });
   await expect(previewBusinessDelivery(selection, 'actor')).rejects.toThrow('stored signed disclosure');
   expect(fee.disclosure).not.toHaveBeenCalled();
+});
+
+
+it('requires a new proposal preview after the administrator changes the template',async()=>{
+  const preview=await previewBusinessDelivery(selection,'actor');
+  const {DEFAULT_PROPOSAL_TEMPLATE}=await import('../../../shared/proposalDesign');
+  h.rows.set('proposal-template:published',row('PROPOSAL_TEMPLATE','proposal-template:published',{template:{...DEFAULT_PROPOSAL_TEMPLATE,requiredWording:'Updated required wording.'}}));
+  await expect(prepareBusinessDraft(prepareInput(preview),'actor')).rejects.toThrow('proposal template');
+  expect(h.posts).toBe(0);
+});
+it('applies administrator section restrictions to previously saved rep customizations',async()=>{
+  const {DEFAULT_PROPOSAL_TEMPLATE}=await import('../../../shared/proposalDesign');
+  h.rows.set('proposal-template:published',row('PROPOSAL_TEMPLATE','proposal-template:published',{template:{...DEFAULT_PROPOSAL_TEMPLATE,allowPersonalMessage:false,optionalSections:[]}}));
+  h.rows.set('proposal-design:a1:option',row('PROPOSAL_DESIGN','proposal-design:a1:option',{customization:{personalMessage:'Older message',sections:['aboutAgency']}}));
+  await previewBusinessDelivery(selection,'actor');
+  expect(h.pdf.mock.calls.at(-1)?.[0].design.customization).toEqual({personalMessage:'',sections:[]});
+});
+
+it('rechecks mapped buildings before freezing a PDF and before preparing its Front draft',async()=>{
+ const q=h.models.get('Quote:q1');q.coverageDetails={propertySchedule:{reviewed:true,source:'PRIVATE',page:2,blankets:[],buildings:[{buildingId:'b1',buildingVersion:NOW,label:'Building A',address:'125 Maple Drive',blanketId:'',limit:'$12,000,000',deductible:'$10,000 per occurrence',windHail:''}]}};
+ h.rows.get('commercial:a1').data.options[0].reviewed.terms.q1=packageTerms(q);
+ const building={id:'b1',accountId:'a1',updatedAt:NOW,label:'Building A',streetAddress:'125 Maple Drive'};h.models.set('Building:b1',building);
+ const p=await previewBusinessDelivery(selection,'actor');
+ h.models.set('Building:b1',{...building,updatedAt:'changed'});
+ await expect(prepareBusinessDraft(prepareInput(p),'actor')).rejects.toThrow('quoted building changed');
+ expect(h.posts).toBe(0);
+ h.models.set('Building:b1',building);
+ h.beforeCommit=()=>h.models.set('Building:b1',{...building,updatedAt:'concurrent-change'});
+ await expect(previewBusinessDelivery(selection,'actor')).rejects.toThrow('Conflict');
 });

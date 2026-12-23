@@ -1,0 +1,38 @@
+.workflow-settings { width:100%; min-width:0; }
+.workflow-settings .workflow-settings-nav { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:16px 0; border-bottom:1px solid var(--border,#dce3ec); }
+.workflow-settings section[hidden] { display:none; }
+.workflow-owner-table { border:1px solid var(--border,#dce3ec); border-radius:10px; margin:16px 0 24px; }
+.workflow-owner-head,.workflow-owner-row { display:grid; grid-template-columns:minmax(180px,.8fr) minmax(220px,1fr) minmax(240px,1.2fr); gap:20px; align-items:center; padding:12px 16px; }
+.workflow-owner-head { background:#f3f6fa; color:#64748b; font-size:12px; font-weight:600; border-radius:10px 10px 0 0; }
+.workflow-owner-row+.workflow-owner-row { border-top:1px solid var(--border,#dce3ec); }
+.workflow-owner-row h3 { margin:0; font-size:14px; }
+.workflow-owner-row .field>span,.workflow-owner-row .field { font-size:12px; }
+.workflow-people { min-width:0; }
+.workflow-people details { position:relative; }
+.workflow-people summary { list-style:none; display:flex; justify-content:space-between; gap:12px; padding:9px 12px; border:1px solid #cbd5e1; border-radius:8px; background:white; cursor:pointer; min-height:38px; }
+.workflow-people summary::-webkit-details-marker { display:none; }
+.workflow-people-menu { position:absolute; z-index:20; left:0; right:0; min-width:240px; background:white; box-shadow:0 8px 24px #132a4a20; border:1px solid #dce3ec; border-radius:8px; padding:10px; max-height:260px; overflow:auto; }
+.workflow-people-menu label { display:flex; align-items:center; gap:8px; padding:8px 4px; font-size:13px; }
+.workflow-people-menu input[type=checkbox] { width:16px; }
+.workflow-settings .form-grid { grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px 20px; margin-bottom:12px; }
+.workflow-settings .workflow-save { position:sticky; bottom:0; z-index:10; background:white; border-top:1px solid #dce3ec; padding:14px 0; margin-top:20px; display:flex; align-items:center; justify-content:flex-end; }
+.workflow-save>span:first-child { margin-right:auto; }
+@media(max-width:800px) { .workflow-owner-head { display:none; }.workflow-owner-row { grid-template-columns:1fr; gap:8px; }.workflow-settings-nav { flex-wrap:wrap; }.workflow-save { flex-wrap:wrap; } }
+
+.workflow-holiday-row{display:grid;grid-template-columns:minmax(160px,.8fr) minmax(200px,1.5fr) minmax(230px,1fr) auto;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--border)}
+.workflow-holiday-hours{display:flex;align-items:center;gap:18px;min-width:0}.workflow-full-day{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:13px}.workflow-full-day input{width:16px;margin:0}.workflow-holiday-hours .field{flex:1}
+@media(max-width:1000px){.workflow-holiday-row{grid-template-columns:1fr 1fr}.workflow-holiday-row>button{justify-self:end}}
+@media(max-width:550px){.workflow-holiday-row{grid-template-columns:1fr}.workflow-holiday-row>button{justify-self:start}}
+
+.workflow-reminder-status{border-top:1px solid var(--border);margin-top:20px;padding-top:4px}.workflow-reminder-status>summary{cursor:pointer;padding:14px 0;font-weight:600;font-size:13px}.workflow-reminder-status>summary>span{margin-left:10px;font-size:11px;color:var(--muted);font-weight:400}.workflow-reminder-status ul{list-style:none;padding:0;max-height:360px;overflow:auto}.workflow-reminder-status li{padding:12px 0;border-top:1px solid var(--border);font-size:12px;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}.workflow-reminder-status li>span{flex:1}.workflow-reminder-status time{color:var(--muted)}.workflow-reminder-status code{overflow-wrap:anywhere;font-size:11px}
+
+/* Fieldset's intrinsic minimum must not force the whole page wider than its panel. */
+.workflow-settings fieldset { min-width:0; margin-inline:0; }
+.workflow-settings-nav > .ui-tabs { min-width:0; }
+.workflow-settings .field, .workflow-settings .field :is(input,select) { min-width:0; }
+@media(max-width:550px) {
+ .workflow-settings .form-grid { grid-template-columns:minmax(0,1fr); }
+ .workflow-people-menu { min-width:0; }
+ .workflow-holiday-hours { flex-wrap:wrap; gap:10px; }
+ .workflow-settings .workflow-save { gap:10px; }
+}

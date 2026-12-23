@@ -1,0 +1,48 @@
+// @vitest-environment node
+import {handoffView} from '../../../shared/handoffEscalation';
+import {expect,it} from 'vitest';
+import {DEFAULT_SALES_WORKFLOW_SETTINGS} from '../../../shared/salesWorkflowSettings';
+import {workflowReminderPlan} from '../../../shared/workflowReminders';
+import type {PolicyHandoff} from '../../../shared/policyHandoff';
+const settings=()=>{const s=structuredClone(DEFAULT_SALES_WORKFLOW_SETTINGS);s.owners.administrator.primaryUserId='admin';s.owners.payrollCalendar.primaryUserId='hr';s.managers=[{userId:'rep',managerId:'manager'}];return s;};
+const handoff=():PolicyHandoff=>({accountId:'a',policyId:'p',quoteId:'q',ownerId:'rep',createdAt:'2027-01-04T15:00:00Z',tasks:[{id:'policyCollection',label:'Obtain policy',status:'OPEN',ownerId:'rep',backupIds:['backup'],dueAt:'2027-01-06T22:00:00Z',provisional:false},{id:'policyReview',label:'Review policy',status:'OPEN',ownerId:'rep',backupIds:[],dueAt:'2027-01-06T22:00:00Z',provisional:false}]});
+it('uses the saved 8:15 digest and excludes dependent tasks',()=>{
+ expect(workflowReminderPlan('2027-01-04T13:14:00Z',settings(),[handoff()],[]).routine).toBe(false);
+ const plan=workflowReminderPlan('2027-01-04T13:15:00Z',settings(),[handoff()],[]);expect(plan.routine).toBe(true);expect(plan.staffed).toBe(false);expect(plan.items).toHaveLength(1);expect(plan.items[0].candidates).toEqual(['rep','backup']);
+});
+it('queues holidays, weekends and early-closure afternoons without moving exact promises',()=>{
+ for(const at of ['2027-01-01T15:00:00Z','2027-01-02T15:00:00Z','2027-11-24T17:01:00Z']){const plan=workflowReminderPlan(at,settings(),[handoff()],[]);expect(plan.routine).toBe(false);expect(plan.staffed).toBe(false);}
+ const h=handoff();h.tasks[0].status='WAITING';h.tasks[0].nextFollowUpAt='2027-01-12T22:00:00Z';h.tasks[0].carrierPromisedAt='2027-01-09T17:00:00Z';
+ const plan=workflowReminderPlan('2027-01-11T15:00:00Z',settings(),[h],[]);expect(plan.items[0]).toMatchObject({dueAt:'2027-01-09T17:00:00Z',urgency:'URGENT'});expect(plan.items.some(i=>i.candidates[0]==='manager')).toBe(true);
+});
+it('respects business-day payroll alerts and never proposes payroll approval',()=>{
+ const cycle={id:'2027-01',revision:1,status:'OPEN',cutoff:'2027-01-20',hrDueOn:'2027-01-25'};
+ // Monday is a saved holiday: Friday is two business days before Wednesday.
+ const plan=workflowReminderPlan('2027-01-15T15:00:00Z',settings(),[],[],[cycle]);expect(plan.items.find(i=>i.kind==='PAYROLL')).toMatchObject({candidates:['hr'],path:'/commissions'});
+ expect(workflowReminderPlan('2027-01-14T15:00:00Z',settings(),[],[],[cycle]).items.some(i=>i.kind==='PAYROLL')).toBe(false);
+ expect(workflowReminderPlan('2027-01-21T15:00:00Z',settings(),[],[],[{...cycle,status:'APPROVED'}]).items.some(i=>i.kind==='PAYROLL')).toBe(false);
+});
+it('reminds administrators about a calendar gap and ignores completed tasks',()=>{
+ const h=handoff();h.tasks.forEach(t=>t.status='DONE');const plan=workflowReminderPlan('2028-01-03T14:00:00Z',settings(),[h],[]);expect(plan.items).toMatchObject([{kind:'CALENDAR',candidates:['admin']}]);
+});
+
+it('routes a missed promise to the same manager and then administrator in handoff and reminders',()=>{
+ const s=settings(),h=handoff(),task=h.tasks[0];
+ Object.assign(task,{status:'WAITING',nextFollowUpAt:'2027-01-29T22:00:00Z',carrierPromisedAt:'2027-01-08T17:00:00Z'});
+ for(const [at,level,target] of [['2027-01-08T17:00:00Z','MANAGER','manager'],['2027-01-19T22:00:00Z','ADMINISTRATOR','admin']]){
+  const view=handoffView(h,2,at,s);
+  expect(view.escalations).toMatchObject({policyCollection:level,policyReview:'NONE'});
+  expect(view.escalationTargets).toEqual({policyCollection:target});
+  const plan=workflowReminderPlan(at,s,[h],[]);
+  expect(plan.items.find(i=>i.key.includes(level))?.candidates[0]).toBe(target);
+ }
+ task.status='DONE';
+ expect(handoffView(h,3,'2027-01-19T22:00:00Z',s).escalations.policyCollection).toBe('NONE');
+});
+it('routes immediate discrepancy review to the configured administrator backup without a manager',()=>{
+ const s=settings(),h=handoff(),at='2027-01-04T15:00:00Z';
+ s.managers=[];s.owners.administrator={primaryUserId:'',backupUserIds:['acting']};
+ h.tasks[0].id='discrepancyTriage';
+ expect(handoffView(h,1,at,s).escalationTargets).toEqual({discrepancyTriage:'acting'});
+ expect(workflowReminderPlan(at,s,[h],[]).items.find(i=>i.key.includes('MANAGER'))?.candidates).toEqual(['acting']);
+});

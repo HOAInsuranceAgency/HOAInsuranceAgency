@@ -16,9 +16,9 @@ it('extracts candidates without saving any quote',async()=>{const read=await act
 it('does not read PDFs belonging to another account',async()=>{h.document.mockResolvedValue({data:{...document,entityId:'b'}});await expect(input()).rejects.toThrow('account PDF');expect(h.commit).not.toHaveBeenCalled();});
 it('refuses incomplete OCR and explicit confirmation is required',async()=>{const request=await input();await expect(action('confirmQuoteExtraction',{...request,confirmed:false},'rep')).rejects.toThrow('Confirm');h.document.mockResolvedValue({data:{...document,ocrStatus:'PROCESSING'}});await expect(input()).rejects.toThrow('Wait');expect(h.commit).not.toHaveBeenCalled();});
 it('refuses a source changed after review',async()=>{const request=await input();h.document.mockResolvedValue({data:{...document,ocrText:'Premium: $2000'}});await expect(action('confirmQuoteExtraction',request,'rep')).rejects.toThrow('PDF changed');expect(h.commit).not.toHaveBeenCalled();});
-it('atomically saves only a reviewed draft with page evidence and a source version fence',async()=>{const request=await input();await action('confirmQuoteExtraction',{...request,values:{...values,status:'BOUND',commissionPct:99}},'rep');const writes=h.commit.mock.calls[0][0];expect(writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item).toMatchObject({status:'DRAFT',premium:1000,accountId:'a',lastWriteBy:'rep'});expect(writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item).not.toHaveProperty('commissionPct');expect(writes.find((w:any)=>w.ConditionCheck?.TableName==='Documents').ConditionCheck.ExpressionAttributeValues).toEqual({':version':document.updatedAt});expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.offer.evidence[0]).toMatchObject({page:1,excerpt:'Premium: $1000'});});
+it('atomically saves only a reviewed draft with page evidence and a source version fence',async()=>{const request=await input();await action('confirmQuoteExtraction',{...request,values:{...values,status:'BOUND',commissionPct:99}},'rep');const writes=h.commit.mock.calls[0][0];expect(writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item).toMatchObject({status:'DRAFT',premium:1000,accountId:'a',lastWriteBy:'rep'});expect(writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item).not.toHaveProperty('commissionPct');expect(writes.find((w:any)=>w.Update?.TableName==='Documents').Update.ExpressionAttributeValues).toMatchObject({':version':document.updatedAt,':account':'a'});expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.offer.evidence[0]).toMatchObject({page:1,excerpt:'Premium: $1000'});});
 it.each([{accountId:'b',status:'QUOTED'},{accountId:'a',status:'BOUND'},{accountId:'a',status:'QUOTED',ipfsRegisteredPolicyId:'bound-policy'}])('refuses cross-account and bound revisions: %j',async quote=>{const request=await input();h.quote.mockResolvedValue({data:{id:'old',updatedAt:document.updatedAt,...quote}});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('unbound quote');expect(h.commit).not.toHaveBeenCalled();});
-it('preserves prior values and requires the exact reviewed revision version',async()=>{const request=await input();const old={id:'old',accountId:'a',status:'QUOTED',premium:900,updatedAt:document.updatedAt};h.quote.mockResolvedValue({data:old});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:'stale'},'rep')).rejects.toThrow('quote changed');await action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep');const writes=h.commit.mock.calls[0][0];expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.previousQuote).toEqual(old);const update=writes.find((w:any)=>w.Update).Update;expect(update.ConditionExpression).toContain('updatedAt = :old');expect(Object.values(update.ExpressionAttributeValues)).toContain('2026-12-01T15:00:00.001Z');const fields=Object.fromEntries(Object.entries(update.ExpressionAttributeNames).filter(([key])=>key.startsWith('#f')).map(([key,name])=>[name,update.ExpressionAttributeValues[key.replace('#',':')]]));expect(fields).toMatchObject({coverageReviewRequired:true,bindAuthorizedAt:null,bindAuthorizedBy:null,bindAuthorizedTerms:null});});
+it('preserves prior values and requires the exact reviewed revision version',async()=>{const request=await input();const old={id:'old',accountId:'a',status:'QUOTED',premium:900,updatedAt:document.updatedAt};h.quote.mockResolvedValue({data:old});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:'stale'},'rep')).rejects.toThrow('quote changed');await action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep');const writes=h.commit.mock.calls[0][0];expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.previousQuote).toEqual(old);const update=writes.find((w:any)=>w.Update?.TableName==='Quotes').Update;expect(update.ConditionExpression).toContain('updatedAt = :old');expect(Object.values(update.ExpressionAttributeValues)).toContain('2026-12-01T15:00:00.001Z');const fields=Object.fromEntries(Object.entries(update.ExpressionAttributeNames).filter(([key])=>key.startsWith('#f')).map(([key,name])=>[name,update.ExpressionAttributeValues[key.replace('#',':')]]));expect(fields).toMatchObject({coverageReviewRequired:true,bindAuthorizedAt:null,bindAuthorizedBy:null,bindAuthorizedTerms:null});});
 it('retries an identical reviewed offer without a second quote, and rejects changed retry values',async()=>{const request=await input();const first=await action('confirmQuoteExtraction',request,'rep');const saved=h.commit.mock.calls[0][0].find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item;h.get.mockImplementation(async key=>key===saved.id?saved:undefined);h.commit.mockClear();h.quote.mockResolvedValue({data:{id:first.quoteId,accountId:'a'}});expect(await action('confirmQuoteExtraction',request,'rep')).toEqual(first);expect(h.commit).not.toHaveBeenCalled();await expect(action('confirmQuoteExtraction',{...request,values:{...values,premium:'1100'}},'rep')).rejects.toThrow('already saved');});
 
 it.each([{brokerFee:50},{bindAuthorizedAt:'2026-12-01T12:00:00Z'},{ipfsAmountFinanced:1000}])('does not bypass existing financial or client authorization review: %j',async protectedFields=>{const request=await input();h.quote.mockResolvedValue({data:{id:'old',accountId:'a',status:'QUOTED',updatedAt:document.updatedAt,...protectedFields}});await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('new alternative');expect(h.commit).not.toHaveBeenCalled();});
@@ -33,7 +33,7 @@ it('stores reviewed expanded fields in their native quote or coverage locations 
  const writes=h.commit.mock.calls[0][0],quote=writes.find((w:any)=>w.Put?.TableName==='Quotes').Put.Item;
  expect(quote).toMatchObject({status:'DRAFT',glMedicalExpense:5000,coinsurancePct:80});
  expect(quote).not.toHaveProperty('directorsLimit');
- expect(JSON.parse(quote.coverageDetails)).toMatchObject({quoteReference:'TEST-2027',terms:{directors:{limit:'$1,000,000 each claim'},property:{windHail:'2% of TIV'}}});
+ expect(quote.coverageDetails).toMatchObject({quoteReference:'TEST-2027',terms:{directors:{limit:'$1,000,000 each claim'},property:{windHail:'2% of TIV'}}});
  expect(writes.find((w:any)=>w.Put?.Item.kind==='QUOTE_EXTRACTION_REVIEW').Put.Item.data.values).toMatchObject({directorsLimit:'$1,000,000 each claim',glMedicalExpense:5000});
 });
 
@@ -61,4 +61,27 @@ it('fences a package fee committed after the revision preflight in its own ledge
  });
  await expect(action('confirmQuoteExtraction',{...request,revisionQuoteId:'old',quoteVersion:document.updatedAt},'rep')).rejects.toThrow('Concurrent package fee');
  expect(h.invoice).not.toHaveBeenCalled();expect(h.loan).not.toHaveBeenCalled();
+});
+
+it('writes native AWSJSON maps and fee lists for imports and preserves untouched fields on revision', async () => {
+  h.document.mockResolvedValue({data:{...document,ocrText:'Premium: $1000\nCarrier fee: $250'}});
+  const read = await action('quoteExtraction',{accountId:'a',documentId:'pdf'},'rep');
+  const offer = read.extraction!.offers[0];
+  const extraIds = offer.extraCandidates!.filter(c => c.kind === 'CHARGE').map(c => c.id);
+  expect(extraIds).toHaveLength(1);
+  const request = {...await input(), extraIds};
+  await action('confirmQuoteExtraction',request,'rep');
+  const saved = h.commit.mock.calls[0][0].find((w:any)=>w.Put?.TableName==='Quotes').Put.Item;
+  expect(saved.coverageDetails).toMatchObject({terms:{}});
+  expect(saved.passThroughCharges).toMatchObject([{kind:'CARRIER_FEE',amountCents:25000}]);
+
+  const prior = {...saved, coverageDetails:JSON.stringify(JSON.stringify({...saved.coverageDetails,program:'Retained program'})),
+    passThroughCharges:JSON.stringify(JSON.stringify(saved.passThroughCharges))};
+  h.quote.mockResolvedValue({data:prior});
+  await action('confirmQuoteExtraction',{...request,revisionQuoteId:prior.id,quoteVersion:prior.updatedAt},'rep');
+  const revision = h.commit.mock.calls[1][0].find((w:any)=>w.Update?.TableName==='Quotes').Update;
+  const value = (key:string) => revision.ExpressionAttributeValues[Object.keys(revision.ExpressionAttributeNames)
+    .find(k=>revision.ExpressionAttributeNames[k]===key)!.replace('#',':')];
+  expect(value('coverageDetails')).toMatchObject({program:'Retained program'});
+  expect(value('passThroughCharges')).toEqual(saved.passThroughCharges);
 });

@@ -22,25 +22,31 @@ export async function previewCarrierPaymentTerms(event: Event) {
     if (issuedRenewal) throw new Error('An Owner must configure this carrier’s commission payment terms before binding.');
     return { carrierTermsVersion: 0, basis: 'UNSPECIFIED' as const, setupPending: true };
   }
-  const selected = selectCarrierPaymentTerms(terms, {
-    effectiveDate: day(quote.effectiveDate),
-    lines: Array.isArray(quote.lines) ? quote.lines.filter((v): v is string => typeof v === 'string') : [],
-    billType: quote.carrierBillToAgency === true ? 'DIRECT' : billType,
-    transaction: issuedRenewal || quote.renewalPolicyId ? 'RENEWAL' : 'NEW',
-  });
-  const p = selected.payment;
-  return {
-    carrierTermsVersion: terms.version,
-    basis: selected.basis,
-    ...(p ? { payment: {
-      id: p.id,
-      payor: p.payor,
-      trigger: p.trigger,
-      cadence: p.cadence,
-      lagDays: p.lagDays,
-      ...(p.cutoffDay !== undefined ? { cutoffDay: p.cutoffDay } : {}),
-      ...(p.paymentDay !== undefined ? { paymentDay: p.paymentDay } : {}),
-      ...(p.earningMethod ? { earningMethod: p.earningMethod } : {}),
-    } } : {}),
-  };
+  try {
+    const selected = selectCarrierPaymentTerms(terms, {
+      effectiveDate: day(quote.effectiveDate),
+      lines: Array.isArray(quote.lines) ? quote.lines.filter((v): v is string => typeof v === 'string') : [],
+      billType: quote.carrierBillToAgency === true ? 'DIRECT' : billType,
+      transaction: issuedRenewal || quote.renewalPolicyId ? 'RENEWAL' : 'NEW',
+    });
+    const p = selected.payment;
+    return {
+      carrierTermsVersion: terms.version,
+      setupPending:false,
+      basis: selected.basis,
+      ...(p ? { payment: {
+        id: p.id,
+        payor: p.payor,
+        trigger: p.trigger,
+        cadence: p.cadence,
+        lagDays: p.lagDays,
+        ...(p.cutoffDay !== undefined ? { cutoffDay: p.cutoffDay } : {}),
+        ...(p.paymentDay !== undefined ? { paymentDay: p.paymentDay } : {}),
+        ...(p.earningMethod ? { earningMethod: p.earningMethod } : {}),
+      } } : {}),
+    };
+  } catch (error) {
+    if (issuedRenewal) throw error;
+    return { carrierTermsVersion: terms.version, basis: 'UNSPECIFIED' as const, setupPending: true };
+  }
 }

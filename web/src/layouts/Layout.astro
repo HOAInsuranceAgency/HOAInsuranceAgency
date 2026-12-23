@@ -45,6 +45,8 @@ interface Props {
    * — see the Navbar's `solid` prop for why the default would be invisible.
    */
   solidNav?: boolean;
+  /** Private workflows supply their own branding and navigation. */
+  standalone?: boolean;
 }
 
 const {
@@ -62,6 +64,7 @@ const {
   noindex = false,
   private: isPrivate = false,
   solidNav = false,
+  standalone = false,
 } = Astro.props;
 
 const canonical = canonicalUrl(canonicalPath);
@@ -134,11 +137,11 @@ const graph = siteGraph({
     {isPrivate && <meta name="referrer" content="no-referrer" />}
   </head>
   <body>
-    <Navbar currentPath={Astro.url.pathname} solid={solidNav} />
+    {!standalone && <Navbar currentPath={Astro.url.pathname} solid={solidNav} />}
     <main>
       <slot />
     </main>
-    <Footer />
+    {!standalone && <Footer />}
 
     <script>
       import { captureLeadAttribution } from "../lib/leadAttribution";

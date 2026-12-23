@@ -7,6 +7,9 @@ import { useLiveUpdateBlock } from "../../lib/useLiveUpdates";
 import { Button } from "../../components/ui/Button";
 import { Table } from "../../components/ui/Table";
 import { Select } from "../../components/ui/Select";
+import RecordTabStatus from "../../components/RecordTabStatus";
+import type {HandoffView} from '../../../../shared/policyHandoff';
+import PolicyHandoffs from '../../components/PolicyHandoff';
 import { useRef, useState } from "react";
 import { client, fmtDate, fmtMoney, friendlyError, type Carrier, type Policy } from "../../lib/client";
 import { listAllPages } from "../../../../shared/pagination";
@@ -27,6 +30,8 @@ export function PoliciesTab({ accountId }: { accountId: string }) {
 function AccountPolicies({ accountId }: { accountId: string }) {
   const owner = useIsOwner();
   const permissions = useAccountPermissions();
+  const [work,setWork]=useState<HandoffView[]>();
+  const [handoffPolicyIds,setHandoffPolicyIds]=useState<string[]>([]);
   const [editing, setEditing] = useState<Policy | null>(null);
   useLiveUpdateBlock(!!editing);
   const updates = useRef(new Set<string>());
@@ -104,14 +109,34 @@ function AccountPolicies({ accountId }: { accountId: string }) {
     "desc"
   );
 
+  const handoffs=work?.filter(h=>h.accountId===accountId&&policies.some(p=>p.id===h.policyId))??[];
+  const remaining=handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'));
+  const billingOpen=remaining.some(t=>t.id==='invoicePreparation');
+  const setupOpen=remaining.some(t=>t.id==='commissionSetup');
+  const handoffSummary=handoffs.some(h=>h.discrepancy&&!h.discrepancy.resolvedAt) ? 'Resolve the policy discrepancy before review and delivery.'
+    : handoffs.some(h=>h.policyNumberChange?.status==='PENDING') ? 'A final policy number is awaiting review.'
+    : remaining.some(t=>t.id!=='invoicePreparation'&&t.id!=='commissionSetup') ? 'Follow the open servicing tasks below for each policy.'
+    : billingOpen ? 'Review linked invoices and any outstanding payments. Billing updates automatically.'
+    : setupOpen ? 'HR needs to review commission terms. The handoff updates as each policy is set up.'
+    : handoffs.length===policies.length ? 'Handoff complete. No outstanding tasks for these policies.' : undefined;
   return (
     <div className="card">
       <h2>Policies</h2>
+      <p className="record-section-intro">Review recorded coverage, then track issuance, policy review and delivery in the handoff checklist.</p>
+      {policyRes.loaded && !policyRes.error && !policyRes.refreshError && <RecordTabStatus label="Policy work summary" metrics={[
+        {label:'Recorded policies',value:policies.length},
+        {label:'Marked active',value:policies.filter(p=>p.status==='ACTIVE').length},
+        {label:'Number not recorded',value:policies.filter(p=>!p.policyNumber?.trim()).length,attention:true},
+      ]}>{!policies.length ? 'Policies appear after binding is recorded. Review client authorization and carrier confirmation in Quotes.'
+        : policies.some(p=>!p.policyNumber?.trim()) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
+        : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
+      <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,p.policyNumber||'Policy number pending']))}/>
 
       {editing && currentPolicy && (
         <CoverageForm
           key={editing.id}
           kind="policy"
+          managedPolicyNumber={handoffPolicyIds.includes(editing.id)}
           accountId={accountId}
           carriers={carriers}
           linkedNumberEdit={owner && (currentPolicy.commissionSnapshotId || currentPolicy.commissionSetupPending) ? {
