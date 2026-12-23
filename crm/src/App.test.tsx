@@ -2,7 +2,7 @@ import { invalidateLiveUpdates } from "./test/liveUpdates";
 import { liveUpdates } from "./lib/liveUpdates";
 import { createContext, StrictMode, useContext, useState, type ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({
@@ -78,7 +78,10 @@ vi.mock("./pages/Onboarding", () => ({
     <button onClick={() => onComplete({ ...existing, npn: "12345678", onboardingComplete: true }, [savedLicense])}>Finish setup</button>
   </section>,
 }));
-vi.mock("./pages/Settings", () => ({ default: () => null }));
+vi.mock("./pages/Settings", () => ({ default: function Settings() {
+  const location = useLocation();
+  return <p>{location.pathname + location.search}</p>;
+} }));
 vi.mock("./pages/SearchResults", () => ({ default: () => null }));
 vi.mock("./pages/QuotesList", () => ({ default: () => null }));
 vi.mock("./pages/PoliciesList", () => ({ default: () => null }));
@@ -242,6 +245,14 @@ describe("session actions with unsaved changes", () => {
 });
 
 describe("assigned role switching", () => {
+  it("redirects the old Owner review link to Settings and removes the sidebar entry", async () => {
+    fetchUserGroups.mockResolvedValue(["OWNER"]);
+    renderApp("/duplicate-review");
+    expect(await screen.findByText("/settings?tab=duplicateRecords")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Duplicate review" })).not.toBeInTheDocument();
+  });
+
   it("shows the Profitability navigation and private route only in the Owner view", async () => {
     fetchUserGroups.mockResolvedValue(["OWNER", "ADMIN", "PRODUCER"]);
     renderApp("/owner");
