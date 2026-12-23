@@ -101,3 +101,33 @@ it('resumes historical pages without delaying indexed work or duplicating a dige
    expect(h.send).toHaveBeenCalledOnce();
  } finally {before.mockRestore();}
 });
+
+it('covers all 21 tasks for one rep across two pages, then skips every retry even if a page changes', async () => {
+  const source=h.rows.get('handoff:p');
+  h.rows.delete('handoff:p');
+  const work=Array.from({length:21},(_,i)=>{
+    const id='handoff:p'+i;
+    const row={...source,id,data:{...source.data,policyId:'p'+i}};
+    h.rows.set(id,row);
+    return row;
+  });
+  const spy=vi.spyOn((await import('../../amplify/functions/communications/store')).db,'send');
+  spy.mockImplementation(async({input}:any)=>{
+    if(input.IndexName!=='work')return {Items:[]};
+    const start=input.ExclusiveStartKey?work.findIndex(r=>r.id===input.ExclusiveStartKey.id)+1:0;
+    const items=work.slice(start,start+input.Limit);
+    return {Items:items, LastEvaluatedKey:start+items.length<work.length
+      ? {id:items.at(-1)!.id,workKind:'WORKFLOW_REMINDER',workAt:'2027-01-04'} : undefined};
+  });
+  try {
+    expect(await handler(event())).toEqual({sent:1});
+    expect(await handler(event())).toEqual({sent:1});
+    const notices=[...h.rows.values()].filter(r=>r.kind==='SALES_REMINDER_DELIVERY');
+    expect(notices.map(r=>r.data.itemKeys.length)).toEqual([20,1]);
+    expect(new Set(notices.flatMap(r=>r.data.itemKeys)).size).toBe(21);
+    work.reverse();
+    expect(await handler(event())).toEqual({sent:0});
+    expect(await handler(event())).toEqual({sent:0});
+    expect(h.send).toHaveBeenCalledTimes(2);
+  } finally {spy.mockRestore();}
+});

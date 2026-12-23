@@ -1,3 +1,4 @@
+import {dailyHistory, digestChunks, digestReceipts} from './digestReceipts';
 import {SendEmailCommand} from '@aws-sdk/client-sesv2';
 import {AdminListGroupsForUserCommand,CognitoIdentityProviderClient} from '@aws-sdk/client-cognito-identity-provider';
 import {GetCommand} from '@aws-sdk/lib-dynamodb';
@@ -66,10 +67,13 @@ export async function handler(event:Event){
  const base=process.env.CRM_BASE_URL;if(!base||!/^https:\/\//.test(base))throw new Error('Configure the secure CRM link before enabling reminders.');
  let sent=0,failed=false;
  for(const {person,items} of deliveries.values()){
-  // Daily digest and urgent follow-ups have separate stable delivery identities.
-  const groups=[...(plan.routine?[{key:`digest:${plan.date}`,items}]:[]),...items.filter(i=>i.urgency==='URGENT'&&plan.staffed).map(item=>({key:`urgent:${item.key}`,items:[item]}))];
+  const {matches}=await dailyHistory(person.userId,plan.date,items);
+  if([...matches.values()].some(d=>d.state!=='SENT'))failed=true;
+  const pending=items.filter(item=>!matches.has(item.key));
+  const groups=plan.routine
+    ? digestChunks({key:'digest:'+plan.date,items:pending})
+    : pending.filter(i=>i.urgency==='URGENT'&&plan.staffed).map(item=>({key:'urgent:'+item.key,items:[item]}));
   for(const group of groups){
-   if(group.key.startsWith('urgent:')){const digest=await get<Delivery>(`sales-reminder:${hash(person.userId+':digest:'+plan.date)}`);if(digest?.data.itemKeys?.includes(group.items[0].key))continue;}
    const key=`sales-reminder:${hash(person.userId+':'+group.key)}`,old=await get<Delivery>(key);
    if(old){if(old.data.state!=='SENT')failed=true;continue;}
    // Recheck availability immediately before reserving a notice. Task access is
@@ -82,7 +86,9 @@ export async function handler(event:Event){
    const subject=group.key.startsWith('digest')?'HOA Insurance · Your workflow follow-up':'HOA Insurance · Time-sensitive follow-up';
    const text=['HOA INSURANCE AGENCY','Insurance built for associations','',...group.items.map(i=>`${i.label}${i.dueAt?` — ${new Date(i.dueAt).toLocaleString('en-US',{timeZone:settings.timezone})} (${settings.timezone})`:''}\n${base.replace(/\/$/,'')}${i.path}`),'','Sign in to review current records. A reminder does not bind coverage, complete a task, approve payroll or record payment. No staffed after-hours coverage.'].join('\n\n');
    const reserved=row<Delivery>('SALES_REMINDER_DELIVERY',key,{state:'SENDING',userId:person.userId,recipient:person.email,subject,text,itemKeys:group.items.map(i=>i.key)});
-   try{await commit([put(reserved),check(saved),activeTeamUserCheck(person.userId),...sourceChecks]);}catch(e){if(['TransactionCanceledException','ConditionalCheckFailedException'].includes((e as Error).name))continue;throw e;}
+   const receipts=group.key.startsWith('digest:')
+     ? digestReceipts(person.userId,plan.date,key,group.items) : [];
+   try{await commit([put(reserved),check(saved),activeTeamUserCheck(person.userId),...sourceChecks,...receipts]);}catch(e){if(['TransactionCanceledException','ConditionalCheckFailedException'].includes((e as Error).name))continue;throw e;}
    let attempted=false;
    try{
     attempted=true;const result=await mail.send(new SendEmailCommand({FromEmailAddress:process.env.SALES_REMINDER_FROM,Destination:{ToAddresses:[person.email]},Content:{Simple:{Subject:{Data:subject},Body:{Text:{Data:text}}}}}),{idempotencyKey:key,subject,text});
