@@ -1,5 +1,6 @@
 import { CfnResource } from 'aws-cdk-lib';
 import { configureSentry } from "./sentry";
+import { installCommunicationSettings } from './communication-settings';
 import { installLiveChanges } from './live-changes';
 import { brokerFees } from './functions/broker-fees/resource';
 import { installBrokerFees } from './broker-fees';
@@ -1012,6 +1013,7 @@ if (migrationDestination) {
 }
 installTransactionalMail(backend, communicationAlerts);
 installMigrationPreview(backend);
+installCommunicationSettings(backend);
 
 if (migrationDestination) backend.addOutput({ custom: { migration: {
   account: migrationTargets.account, appId: migrationTargets.crmApp,

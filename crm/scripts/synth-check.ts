@@ -48,7 +48,7 @@
  * handler rather than passing it down from here. `assertNoEscapingImports`
  * below enforces that, because a note in a comment would not have.
  */
-import { checkCommunicationsEnvironment } from "./check-communications-environment";
+import { verifyCommunicationLayer } from "./check-communications-layer";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -258,8 +258,7 @@ try {
   const communicationStack = Stack.of(communications);
   const template = JSON.parse(readFileSync(join(outdir, communicationStack.templateFile), "utf8"));
   const variables = template.Resources[communicationStack.getLogicalId(communications)]?.Properties?.Environment?.Variables;
-  const bytes = checkCommunicationsEnvironment(variables);
-  console.log(`Communications Lambda environment: estimated ${bytes} / 4096 bytes.`);
+  verifyCommunicationLayer(communications, template.Resources);
   const reportEnv = communicationStack.resolve(communications.environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
