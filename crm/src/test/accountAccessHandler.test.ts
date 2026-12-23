@@ -430,8 +430,14 @@ it("cannot select the native financial mutation or inject its committed result t
   await expect(handler({mode:'quote-financial',identity,field:'crmAccess',model:'Quote',operation:'update',arguments:{input:{id:'q',premium:1}}})).rejects.toThrow('not available');
 });
 
+function unfinishedCertificate() {
+  h.records.set("accounts:a", { id: "a", stage: "CLIENT" });
+  h.records.set("policies:p", { id: "p", accountId: "a", policyNumber: "GL-1", status: "ACTIVE" });
+  h.records.set("certificates:cert", { id: "cert", accountId: "a", issuedByUserId: "alice", policyIds: ["p"] });
+}
+
 it('recovers only the issuing user’s uploaded certificate and validates the file before attachment',async()=>{
- h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ unfinishedCertificate();
  const path='certificates/a/cert.pdf';h.s3.mockResolvedValue({ContentType:'application/pdf',ContentLength:1024});
  expect(await handler({fieldName:'crmFile',identity,arguments:{operation:'certificate-status',path}})).toEqual({exists:true});
  expect(await handler({mode:'write',model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',s3Key:path}},previous:'allowed'})).toBe('allowed');
@@ -442,19 +448,19 @@ it('recovers only the issuing user’s uploaded certificate and validates the fi
  h.s3.mockClear();await expect(handler({fieldName:'crmFile',identity:{sub:'admin',groups:['OWNER']},arguments:{operation:'certificate-status',path}})).rejects.toThrow();expect(h.s3).not.toHaveBeenCalled();
 });
 it('refuses attaching a missing or non-PDF certificate artifact',async()=>{
- h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ unfinishedCertificate();
  const event={mode:'write' as const,model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',s3Key:'certificates/a/cert.pdf'}}};
  h.s3.mockResolvedValue({ContentType:'text/plain',ContentLength:1024});await expect(handler(event)).rejects.toThrow('PDF must finish');
  h.s3.mockRejectedValue(new Error('Missing artifact'));await expect(handler(event)).rejects.toThrow('Missing artifact');
 });
 it('requires a certificate’s issuing identity and prevents changing it before attachment',async()=>{
  await expect(handler({mode:'write',model:'Certificate',operation:'create',identity,arguments:{input:{accountId:'a'}}})).rejects.toThrow();
- h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ unfinishedCertificate();
  await expect(handler({mode:'write',model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',issuedByUserId:'bob'}}})).rejects.toThrow();
 });
 
 it("signs only create-only PDF uploads for an unfinished certificate", async () => {
-  h.records.set("certificates:cert", { id: "cert", accountId: "a", issuedByUserId: "alice" });
+  unfinishedCertificate();
   const path = "certificates/a/cert.pdf";
   const request = (contentType: string) => handler({
     fieldName: "crmFile", identity, arguments: { operation: "write", path, sizeBytes: 33, contentType },
