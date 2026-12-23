@@ -1641,6 +1641,10 @@ const schema = a
       account: a.belongsTo("Account", "accountId"),
       // Who made this write — see the Contact model's note.
       lastWriteBy: a.string(),
+      issuedByUserId: a.string(),
+      issuedByProfileId: a.string(),
+      replacesCertificateId: a.string(),
+      replacementReason: a.string(),
       certificateNumber: a.string(), // unique record-keeping ID, e.g. HOA-2026-00011
       policyIds: a.string().array(),
       holderName: a.string().required(),

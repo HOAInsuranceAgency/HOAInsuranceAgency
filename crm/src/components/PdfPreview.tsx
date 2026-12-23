@@ -13,7 +13,8 @@ export default function PdfPreview({url,title,page=1,onPageChange,evidence}:{url
   useEffect(()=>{setCurrent(page);},[page]);
   useEffect(()=>{
     let cancelled=false;setDocument(null);setError('');setLoading(true);setCurrent(page);
-    const task=getDocument({url,disableAutoFetch:true});
+    const standardFontDataUrl = new URL(import.meta.env.BASE_URL + 'standard_fonts/', window.location.href).href;
+    const task=getDocument({url,disableAutoFetch:true,standardFontDataUrl});
     void task.promise.then(pdf=>{if(!cancelled)setDocument(pdf);}).catch(failure=>{if(!cancelled){setLoading(false);setError(failure instanceof Error?failure.message:'The PDF could not be displayed.');}});
     return()=>{cancelled=true;void task.destroy();};
   // A page jump should not download the document again.

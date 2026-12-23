@@ -46,6 +46,17 @@ export async function handler(event: Event) {
   if (event.mode === "write") {
     const input = object(args.input);
     await access.write(id(event.model), id(event.operation), input);
+    if (event.model === "Certificate" && event.operation === "update" && input.issuedByUserId) {
+      // Legacy rows have no trusted issuing identity. Never adopt an old
+      // orphaned file as the newly reviewed and signed document.
+      const prior = await access.requireRecord("Certificate", id(input.id));
+      if (await certificateExists(process.env.STORAGE_BUCKET, `certificates/${prior.accountId}/${prior.id}.pdf`)) {
+        throw new Error("A legacy file already exists for this number. Keep it for review and start a new certificate.");
+      }
+    }
+    if (event.model === "Certificate" && input.s3Key) {
+      await checkCertificateFile(process.env.STORAGE_BUCKET, id(input.s3Key));
+    }
     // Account identity is checked and written in a single CRM transaction.
     if (event.model === "Account" && (event.operation === "create" ||
       event.operation === "update" && ["fein", "name", "legalName", "address", "city", "state", "zip"].some(k => Object.hasOwn(input, k)))) {
@@ -78,6 +89,12 @@ export async function handler(event: Event) {
     const page = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: path, ContinuationToken: typeof args.nextToken === "string" && args.nextToken.length <= 16384 ? args.nextToken : undefined, MaxKeys: 100 }));
     return { items: page.Contents?.map(o => ({ path: o.Key, size: o.Size, lastModified: o.LastModified?.toISOString() })) ?? [], nextToken: page.NextContinuationToken };
   }
+  const certificate = path.startsWith("certificates/");
+  if (operation === "certificate-status" && certificate) {
+    await access.path(path, "write");
+    return { exists: await certificateExists(Bucket, path) };
+  }
+  if (operation === "write" && certificate && args.contentType !== "application/pdf") throw new Error("Upload the reviewed certificate PDF.");
   if (!["read", "write", "delete"].includes(operation)) throw new AccessDenied();
   await access.path(path, operation as "read" | "write" | "delete");
   if (operation === "delete") { await s3.send(new DeleteObjectCommand({ Bucket, Key: path })); return { ok: true }; }
@@ -85,7 +102,25 @@ export async function handler(event: Event) {
   // Authorize before probing S3 so existence checks cannot reveal other accounts' files.
   if (operation === "read" && args.validateObjectExistence === true) await s3.send(new HeadObjectCommand({ Bucket, Key: path }));
   const documentRoot = path.startsWith('documents/') ? await access.root('Document', { entityType: path.split('/')[1], entityId: path.split('/')[2] }) : null;
-  const createOnly = operation === 'write' && !!documentRoot && !access.admin && !await access.ownsAccount(documentRoot);
+  const createOnly = operation === 'write' && (certificate || (!!documentRoot && !access.admin && !await access.ownsAccount(documentRoot)));
   const command = operation === "read" ? new GetObjectCommand({ Bucket, Key: path, ResponseContentDisposition: downloadContentDisposition(args.downloadAs) }) : new PutObjectCommand({ Bucket, Key: path, ...(createOnly ? { IfNoneMatch: '*' } : {}), ContentLength: Number(args.sizeBytes), ContentType: id(args.contentType) || "application/octet-stream" });
   return { url: await getSignedUrl(s3, command, { ...fileSigningOptions, signableHeaders: new Set([...fileSigningOptions.signableHeaders, ...(createOnly ? ['if-none-match'] : [])]) }), ...(createOnly ? { createOnly: true } : {}), expiresAt: new Date(Date.now() + 60_000).toISOString() };
+}
+
+async function checkCertificateFile(Bucket: string | undefined, Key: string) {
+  const file = await s3.send(new HeadObjectCommand({ Bucket, Key }));
+  if (file.ContentType !== "application/pdf" || !file.ContentLength) {
+    throw new Error("The certificate PDF must finish uploading before it can be attached.");
+  }
+}
+
+async function certificateExists(bucket: string | undefined, path: string) {
+  try {
+    await checkCertificateFile(bucket, path);
+    return true;
+  } catch (error) {
+    const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (failure.name === "NotFound" || failure.name === "NoSuchKey" || failure.$metadata?.httpStatusCode === 404) return false;
+    throw error;
+  }
 }

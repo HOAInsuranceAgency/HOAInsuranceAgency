@@ -429,3 +429,51 @@ it("cannot select the native financial mutation or inject its committed result t
   expect(h.db.mock.calls.every(([command])=>command.constructor.name==='GetCommand')).toBe(true);
   await expect(handler({mode:'quote-financial',identity,field:'crmAccess',model:'Quote',operation:'update',arguments:{input:{id:'q',premium:1}}})).rejects.toThrow('not available');
 });
+
+it('recovers only the issuing user’s uploaded certificate and validates the file before attachment',async()=>{
+ h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ const path='certificates/a/cert.pdf';h.s3.mockResolvedValue({ContentType:'application/pdf',ContentLength:1024});
+ expect(await handler({fieldName:'crmFile',identity,arguments:{operation:'certificate-status',path}})).toEqual({exists:true});
+ expect(await handler({mode:'write',model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',s3Key:path}},previous:'allowed'})).toBe('allowed');
+ h.s3.mockRejectedValueOnce(Object.assign(new Error('missing'),{name:'NotFound'}));
+ expect(await handler({fieldName:'crmFile',identity,arguments:{operation:'certificate-status',path}})).toEqual({exists:false});
+ h.s3.mockRejectedValueOnce(new Error('Storage unavailable'));
+ await expect(handler({fieldName:'crmFile',identity,arguments:{operation:'certificate-status',path}})).rejects.toThrow('Storage unavailable');
+ h.s3.mockClear();await expect(handler({fieldName:'crmFile',identity:{sub:'admin',groups:['OWNER']},arguments:{operation:'certificate-status',path}})).rejects.toThrow();expect(h.s3).not.toHaveBeenCalled();
+});
+it('refuses attaching a missing or non-PDF certificate artifact',async()=>{
+ h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ const event={mode:'write' as const,model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',s3Key:'certificates/a/cert.pdf'}}};
+ h.s3.mockResolvedValue({ContentType:'text/plain',ContentLength:1024});await expect(handler(event)).rejects.toThrow('PDF must finish');
+ h.s3.mockRejectedValue(new Error('Missing artifact'));await expect(handler(event)).rejects.toThrow('Missing artifact');
+});
+it('requires a certificate’s issuing identity and prevents changing it before attachment',async()=>{
+ await expect(handler({mode:'write',model:'Certificate',operation:'create',identity,arguments:{input:{accountId:'a'}}})).rejects.toThrow();
+ h.records.set('certificates:cert',{id:'cert',accountId:'a',issuedByUserId:'alice'});
+ await expect(handler({mode:'write',model:'Certificate',operation:'update',identity,arguments:{input:{id:'cert',issuedByUserId:'bob'}}})).rejects.toThrow();
+});
+
+it("signs only create-only PDF uploads for an unfinished certificate", async () => {
+  h.records.set("certificates:cert", { id: "cert", accountId: "a", issuedByUserId: "alice" });
+  const path = "certificates/a/cert.pdf";
+  const request = (contentType: string) => handler({
+    fieldName: "crmFile", identity, arguments: { operation: "write", path, sizeBytes: 33, contentType },
+  });
+  await expect(request("image/png")).rejects.toThrow("PDF");
+  await expect(request("application/pdf")).resolves.toMatchObject({ createOnly: true });
+  const [, command, options] = h.sign.mock.calls[0];
+  expect(command.input).toMatchObject({ IfNoneMatch: "*", Key: path, ContentType: "application/pdf" });
+  expect(options.signableHeaders.has("if-none-match")).toBe(true);
+});
+
+it("does not relabel a legacy uploaded file as the current issuer's reviewed copy", async () => {
+  h.records.set("certificates:cert", { id: "cert", accountId: "a" });
+  h.records.set("profiles:alice-profile", { id: "alice-profile", userId: "alice", firstName: "Alice", signatureKey: "signatures/alice-profile.png" });
+  h.s3.mockResolvedValue({ ContentType: "application/pdf", ContentLength: 1 });
+  const claim = () => handler({ mode: "write", model: "Certificate", operation: "update", identity, arguments: {
+    input: { id: "cert", issuedByUserId: "alice", issuedByProfileId: "alice-profile", issuedBy: "Alice" },
+  } });
+  await expect(claim()).rejects.toThrow("legacy file");
+  h.s3.mockRejectedValueOnce(Object.assign(new Error("missing"), { name: "NotFound" }));
+  await expect(claim()).resolves.toBeUndefined();
+});
