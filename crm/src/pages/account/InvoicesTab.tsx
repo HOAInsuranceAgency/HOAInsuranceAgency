@@ -1,3 +1,4 @@
+import { assertBrokerFeeAgencyBilling } from '../../../../shared/brokerFees';
 import { carrierFeeOnly } from '../../../../shared/carrierFeeOnly';
 import RecordTabStatus from "../../components/RecordTabStatus";
 import { invoiceDisplayStatus, isNonpayableAdjustmentStatement } from '../../../../shared/invoicePaymentStatus';
@@ -154,7 +155,7 @@ function InvoicesTabContent({ accountId, initialInvoiceId }: { accountId: string
         const source = policy ?? quote;
         const adjustment = policy ? findAdjustmentOriginal(policy, loaded.invoices, loaded.lines) : null;
         if (usesIpfs(source)) throw new Error("IPFS collects from the client. Skip the HOA CRM invoice.");
-        if ((source?.brokerFee ?? 0) > 0 && source?.billType !== "AGENCY") throw new Error("Broker fees require agency billing. Correct the source quote before invoicing.");
+        if (source) assertBrokerFeeAgencyBilling(source);
         /**
          * The number is reserved before the row exists, so two producers
          * clicking at once cannot collide. If the create then fails the number
@@ -224,7 +225,7 @@ function InvoicesTabContent({ accountId, initialInvoiceId }: { accountId: string
 
         if (source && !adjustment) {
           try {
-            for (const charge of passThroughLinesFromSource(source, policy?.id)) {
+            for (const charge of carrierFeeOnly(source) ? [] : passThroughLinesFromSource(source, policy?.id)) {
               const line = await client.models.InvoiceLine.create({ id: sourceChargeLineId(data.id, charge.sourceQuoteChargeId), invoiceId: data.id, accountId, ...charge, sortOrder: created.length });
               assertGraphqlErrors(line);
               if (!line.data) throw new Error("Supplier charge was not saved.");

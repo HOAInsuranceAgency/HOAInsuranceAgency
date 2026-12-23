@@ -4,7 +4,9 @@ const h=vi.hoisted(()=>({rows:new Map<string,any>(),commit:vi.fn(),source:vi.fn(
 vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.rows.get(id),commit:h.commit}));
 vi.mock('../../amplify/functions/communications/businessDeliverySources',async original=>({...await original<typeof import('../../amplify/functions/communications/businessDeliverySources')>(),loadDeliverySource:h.source}));
 vi.mock('../../amplify/functions/communications/proposalDesign',async original=>({...await original<typeof import('../../amplify/functions/communications/proposalDesign')>(),readProposalDesign:h.design}));
-vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Building:{list:h.buildings,get:h.building},Quote:{get:h.quote,list:async()=>({data:[base,optional]})},Carrier:{get:h.carrier},PriorCarrier:{list:h.priors},Policy:{list:h.policies}}})}));
+vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:async({id}:{id:string})=>({data:{
+  id,buildings:h.buildings,quotes:async()=>({data:[base,optional]}),priorCarriers:h.priors,policies:h.policies,
+}})},Building:{get:h.building},Quote:{get:h.quote},Carrier:{get:h.carrier}}})}));
 vi.mock('../../amplify/functions/communications/businessProposalPdf',()=>({createBusinessProposalPdf:h.pdf}));
 vi.mock('../../amplify/functions/proposal-client/store',async original=>({...await original<typeof import('../../amplify/functions/proposal-client/store')>(),writeProposalPdf:h.write,proposalDownload:async(key:string)=>`https://example.invalid/${key}`}));
 vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async(accountId:string)=>[...h.rows.values()].filter(r=>r.kind==='PROPOSAL_ACCEPTANCE'&&r.accountId===accountId)}));

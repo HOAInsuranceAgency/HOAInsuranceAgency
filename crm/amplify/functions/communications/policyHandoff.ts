@@ -1,3 +1,4 @@
+import { accountRelations } from './accountRelations';
 import { proposalTable } from './proposalTables';
 import {activityReference,automaticTask,currentHandoff} from '../../../../shared/handoffFacts';
 import {readHandoffBilling} from './handoffFacts';
@@ -26,11 +27,12 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
     const now=new Date().toISOString();
     const entries=await accountRows<PolicyHandoff>(accountId,'POLICY_HANDOFF');
     if(!entries.length)return {handoffs:[],actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
-    const client=await dataClient();
+    const related = await accountRelations(accountId);
     const [policies,{invoices,lines}]=await Promise.all([
-      readCompleteModels(nextToken=>client.models.Policy.list({filter:{accountId:{eq:accountId}},nextToken}),'relations','Could not verify policy setup.'),
+      readCompleteModels(nextToken=>related.policies({ nextToken, limit: 100 }),'relations','Could not verify policy setup.'),
       readHandoffBilling(accountId)
     ]);
+    if (policies.some(policy => policy.accountId !== accountId)) throw new Error('Could not verify policy setup.');
     const handoffs:HandoffView[]=entries.map(r=>handoffView(currentHandoff(r.data,policies.find(p=>p.id===r.data.policyId),invoices,lines),r.version,now,settings));
     return {handoffs,actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
   }

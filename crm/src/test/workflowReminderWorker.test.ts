@@ -10,8 +10,11 @@ vi.mock('../../amplify/functions/transactional-mail/client',()=>({TransactionalM
 vi.mock('../../amplify/functions/commissions/store',()=>({list:async()=>h.cycles}));
 vi.mock('../../amplify/functions/communications/salesWorkflowSettings',()=>({readWorkflowSettings:async()=>({saved:h.rows.get('settings'),settings:h.rows.get('settings').data})}));
 vi.mock('../../amplify/functions/communications/store',()=>({
- get:async(id:string)=>structuredClone(h.rows.get(id)),query:async(_index:string,kind:string)=>({items:[...h.rows.values()].filter(r=>r.kind===kind)}),
- hash:(s:string)=>encodeURIComponent(s),row:(kind:string,id:string,data:any,opts:any={})=>({kind,id,data,version:(opts.previous?.version??0)+1}),put:(next:any,old:any)=>({put:next,old}),check:(source:any)=>({check:source}),db:{send:h.read},
+ get:async(id:string)=>structuredClone(h.rows.get(id)),table:()=> 'communications',
+ batchGet:async(ids:string[])=>new Map(ids.filter(id=>h.rows.has(id)).map(id=>[id,structuredClone(h.rows.get(id))])),
+ hash:(s:string)=>encodeURIComponent(s),row:(kind:string,id:string,data:any,opts:any={})=>({kind,id,data,version:(opts.previous?.version??0)+1}),put:(next:any,old:any)=>({put:next,old}),check:(source:any)=>({check:source}),db:{send:(command:any)=>['work','kind'].includes(command.input.IndexName)
+   ? {Items:[...h.rows.values()].filter(r=>r.kind===command.input.ExpressionAttributeValues[':partition'])}
+   : h.read(command)},
  commit:async(writes:any[])=>{if(h.race){h.race=false;throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});}for(const w of writes){if(w.check&&h.rows.get(w.check.id)?.version!==w.check.version)throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});if(w.put&&(w.old?h.rows.get(w.put.id)?.version!==w.old.version:h.rows.has(w.put.id)))throw Object.assign(new Error('Race'),{name:'TransactionCanceledException'});}for(const w of writes)if(w.put)h.rows.set(w.put.id,structuredClone(w.put));}
 }));
 import {handler,verifyReminderSchedule} from '../../amplify/functions/sales-workflow-reminders/handler';
@@ -75,4 +78,26 @@ it('reads the binding evidence for IPFS and suppresses an unnecessary invoice re
   });
   expect(await handler(event())).toEqual({sent:0});
   expect(h.send).not.toHaveBeenCalled();
+});
+
+it('resumes historical pages without delaying indexed work or duplicating a digest',async()=>{
+ const source=h.rows.get('handoff:p');
+ const before=vi.spyOn((await import('../../amplify/functions/communications/store')).db,'send');
+ const cursors:string[]=[];
+ before.mockImplementation(async({input}:any)=>{
+   if(input.IndexName==='work')return {Items:[source]};
+   const id=Number(input.ExclusiveStartKey?.id??0);
+   if(input.ExpressionAttributeValues[':partition']!=='POLICY_HANDOFF')return {Items:[]};
+   cursors.push(String(id));
+   return id<6 ? {Items:[],LastEvaluatedKey:{kind:'POLICY_HANDOFF',id:String(id+1)}} : {Items:[]};
+ });
+ try {
+   expect(await handler(event())).toEqual({sent:1});
+   expect(cursors).toEqual(['0','1','2','3']);
+   expect(h.rows.get('sales-reminder:progress').data.legacy).toBeTruthy();
+   expect(await handler(event())).toEqual({sent:0});
+   expect(cursors.slice(4)).toEqual(['4','5','6']);
+   expect(h.rows.get('sales-reminder:progress').data.legacy).toBeUndefined();
+   expect(h.send).toHaveBeenCalledOnce();
+ } finally {before.mockRestore();}
 });

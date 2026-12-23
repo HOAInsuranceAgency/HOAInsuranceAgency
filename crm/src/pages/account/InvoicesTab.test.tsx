@@ -268,3 +268,20 @@ it('excludes finalized credit statements from the awaiting-payment summary',asyn
  const value=(label:string)=>[...summary.querySelectorAll('dt')].find(el=>el.textContent===label)?.nextElementSibling?.textContent;
  expect(value('Awaiting payment')).toBe('1');expect(value('Failed invoices')).toBe('1');expect(value('Paid')).toBe('1');
 });
+
+it.each(["policy", "quote"])("creates just the HOA fee from an explicitly carrier-billed %s", async kind => {
+  const terms = { ...policy, billType: "DIRECT", carrierBillType: "DIRECT", clientBillingSelected: true, brokerFee: 500 };
+  const fromPolicy = kind === "policy";
+  const anchor = fromPolicy ? {policyId: "p1"} : {quoteId: "q1"};
+  api.models.Policy.list.mockResolvedValue({data: fromPolicy ? [{...terms, quoteId: "q1"}] : []});
+  api.models.Quote.list.mockResolvedValue({data: fromPolicy ? [] : [{...terms, id: "q1", status: "QUOTED"}]});
+  api.models.Invoice.create.mockResolvedValue({data:{id:"inv1", accountId:"a1", ...anchor, status:"DRAFT", number:"INV-1"}});
+  render(<InvoicesTab accountId="a1" />);
+  await userEvent.selectOptions(await screen.findByRole("combobox"), fromPolicy ? "policy:p1" : "quote:q1");
+  await userEvent.click(screen.getByRole("button", { name: "New invoice" }));
+  expect(await screen.findByText("Editing inv1")).toBeInTheDocument();
+  expect(api.models.InvoiceLine.create).toHaveBeenCalledTimes(1);
+  expect(api.models.InvoiceLine.create.mock.calls[0][0]).toMatchObject({
+    kind: "BROKER_FEE", brokerFeeQuoteId: "q1", retailAmount: 500, invoiceId: "inv1",
+  });
+});

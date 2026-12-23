@@ -1,3 +1,4 @@
+import { accountRelations } from './accountRelations';
 import {currentMarket} from '../../../../shared/proposalProgram';
 import {agencyDay} from '../../../../shared/agencyTime';
 import {proposalSources} from './proposalSources';
@@ -6,7 +7,7 @@ import { expiringCandidates, buildingCandidates } from './proposalPreparation';
 import type { ProposalFormData } from '../../../../shared/proposalFormData';
 import { clientChargeBreakdown, clientChargeTotals } from '../../../../shared/clientCharges';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
-import { deliveryId, projectProposalQuote, quoteSourceFields } from './businessDeliverySources';
+import { deliveryId, projectProposalQuote } from './businessDeliverySources';
 import { loadProposalComparison } from './proposalComparison';
 import { readProposalDesign } from './proposalDesign';
 import { dataClient } from './data';
@@ -18,8 +19,9 @@ export async function proposalFormData(input: Record<string, unknown>): Promise<
   const { source, alternatives } = await loadProposalComparison(accountId, optionId, input.alternativeOptionIds);
   const { design } = await readProposalDesign(accountId, optionId);
   const client = await dataClient();
-  const [priors, buildings,sources] = await Promise.all([expiringCandidates(accountId),buildingCandidates(accountId),proposalSources(accountId)]);
-  const quotes = await readCompleteModels(nextToken => client.models.Quote.list({filter:{accountId:{eq:accountId}},nextToken,limit:100,selectionSet:quoteSourceFields}),'relations','Could not load optional quotes.');
+  const related = await accountRelations(accountId);
+  const [priors, buildings,sources] = await Promise.all([expiringCandidates(accountId, related),buildingCandidates(accountId, related),proposalSources(accountId)]);
+  const quotes = await readCompleteModels(nextToken => related.quotes({ nextToken, limit: 100 }),'relations','Could not load optional quotes.');
   if(source.account.id!==accountId || quotes.some(q=>q.accountId!==accountId))throw new Error('Proposal information must belong to this account.');
   const optionalCandidates = [];
   for(const q of quotes.filter(q=>!source.quotes.some(base=>base.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId)){

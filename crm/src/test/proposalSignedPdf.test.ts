@@ -3,7 +3,7 @@ import {recommendationReviewInput,recommendationReviewKey} from '../../../shared
 import {paperPacketPdf} from '../../amplify/functions/proposal-client/paperPdf';
 // @vitest-environment node
 import {it,expect,vi} from 'vitest';
-import {PDFArray,PDFDocument,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
+import {PDFName,PDFArray,PDFDocument,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
 const h=vi.hoisted(()=>({original:vi.fn()}));
 vi.mock('../../amplify/functions/proposal-client/store',()=>({proposalPdfBytes:h.original}));
 import {signedRecordPdf} from '../../amplify/functions/proposal-client/recordPdf';
@@ -315,4 +315,19 @@ it('keeps alternative quotes together with their reference note and carries cove
  expect(continued).toContain('Property coverage and deductibles');
  expect(pages.join(' ').match(/Other carrier \d+/g)).toHaveLength(others.length);
  expect(pages.join(' ').match(/WRITTEN SIGNATURE/g)).toHaveLength(1);
+});
+
+it.each(['TYPED', 'DRAWN'] as const)('embeds the actual Unicode signer identity on %s forms and the audit trail', async kind => {
+  const {proposal,record}=await scenario();
+  record.name='Nguy\u1ec5n Mai';
+  record.title='Ch\u1ee7 t\u1ecbch';
+  record.signature=kind==='TYPED' ? {kind,text:record.name} : {kind,strokes:[[{x:10,y:30},{x:70,y:5},{x:100,y:40}]]};
+  const document = await PDFDocument.load(await signedRecordPdf(proposal,record));
+  const maps = document.context.enumerateIndirectObjects().flatMap(([, stream]) => {
+    if (!(stream instanceof PDFRawStream) || stream.dict.has(PDFName.of('Subtype'))) return [];
+    const content = Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
+    return content.includes('begincmap') ? [content.toUpperCase()] : [];
+  });
+  expect(maps.join('')).toContain('<1EC5>');
+  expect(maps.join('')).toContain('<1EE7>');
 });

@@ -88,7 +88,7 @@ export function installCommissions(backend: typeof Backend, communicationTable: 
     description: 'Bundled Noto fonts for portable Unicode payroll reports',
     code: Code.fromAsset(fileURLToPath(new URL('./functions/commissions/report-fonts/', import.meta.url))),
   });
-  for (const renderer of [fn, worker]) {
+  for (const renderer of [fn, worker, backend.proposalClient, backend.communications]) {
     (renderer.resources.lambda as LambdaFunction).addLayers(fonts);
     renderer.addEnvironment('COMMISSION_REPORT_FONT_DIRECTORY', '/opt');
   }

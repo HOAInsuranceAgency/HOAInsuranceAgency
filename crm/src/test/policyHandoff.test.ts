@@ -2,7 +2,7 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 const h=vi.hoisted(()=>({rows:new Map<string,any>(),commit:vi.fn(),policy:vi.fn()}));
 vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.rows.get(id),commit:h.commit}));
-vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:async({id}:{id:string})=>({data:{id,invoices:async()=>({data:[]})}})},Policy:{get:h.policy,list:async()=>({data:[(await h.policy()).data]})},Invoice:{list:async()=>({data:[]})},InvoiceLine:{list:async()=>({data:[]})}}})}));
+vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:async({id}:{id:string})=>({data:{id,policies:async()=>({data:[(await h.policy()).data]}),invoices:async()=>({data:[]})}})},Policy:{get:h.policy},Invoice:{list:async()=>({data:[]})},InvoiceLine:{list:async()=>({data:[]})}}})}));
 vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async()=>[...h.rows.values()].filter(r=>r.kind==='POLICY_HANDOFF')}));
 import {newPolicyHandoff,policyHandoffOperation} from '../../amplify/functions/communications/policyHandoff';
 import {DEFAULT_SALES_WORKFLOW_SETTINGS,SALES_WORKFLOW_SETTINGS_KEY} from '../../../shared/salesWorkflowSettings';

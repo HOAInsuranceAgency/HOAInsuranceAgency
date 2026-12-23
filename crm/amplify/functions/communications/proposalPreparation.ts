@@ -1,28 +1,28 @@
+import { accountRelations } from './accountRelations';
 import { proposalTable } from './proposalTables';
 import {proposalSourceChecks} from './proposalSources';
-import { projectProposalBuildings, PROPOSAL_BUILDING_FIELDS } from '../../../../shared/proposalBuildings';
+import { projectProposalBuildings } from '../../../../shared/proposalBuildings';
 import { requireProposalDecisions, assembleProposalInformation, type ExpiringCandidate, type ProposalPreparation } from '../../../../shared/proposalPreparation';
 import { emptyCommercialPlan, packageAssessment } from '../../../../shared/quotePackages';
 import { agencyDay } from '../../../../shared/agencyTime';
 import { dataClient } from './data';
 import { readCompleteModels } from './completeReads';
 import { currentMarket } from '../../../../shared/proposalProgram';
-import { quoteSourceFields, deliveryId, projectProposalQuote, type DeliverySource } from './businessDeliverySources';
+import { deliveryId, projectProposalQuote, type DeliverySource } from './businessDeliverySources';
 import { materialQuote } from '../proposal-client/store';
 import type { Write } from './store';
 
-export async function buildingCandidates(accountId: string) {
-  const client = await dataClient();
-  const records = await readCompleteModels(nextToken => client.models.Building.list({filter:{accountId:{eq:accountId}},nextToken,limit:100,selectionSet:[...PROPOSAL_BUILDING_FIELDS]}),'relations','Could not load the complete building schedule. Refresh before reviewing the proposal.');
+export async function buildingCandidates(accountId: string, account?: Awaited<ReturnType<typeof accountRelations>>) {
+  const related = account ?? await accountRelations(accountId);
+  const records = await readCompleteModels(nextToken => related.buildings({ nextToken, limit: 100 }),'relations','Could not load the complete building schedule. Refresh before reviewing the proposal.');
   return projectProposalBuildings(records,accountId);
 }
-export async function expiringCandidates(accountId: string): Promise<ExpiringCandidate[]> {
+export async function expiringCandidates(accountId: string, account?: Awaited<ReturnType<typeof accountRelations>>): Promise<ExpiringCandidate[]> {
   const client = await dataClient();
+  const related = account ?? await accountRelations(accountId);
   const [priors, policies] = await Promise.all([
-    readCompleteModels(nextToken => client.models.PriorCarrier.list({ filter: { accountId: { eq: accountId } }, nextToken, limit: 100,
-      selectionSet: ['id','accountId','updatedAt','carrierName','lineOfBusiness','premium','effectiveDate','expirationDate'] }), 'relations', 'Could not load all expiring coverage. Refresh before reviewing the premium comparison.'),
-    readCompleteModels(nextToken => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken, limit: 100,
-      selectionSet: ['id','accountId','updatedAt','carrierId','lines','premium','effectiveDate','expirationDate'] }), 'relations', 'Could not load all expiring policies.'),
+    readCompleteModels(nextToken => related.priorCarriers({ nextToken, limit: 100 }), 'relations', 'Could not load all expiring coverage. Refresh before reviewing the premium comparison.'),
+    readCompleteModels(nextToken => related.policies({ nextToken, limit: 100 }), 'relations', 'Could not load all expiring policies.'),
   ]);
   if ([...priors,...policies].some(p => p.accountId !== accountId)) throw new Error('Proposal information must belong to this account.');
   const carrierNames = new Map<string,string>();
@@ -38,10 +38,8 @@ export async function resolveProposalInformation(source: DeliverySource, prepara
   if (!preparation) return { information: undefined, checks: [] as Write[] };
   const client = await dataClient();
   const accountId=source.account.id;
-  const available=await readCompleteModels(nextToken=>client.models.Quote.list({
-    filter:{accountId:{eq:accountId}},nextToken,limit:100,
-    selectionSet:quoteSourceFields,
-  }),'relations','Could not verify available proposal additions.');
+  const related = await accountRelations(accountId);
+  const available=await readCompleteModels(nextToken=>related.quotes({ nextToken, limit: 100 }),'relations','Could not verify available proposal additions.');
   if(available.some(q=>q.accountId!==accountId)) throw new Error('Proposal information must belong to this account.');
   const candidatesForProgram=available.filter(q=>!source.quotes.some(b=>b.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId);
   requireProposalDecisions(preparation,candidatesForProgram,optionIds);
@@ -65,8 +63,8 @@ export async function resolveProposalInformation(source: DeliverySource, prepara
       }
     }
   }
-  const candidates = preparation.expiring.length ? await expiringCandidates(source.account.id) : [];
-  const buildings = preparation.buildingSchedule?.length ? await buildingCandidates(source.account.id) : [];
+  const candidates = preparation.expiring.length ? await expiringCandidates(source.account.id, related) : [];
+  const buildings = preparation.buildingSchedule?.length ? await buildingCandidates(source.account.id, related) : [];
   const information = assembleProposalInformation(source.account, source.quotes[0], preparation, candidates, optionIds, buildings, markets);
   const checks: Write[] = information.expiring.map(p => ({ ConditionCheck: { TableName: p.source === 'POLICY' ? proposalTable('Policy') : proposalTable('PriorCarrier'), Key:{id:p.id}, ConditionExpression:'updatedAt = :at', ExpressionAttributeValues:{':at':p.updatedAt} } }));
   checks.push(...marketChecks);

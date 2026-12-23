@@ -1,3 +1,4 @@
+import { signingText } from "./signingText";
 import {PDFDocument,PDFName,PDFDict,PDFSignature,StandardFonts,concatTransformationMatrix,
   pushGraphicsState,popGraphicsState,type PDFPage,type PDFFont} from 'pdf-lib';
 import {applicationLabel,applicationLayout,type ApplicationLayout,type ApplicationRecord,type SignedApplication}
@@ -47,11 +48,11 @@ export async function checkApplicationPdf(bytes:Uint8Array,layout:ApplicationLay
   }
   return pdf;
 }
-function printSignature(page:PDFPage,record:ApplicationRecord,font:PDFFont,x:number,y:number,w:number,h:number){
+function printSignature(labelsPdf:Awaited<ReturnType<typeof signingText>>,page:PDFPage,record:ApplicationRecord,font:PDFFont,x:number,y:number,w:number,h:number){
   const s=record.signature;
   if(s.kind==='TYPED'){
-    const size=Math.min(25,h*.78,w/Math.max(1,font.widthOfTextAtSize(s.text,1)));
-    page.drawText(s.text,{x,y:y+(h-size)/2+.16*size,font,size,color:navy});
+    const size=Math.min(25,h*.78,w/Math.max(1,labelsPdf.width(font, s.text,1)));
+    labelsPdf.draw(page,s.text,{x,y:y+(h-size)/2+.16*size,font,size,color:navy});
     return;
   }
   const dots=s.strokes.flat(),xs=dots.map(p=>p.x),ys=dots.map(p=>p.y);
@@ -67,13 +68,14 @@ export async function signCarrierPdf(p:PublishedProposal,record:ApplicationRecor
   const pdf=await checkApplicationPdf(source,{sha256:record.sourceSha256,fields:record.fields});
   const regular=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold);
   const script=await pdf.embedFont(StandardFonts.TimesRomanItalic);
+  const labelsPdf = await signingText(pdf, bold, [record]);
   const zone=p.snapshot.requestedTimezone||'America/New_York';
   const date=new Intl.DateTimeFormat('en-US',{timeZone:zone,month:'2-digit',day:'2-digit',year:'numeric'}).format(new Date(record.signedAt));
   for(const f of record.fields){
     const page=pdf.getPage(f.page-1),g=geometry(page);
     const x=f.x*g.width,y=(1-f.y-f.height)*g.height,w=f.width*g.width,h=f.height*g.height;
     page.pushOperators(pushGraphicsState(),concatTransformationMatrix(...g.matrix));
-    if(f.kind==='SIGNATURE')printSignature(page,record,script,x,y,w,h);
+    if(f.kind==='SIGNATURE')printSignature(labelsPdf,page,record,script,x,y,w,h);
     else page.drawText(date,{x,y:y+h*.21,font:regular,size:Math.min(h*.73,11,w/regular.widthOfTextAtSize(date,1)),color:ink});
     page.pushOperators(popGraphicsState());
   }
@@ -81,7 +83,7 @@ export async function signCarrierPdf(p:PublishedProposal,record:ApplicationRecor
   const page=pdf.addPage([612,792]);
   const text=(s:string,x:number,y:number,size=10,font=regular,color=ink,width=503)=>{
     const str=s.replace(/[\r\n]+/g,' ');
-    page.drawText(str,{x,y,font,size:Math.min(size,width/Math.max(1,font.widthOfTextAtSize(str,1))),color});
+    labelsPdf.draw(page,str,{x,y,font,size:Math.min(size,width/Math.max(1,labelsPdf.width(font, str,1))),color});
   };
   proposalPageHeader(page,await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO),bold,p.accountName);
   text('ELECTRONIC SIGNATURE RECORD',45,703,9,bold,muted);
@@ -90,7 +92,7 @@ export async function signCarrierPdf(p:PublishedProposal,record:ApplicationRecor
   text(p.accountName,45,629,11);
   proposalCard(page,610,125);
   text('APPLICANT SIGNATURE',60,588,8,bold,muted);
-  printSignature(page,record,script,60,532,473,44);
+  printSignature(labelsPdf,page,record,script,60,532,473,44);
   page.drawLine({start:{x:60,y:528},end:{x:550,y:528},thickness:.7,color:gold});
   text(record.name+'  |  '+record.title,60,506,11,bold,navy,480);
   const consent=record.consent.split(' I consent');

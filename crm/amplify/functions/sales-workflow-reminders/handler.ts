@@ -6,8 +6,9 @@ import {workflowReminderPlan,type ReminderItem,type ReminderCycle} from '../../.
 import type {PolicyHandoff} from '../../../../shared/policyHandoff';
 import type {BindingRecord} from '../../../../shared/bindingWorkflow';
 import {readWorkflowSettings} from '../communications/salesWorkflowSettings';
-import {get,query,row,put,commit,check,db,hash,type Row} from '../communications/store';
-import {readCompleteRows} from '../communications/completeReads';
+import {get,row,put,commit,check,db,hash,type Row} from '../communications/store';
+import {reminderBatch} from './reminderSources';
+import {reminderProgress} from './reminderProgress';
 import {enabledUser,UnavailableTeammateError} from '../communications/workflow';
 import {teamUserDisabled,activeTeamUserCheck} from '../crm-access/user-status';
 import {AccountAccess} from '../crm-access/access';
@@ -20,15 +21,6 @@ type Delivery={state:'SENDING'|'SENT'|'FAILED'|'UNKNOWN';userId:string;recipient
 export function verifyReminderSchedule(event:Event,now=Date.now()){
  const scheduled=Date.parse(event.scheduledAt??'');
  if(!process.env.SALES_REMINDER_SCHEDULE_ARN||event.trigger!=='scheduled'||event.scheduleArn!==process.env.SALES_REMINDER_SCHEDULE_ARN||!Number.isFinite(scheduled)||scheduled>now+60000||now-scheduled>3600000)throw new Error('Unrecognized or expired workflow reminder schedule.');
-}
-async function records<T>(kind:string){
- const indexed=await readCompleteRows(cursor=>query<T>('kind',kind,cursor),'account','Workflow reminders could not read all current work.');
- const current:Row<T>[]=[];
- for(let i=0;i<indexed.length;i+=10){
-  const batch=await Promise.all(indexed.slice(i,i+10).map(r=>get<T>(r.id)));
-  current.push(...batch.filter((r):r is Row<T>=>!!r&&r.kind===kind));
- }
- return current;
 }
 async function recipient(userId:string){
  if(await teamUserDisabled(userId))return;
@@ -49,7 +41,10 @@ export async function handler(event:Event){
  if(!saved)throw new Error('Save workflow owners and calendar before enabling reminders.');
  const now=new Date().toISOString(),window=workflowReminderPlan(now,settings,[],[]);
  if(!window.routine&&!window.staffed)return {queuedForBusinessDay:true};
- const [handoffs,bindings,cycles]=await Promise.all([records<PolicyHandoff>('POLICY_HANDOFF'),records<BindingRecord>('BINDING_WORKFLOW'),commissionList<ReminderCycle>('PAYROLL_CYCLE')]);
+ const progress=await reminderProgress();
+ const [{handoffs,bindings,next},cycles]=await Promise.all([
+   reminderBatch(progress.start),commissionList<ReminderCycle>('PAYROLL_CYCLE'),
+ ]);
  const plan=workflowReminderPlan(now,settings,await reminderHandoffs(handoffs.map(r=>r.data)),bindings.map(r=>r.data),cycles);
  if(!plan.routine&&!plan.staffed)return {queuedForBusinessDay:true};
  const people=new Map<string,Awaited<ReturnType<typeof recipient>>>();
@@ -96,6 +91,9 @@ export async function handler(event:Event){
    }catch(e){const state=attempted&&!(e instanceof MailDeliveryError&&e.state!=='UNKNOWN')?'UNKNOWN':'FAILED';await commit([put(row('SALES_REMINDER_DELIVERY',key,{...reserved.data,state},{previous:reserved}),reserved)]);failed=true;}
   }
  }
+ // A recorded failure or unassigned item must not starve every later page.
+ // Reservations remain idempotent when the cursor visits these items again.
+ await progress.advance(next);
  if(unassigned.length||failed)throw new Error('Workflow reminders need review: unavailable ownership, account access or delivery.');
  return {sent};
 }

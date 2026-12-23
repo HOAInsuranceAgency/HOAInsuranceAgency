@@ -41,6 +41,10 @@ vi.mock("../components/property/BlanketsCard", () => ({ default: () => <h2>Blank
 vi.mock("../components/property/GeneralLiabilityCard", () => ({ default: () => <h2>General liability</h2> }));
 vi.mock("../components/property/DirectorsOfficersCard", () => ({ default: () => <h2>Directors &amp; officers</h2> }));
 
+vi.mock("./account/InvoicesTab", () => ({
+  InvoicesTab: ({ accountId, initialInvoiceId }: { accountId: string; initialInvoiceId?: string }) =>
+    <div>Opening {initialInvoiceId} for {accountId}</div>,
+}));
 import AccountDetail from "./AccountDetail";
 
 function EditableCard({ heading, accountId }: { heading: string; accountId: string }) {
@@ -315,4 +319,9 @@ it("keeps a property draft when its section is collapsed and reopened", async ()
   fireEvent.click(disclosure);
   expect(draft).toBeVisible();
   expect(draft).toHaveValue("Unsaved property correction");
+});
+
+it("carries the named handoff invoice through account navigation", async () => {
+  renderAccount("/accounts/alpha?tab=invoices&invoice=inv%2B123");
+  expect(await screen.findByText("Opening inv+123 for alpha")).toBeInTheDocument();
 });

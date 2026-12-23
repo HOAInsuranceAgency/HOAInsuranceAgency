@@ -1,3 +1,4 @@
+import { signingText } from "./signingText";
 import { markSignedProgram } from "../communications/programPages";
 import {programOrder,coverageName} from '../../../../shared/proposalProgramLayout';
 import { formatProposalEffectiveTime } from "../../../../shared/proposalTime";
@@ -52,6 +53,7 @@ export async function appendSigningForm(
   const ink = await pdf.embedFont(StandardFonts.TimesRomanItalic),
     logo = await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO);
   const { navy, muted, border, gold, pale, ink: inkColor } = PROPOSAL_PAGE;
+  const labelsPdf = await signingText(pdf, bold, [form, p.wording]);
   const white = rgb(1, 1, 1);
   const program = p.information?.program;
   const elections = program?.choiceMode === 'POLICY_ELECTIONS';
@@ -100,7 +102,7 @@ export async function appendSigningForm(
       let line = "";
       for (const word of para.split(/\s+/).filter(Boolean)) {
         const candidate = line ? `${line} ${word}` : word;
-        if (f.widthOfTextAtSize(candidate, size) <= width) {
+        if (labelsPdf.width(f, candidate, size) <= width) {
           line = candidate;
           continue;
         }
@@ -109,7 +111,7 @@ export async function appendSigningForm(
           line = "";
         }
         for (const ch of word) {
-          if (f.widthOfTextAtSize(line + ch, size) > width) {
+          if (labelsPdf.width(f, line + ch, size) > width) {
             result.push(line);
             line = "";
           }
@@ -124,7 +126,7 @@ export async function appendSigningForm(
     for (const value of wrap(raw, size, 522, strong)) {
       room(size + 3);
       if (value)
-        page.drawText(value, {
+        labelsPdf.draw(page, value, {
           x: 45,
           y,
           font: strong ? bold : font,
@@ -223,12 +225,12 @@ export async function appendSigningForm(
         const part = lines.splice(0, Math.floor((y - 75) / 11));
         const height = 10 + part.length * 11;
         part.forEach((line, i) =>
-          page.drawText(line, { x: 77, y: y - 14 - i * 11, font: bold, size: 9, color: navy }),
+          labelsPdf.draw(page, line, { x: 77, y: y - 14 - i * 11, font: bold, size: 9, color: navy }),
         );
         if (!lines.length) {
           check(61, y - height / 2);
           page.drawText(cost, {
-            x: 558 - bold.widthOfTextAtSize(cost, 9),
+            x: 558 - labelsPdf.width(bold, cost, 9),
             y: y - 14,
             font: bold,
             size: 9,
@@ -253,7 +255,7 @@ export async function appendSigningForm(
       proposalCard(page, y, height);
       page.drawText(heading, { x: 60, y: y - 16, font: bold, size: 7.5, color: muted });
       lines.forEach((line, i) =>
-        page.drawText(line, { x: 60, y: y - 32 - i * 14, font: bold, size: 11, color: navy }),
+        labelsPdf.draw(page, line, { x: 60, y: y - 32 - i * 14, font: bold, size: 11, color: navy }),
       );
       if (!blank)
         page.drawText(totalText, { x: 60, y: y - height + 14, font: bold, size: 13, color: navy });
@@ -291,7 +293,7 @@ export async function appendSigningForm(
         for (const [choice, x] of columns) {
           const label = review && choice === "DECLINE" ? "No change / no quote" : labels[choice];
           page.drawText(label, {
-            x: x - bold.widthOfTextAtSize(label, 8) / 2,
+            x: x - labelsPdf.width(bold, label, 8) / 2,
             y: y - 12,
             font: bold,
             size: 8,
@@ -349,7 +351,7 @@ export async function appendSigningForm(
         if (index % 2)
           page.drawRectangle({ x: 45, y: y - height, width: 522, height, color: pale });
         part.forEach(({ value, strong }, i) =>
-          page.drawText(value, {
+          labelsPdf.draw(page, value, {
             x: 54,
             y: y - (height - (part.length - 1) * leading) / 2 - 3 - i * leading,
             font: strong ? bold : font,
@@ -531,7 +533,7 @@ export async function appendSigningForm(
     let baseline = y - 31;
     summaryLines.forEach((value, i) => {
       for (const line of wrap(value, 9, 490, i < 2)) {
-        page.drawText(line, {
+        labelsPdf.draw(page, line, {
           x: 60,
           y: baseline,
           font: i < 2 ? bold : font,
@@ -569,18 +571,18 @@ export async function appendSigningForm(
       : "WRITTEN SIGNATURE",
     { x: 58, y: top - 17, font: bold, size: 8, color: muted },
   );
-  recipientLines.forEach((line, i) => page.drawText(line, {
-    x: 552 - bold.widthOfTextAtSize(line, 8.5),
+  recipientLines.forEach((line, i) => labelsPdf.draw(page, line, {
+    x: 552 - labelsPdf.width(bold, line, 8.5),
     y: top - 17 - i * 11,
     font: bold,
     size: 8.5,
     color: navy,
   }));
   if (r?.signature?.kind === "TYPED")
-    page.drawText(r.signature.text, {
+    labelsPdf.draw(page, r.signature.text, {
       x: 58,
       y: top - 55,
-      size: Math.min(28, 490 / Math.max(1, ink.widthOfTextAtSize(r.signature.text, 1))),
+      size: Math.min(28, 490 / Math.max(1, labelsPdf.width(ink, r.signature.text, 1))),
       font: ink,
       color: navy,
     });
@@ -635,11 +637,11 @@ export async function appendSigningForm(
   if(r || !modern)rule(58,552,top-66-recipientSpace,r?border:muted);
   if (r) {
     const identity = `${r.name} | ${r.title}`;
-    page.drawText(identity, {
+    labelsPdf.draw(page, identity, {
       x: 58,
       y: top - 82,
       font: bold,
-      size: Math.min(9, 490 / Math.max(1, bold.widthOfTextAtSize(identity, 1))),
+      size: Math.min(9, 490 / Math.max(1, labelsPdf.width(bold, identity, 1))),
       color: navy,
     });
     page.drawText(`Signed ${r.signedAt} (UTC)`, {

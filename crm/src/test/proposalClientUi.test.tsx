@@ -228,3 +228,24 @@ it('keeps verification private and guides the signer through only the unanswered
   expect(summary.getByRole('link',{name:/Confirm your authority/})).toHaveAttribute('href','#client-authority');
   expect(request.mock.calls.map(([input])=>input.action)).toEqual(['view','requestCode','verifyCode']);
 });
+
+it("returns an expired download session to verification without replaying it or retaining a signature", async () => {
+  const records: any[] = [];
+  const proposal={id:'p',version:1,accountName:'Fictional association',packageName:'Property package',packageId:'pkg',quotes:[],optionalQuotes:[],options:[],requestedEffectiveAt:'2027-01-01T05:00:00Z',wording:acceptanceWording({association:'Fictional association',reference:'TEST',version:1,date:'December 2',agency:'HOA'}),signerName:'Jordan Ellis',requiredSigners:1,signatures:records,acknowledged:false,authorizedToRequestBinding:false,problems:[]};
+  const request = vi.fn(async (input: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if (input.action === "download") throw new Error("Verify your email again to continue.");
+    if (input.action === "requestCode") return {};
+    return { reference: "TEST", expiresAt: "2027-01-01", maskedEmail: "b***@example.invalid",
+      verified: true, session: "fresh", proposal };
+  });
+  render(<ProposalAcceptance request={request} previewToken="fictional"/>);
+  await userEvent.type(await screen.findByLabelText("Type your full name to sign"), "Jordan Ellis");
+  await userEvent.click(screen.getAllByRole("button", {name:/Download proposal PDF/i})[0]);
+  expect(await screen.findByText("Verify your email again to continue.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Your full name")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", {name:"Send verification code"}));
+  await userEvent.type(await screen.findByLabelText("Six-digit code"), "123456");
+  await userEvent.click(screen.getByRole("button", {name:"Verify & review"}));
+  expect(await screen.findByLabelText("Type your full name to sign")).toHaveValue("");
+  expect(request.mock.calls.map(([input]) => input.action)).toEqual(["view","download","requestCode","verifyCode"]);
+});

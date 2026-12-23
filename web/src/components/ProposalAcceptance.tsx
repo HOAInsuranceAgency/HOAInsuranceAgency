@@ -19,7 +19,7 @@ import {
 
 } from "../../../shared/proposalSignature";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ClientProposalView } from "../../../shared/proposalClient";
 
@@ -60,7 +60,7 @@ import "./ProposalAcceptance.css";
 
 export function ProposalAcceptance({
 
-  request = proposalClientRequest,
+  request: submit = proposalClientRequest,
 
   previewToken,
 
@@ -132,6 +132,41 @@ export function ProposalAcceptance({
     [signatureReset, setSignatureReset] = useState(0);
 
   const lock = useRef(false);
+
+  // Downloads, application forms and signing all use the same expiring session.
+  // Re-verify explicitly. Never replay a signature or reuse a previous mark.
+  const request = useCallback<typeof proposalClientRequest>(async input => {
+    try {
+      return await submit(input);
+    } catch (error) {
+      if (error instanceof Error && error.message === "Verify your email again to continue.") {
+        setSession("");
+        setCode("");
+        setSent(false);
+        setView(current => current && {
+          reference: current.reference, expiresAt: current.expiresAt,
+          maskedEmail: current.maskedEmail, verified: false,
+        });
+        setName("");
+        setTitle("");
+        setDecision(null);
+        setBindRequests([]);
+        setRemovals([]);
+        setConsent(false);
+        setAuthority(false);
+        setAdoptSignature(false);
+        setSignature(null);
+        setSignatureReset(n => n + 1);
+        setNeedsStatusRefresh(false);
+        setDelivery({});
+        setAnnouncement("");
+        setNotice("");
+        focusNext.current = false;
+        setError(error.message);
+      }
+      throw error;
+    }
+  }, [submit]);
 
   const apply = (result: Record<string, unknown>) => {
 

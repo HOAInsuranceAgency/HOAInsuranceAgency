@@ -3,7 +3,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ comparison: vi.fn(), design: vi.fn(), buildings: vi.fn(), priors: vi.fn(), policies:vi.fn(), quotes:vi.fn(), carrier:vi.fn() }));
 vi.mock('../../amplify/functions/communications/proposalComparison', () => ({ loadProposalComparison: h.comparison }));
 vi.mock('../../amplify/functions/communications/proposalDesign', () => ({ readProposalDesign: h.design }));
-vi.mock('../../amplify/functions/communications/data', () => ({ dataClient: async () => ({ models: { Document:{listDocumentByEntityId:async()=>({data:[]})}, AccountRelationship:{listAccountRelationshipByAccountId:async()=>({data:[]})}, Building:{list:h.buildings}, PriorCarrier: { list: h.priors }, Policy:{list:h.policies}, Quote:{list:h.quotes}, Carrier:{get:h.carrier} } }) }));
+vi.mock('../../amplify/functions/communications/data', () => ({ dataClient: async () => ({ models: { Document:{listDocumentByEntityId:async()=>({data:[]})}, AccountRelationship:{listAccountRelationshipByAccountId:async()=>({data:[]})}, Account: {get: async ({id}: {id:string}) => ({data:{
+    id, buildings:h.buildings, priorCarriers:h.priors, policies:h.policies, quotes:h.quotes,
+  }})}, Carrier:{get:h.carrier} } }) }));
 import { proposalFormData } from '../../amplify/functions/communications/proposalFormData';
 import { communicationOperationMode } from '../../../shared/apiOperations';
 
@@ -78,4 +80,11 @@ it('loads every building page and fails closed on partial or foreign inventory',
  expect(data.buildingCandidates?.[1].individualBuildingValue).toBe(0);expect(JSON.stringify(data.buildingCandidates)).not.toContain('PRIVATE');
  h.buildings.mockResolvedValueOnce({data:[],errors:[{message:'read failure'}]});await expect(read()).rejects.toThrow('complete building schedule');
  h.buildings.mockResolvedValueOnce({data:[{id:'foreign',accountId:'b',updatedAt:'v1'}]});await expect(read()).rejects.toThrow('this account');
+});
+
+it("follows only this account's indexed quote pages, including empty intermediate pages", async () => {
+  h.quotes.mockResolvedValueOnce({data:[], nextToken:"account-next"});
+  await read();
+  expect(h.quotes).toHaveBeenCalledTimes(2);
+  expect(h.quotes).toHaveBeenLastCalledWith({nextToken:"account-next", limit:100});
 });

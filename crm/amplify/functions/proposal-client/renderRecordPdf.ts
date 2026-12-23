@@ -1,3 +1,4 @@
+import { signingText } from "./signingText";
 import { appendSigningForm, signingSection } from "./signingFormPdf";
 import { PDFDocument, StandardFonts, type PDFFont } from "pdf-lib";
 import type { PublishedProposal } from "../../../../shared/proposalClient";
@@ -40,6 +41,7 @@ export async function renderSignedRecordPdf(
     bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logo = await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO);
   const { navy, ink } = PROPOSAL_PAGE;
+  const labelsPdf = await signingText(pdf, bold, [record, proposal.snapshot.signers, proposal.wording]);
   const signature = await appendSigningForm(pdf, proposal, {
     intent: record.intent,
     decision: record.decision,
@@ -63,13 +65,12 @@ export async function renderSignedRecordPdf(
     if (y - height < 58) next();
   }
   function lines(raw: string, font: PDFFont, size: number, width = 522) {
-    font.encodeText(raw.replace(/\n/g, " "));
     const result: string[] = [];
     for (const line of raw.split("\n")) {
       let pending = "";
       for (const word of line.split(/\s+/).filter(Boolean)) {
         const candidate = pending ? `${pending} ${word}` : word;
-        if (font.widthOfTextAtSize(candidate, size) <= width) {
+        if (labelsPdf.width(font, candidate, size) <= width) {
           pending = candidate;
           continue;
         }
@@ -78,7 +79,7 @@ export async function renderSignedRecordPdf(
           pending = "";
         }
         for (const ch of word) {
-          if (font.widthOfTextAtSize(pending + ch, size) > width) {
+          if (labelsPdf.width(font, pending + ch, size) > width) {
             result.push(pending);
             pending = "";
           }
@@ -97,7 +98,7 @@ export async function renderSignedRecordPdf(
         continue;
       }
       room(size + 4);
-      page.drawText(value, {
+      labelsPdf.draw(page, value, {
         x: 45,
         y,
         size,
