@@ -29,7 +29,7 @@ export interface ReminderPreview {
 export type Channel = 'ACCOUNT'|'ADMIN'|'PAYROLL';
 type Check = (userId:string, accountId:string|undefined, channel:Channel)=>Promise<string|undefined>;
 type History = (userId:string, key:string, itemKey?:string)=>Promise<DeliveryRecord|undefined>;
-export type Notice = {userId:string;key:string;items:ReminderItem[]};
+export type Notice = {userId:string;key:string;items:(ReminderItem & {channel:Channel})[]};
 const historyReason:Record<DeliveryRecord['state'],string>={
   SENT:'Already accepted for delivery',
   SENDING:'Awaiting confirmation. Check delivery history.',
@@ -56,22 +56,28 @@ export async function routeReminders(plan:Plan, settings:SalesWorkflowSettings, 
     const ownerRow=item.ownerKey ? chosen.get(item.ownerKey) : undefined;
     const owner=ownerRow?.userId;
     const manager=owner && item.level==='MANAGER' ? settings.managers.find(m=>m.userId===owner)?.managerId : undefined;
-    const ids=item.ownerKey ? [manager,...administrators] : item.candidates;
+    // At the owner deadline the handoff shows an administrator if nobody assigned can act.
+    // Later escalation levels already have their own manager or administrator notice.
+    const overdueTask=item.kind==='TASK' && item.level==='OWNER';
+    const ids=item.ownerKey ? [manager,...administrators]
+      : overdueTask ? [...item.candidates,...administrators] : item.candidates;
     const notes=new Set<string>();
     if(item.ownerKey && item.level==='MANAGER' && !manager)notes.add('No eligible owner or assigned manager');
     if(!item.ownerKey && !item.primary)notes.add('Primary unassigned');
     const row:RouteReview={kind:item.kind,label:item.label,path:item.path,state:'UNROUTED',route:'Unassigned',
       reason:'',dueAt:item.dueAt,externalAt:item.externalAt};
     rows.push(row);
+    let channel:Channel='ACCOUNT';
     for(const id of new Set(ids)){
       if(!id)continue;
-      const channel:Channel=item.kind==='PAYROLL'?'PAYROLL':item.ownerKey||item.kind==='CALENDAR'?'ADMIN':'ACCOUNT';
+      const adminFallback=overdueTask && !item.candidates.includes(id);
+      channel=item.kind==='PAYROLL'?'PAYROLL':item.ownerKey||item.kind==='CALENDAR'||adminFallback?'ADMIN':'ACCOUNT';
       const reason=await check(id,item.accountId,channel);
       if(reason){notes.add(reason);continue;}
       row.userId=id;
       row.route=item.ownerKey ? (id===manager?'Manager':'Administrator')
         : item.kind==='PAYROLL' && !payrollIds.includes(id) ? 'Administrator'
-        : !item.primary && administrators.includes(id) ? 'Administrator'
+        : adminFallback || (!item.primary && administrators.includes(id)) ? 'Administrator'
         : id!==item.primary ? 'Backup' : item.kind==='PAYROLL' ? 'Payroll' : item.kind==='CALENDAR' ? 'Administrator' : 'Owner';
       break;
     }
@@ -105,7 +111,7 @@ export async function routeReminders(plan:Plan, settings:SalesWorkflowSettings, 
       row.state='READY'; notes.add(key===digestKey?'Daily digest':'Urgent follow-up');
       const ref=user+':'+key;
       const notice=notices.get(ref)??{userId:user,key,items:[]};
-      notice.items.push(item);
+      notice.items.push({...item,channel});
       notices.set(ref,notice);
     }
     row.reason=[...notes].join(' · ');

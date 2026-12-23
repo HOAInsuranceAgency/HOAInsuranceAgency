@@ -38,7 +38,7 @@ export async function handler(event:Event){
    // Recheck availability immediately before reserving a notice. Task access is
    // checked again on the linked CRM screen; messages carry no client names or pay.
    const current=await recipient(person.userId);if(!current||current.email!==person.email){failed=true;continue;}
-    if(group.items.some(i=>!permitted(current,i.kind==='PAYROLL'?'PAYROLL':i.kind==='CALENDAR'||i.ownerKey?'ADMIN':'ACCOUNT'))){failed=true;continue;}
+    if(group.items.some(i=>!permitted(current,i.channel))){failed=true;continue;}
     if(!(await Promise.all(group.items.map(async i=>!i.accountId||
        !await get('deleted-account:'+i.accountId)&&await current.access.canAccount(i.accountId)))).every(Boolean)){failed=true;continue;}
    const sources:Row<unknown>[]=[...handoffs,...bindings].filter(source=>group.items.some(item=>source.kind==='POLICY_HANDOFF'?item.kind==='TASK'&&item.key.startsWith(`handoff:${(source.data as PolicyHandoff).policyId}:`):item.kind==='BINDING'&&item.key.startsWith(`binding:${(source.data as BindingRecord).quoteId}:`)));

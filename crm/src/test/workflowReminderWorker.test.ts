@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
+import {handoffView} from '../../../shared/handoffEscalation';
 import {DEFAULT_SALES_WORKFLOW_SETTINGS} from '../../../shared/salesWorkflowSettings';
 const h=vi.hoisted(()=>({rows:new Map<string,any>(),read:vi.fn(),send:vi.fn(),people:vi.fn(),groups:vi.fn(),disabled:new Set<string>(),denied:new Set<string>(),cycles:[] as any[],race:false}));
 vi.mock('@aws-sdk/client-cognito-identity-provider',()=>({CognitoIdentityProviderClient:class{send=h.groups},AdminListGroupsForUserCommand:class{constructor(public input:any){}}}));
@@ -38,6 +39,32 @@ it('uses an eligible backup and suppresses inaccessible/deleted accounts',async(
  h.disabled.add('rep');await handler(event());expect(h.send.mock.calls[0][0].input.Destination.ToAddresses).toEqual(['backup@example.invalid']);
  h.rows.forEach((r,k)=>{if(r.kind==='SALES_REMINDER_DELIVERY')h.rows.delete(k);});h.send.mockClear();h.denied.add('backup:a');await expect(handler(event())).rejects.toThrow('need review');expect(h.send).not.toHaveBeenCalled();
  h.rows.set('deleted-account:a',{id:'deleted-account:a',version:1,data:{}});h.denied.clear();await expect(handler(event())).rejects.toThrow('need review');expect(h.send).not.toHaveBeenCalled();
+});
+it('routes an overdue task to the administrator shown in the handoff when the owner and backup are unavailable',async()=>{
+  vi.setSystemTime(new Date('2027-01-07T15:00:00Z'));
+  h.disabled.add('rep');h.disabled.add('backup');
+  const view=handoffView(h.rows.get('handoff:p').data,1,new Date().toISOString(),h.rows.get('settings').data,new Set(['admin']));
+  expect(view.escalations.policyCollection).toBe('OWNER');
+  expect(view.escalationTargets?.policyCollection).toBe('admin');
+  const preview=await reminderPreview(true,{version:1});
+  expect(preview.rows).toMatchObject([{state:'READY',route:'Administrator',userId:'admin',fallback:true}]);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await handler(event())).toEqual({sent:1});
+  expect(h.send.mock.calls[0][0].input.Destination.ToAddresses).toEqual(['admin@example.invalid']);
+  expect(await handler(event())).toEqual({sent:0});
+});
+it('keeps an overdue task unrouted if the fallback lacks administrator or account access',async()=>{
+  vi.setSystemTime(new Date('2027-01-07T15:00:00Z'));
+  h.disabled.add('rep');h.disabled.add('backup');
+  h.groups.mockResolvedValueOnce({Groups:[{GroupName:'PRODUCER'}]});
+  expect((await reminderPreview(true,{version:1})).rows[0]).toMatchObject({state:'UNROUTED',reason:expect.stringContaining('Administrator access required')});
+  h.denied.add('admin:a');
+  await expect(handler(event())).rejects.toThrow('need review');
+  h.denied.clear();
+  // Losing the administrator role between routing and reservation must stop delivery.
+  h.groups.mockResolvedValueOnce({Groups:[{GroupName:'ADMIN'}]}).mockResolvedValueOnce({Groups:[{GroupName:'PRODUCER'}]});
+  await expect(handler(event())).rejects.toThrow('need review');
+  expect(h.send).not.toHaveBeenCalled();
 });
 it('does not send outside the business calendar or when release/staging gates are closed',async()=>{
  vi.setSystemTime(new Date('2027-01-02T15:00:00Z'));expect(await handler(event())).toEqual({queuedForBusinessDay:true});
