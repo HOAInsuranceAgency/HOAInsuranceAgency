@@ -5,7 +5,7 @@ import {currentManagerAddress, carrierDocument, checkProposalSources, type Propo
 import type {ProposalPreparation} from '../../../../shared/proposalPreparation';
 import {readCompleteModels} from './completeReads';
 import {dataClient} from './data';
-import {allowedDocument} from './businessDeliverySources';
+import {allowedDocument, deliveryDocumentCheck} from './businessDeliverySources';
 import {readEvidencePdf} from './archivedEvidence';
 import {writeProposalPdf} from '../proposal-client/store';
 import type {Write} from './store';
@@ -42,7 +42,7 @@ export async function proposalSourceChecks(accountId:string,p:ProposalPreparatio
     }
   }
   for(const d of [...p.applications??[],...p.declines??[]])
-    checks.push({ConditionCheck:{TableName:process.env.DOCUMENT_TABLE!,Key:{id:d.documentId},ConditionExpression:'updatedAt = :v AND entityId = :account',ExpressionAttributeValues:{':v':d.updatedAt,':account':accountId}}});
+    checks.push(deliveryDocumentCheck(d.documentId,d.updatedAt,accountId));
   return checks;
 }
 

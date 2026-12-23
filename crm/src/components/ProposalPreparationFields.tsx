@@ -144,7 +144,7 @@ export default function ProposalPreparationFields({value,onChange,data,workspace
         const use=included?program.removableQuoteIds.includes(q.id)?'REMOVABLE':'REQUIRED':omitted.includes(q.id)||q.currentMarket===false?'EXCLUDE':'MARKET';
         const invalid=q.currentMarket===false||q.effectiveDate!==data.information.effectiveDate||q.expirationDate!==data.information.expirationDate;
         return <div className={'proposal-addition-row program-row '+(included?'included':'')} key={q.id}>
-          <div><strong>{q.lines.join(', ')}</strong><p>{q.carrierName} · {q.quote&&q.premium?quoteCost([q.quote]):'Check price'}</p>
+          <div><strong>{q.lines.join(', ') || 'Coverage not recorded'}</strong><p>{q.carrierName} · {q.quote&&q.premium?quoteCost([q.quote]):'Check price'}</p>
             {q.quote&&<small>{recommendationDeductibles(q.quote).join(' · ')}</small>}
             {invalid?<p className="proposal-line-check">Check term, offer and quote details before including.</p>:!!overlap.length&&included&&<p className="proposal-line-check">Also in package · {overlap.join(', ')}</p>}
           </div>
@@ -179,7 +179,7 @@ export default function ProposalPreparationFields({value,onChange,data,workspace
 
       {additions.map(({candidate:q,overlap})=><div className="proposal-addition-row" key={q.id}>
 
-        <div><strong>{q.lines.join(', ')}</strong><p className="small muted">{q.carrierName} · {q.quote?quoteCost([q.quote]):q.premium==null?'Cost not recorded':q.premium.toLocaleString('en-US',{style:'currency',currency:'USD'})}</p>{q.quote&&<p className="small">{recommendationDeductibles(q.quote).join(' · ')}</p>}
+        <div><strong>{q.lines.join(', ') || 'Coverage not recorded'}</strong><p className="small muted">{q.carrierName} · {q.quote?quoteCost([q.quote]):q.premium==null?'Cost not recorded':q.premium.toLocaleString('en-US',{style:'currency',currency:'USD'})}</p>{q.quote&&<p className="small">{recommendationDeductibles(q.quote).join(' · ')}</p>}
           {!!overlap.length && <p id={`line-check-${q.id}`} className="small proposal-line-check">Also in a base option · {overlap.join(', ')}. Check before adding.</p>}
         </div>
 
@@ -191,7 +191,7 @@ export default function ProposalPreparationFields({value,onChange,data,workspace
 
           recommend(r?{...r,optionalQuoteIds:e.target.value==='RECOMMEND'?[...new Set([...r.optionalQuoteIds,q.id])]:r.optionalQuoteIds.filter(id=>id!==q.id)}:undefined,offered,false,e.target.value==='OMIT'?[...omitted,q.id]:omitted.filter(id=>id!==q.id));
 
-        }}><option value="" disabled>Choose use…</option><option value="OMIT">Do not offer</option><option value="OFFER">Offer as an addition</option><option value="RECOMMEND" disabled={!value.recommendation}>Recommend</option></Select></label>
+        }}><option value="" disabled>Choose use…</option><option value="OMIT">Do not offer</option><option value="OFFER" disabled={q.currentMarket===false}>Offer as an addition</option><option value="RECOMMEND" disabled={!value.recommendation||q.currentMarket===false}>Recommend</option></Select></label>
 
       </div>)}
 

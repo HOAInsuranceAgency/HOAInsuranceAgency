@@ -88,3 +88,29 @@ it("follows only this account's indexed quote pages, including empty intermediat
   expect(h.quotes).toHaveBeenCalledTimes(2);
   expect(h.quotes).toHaveBeenLastCalledWith({nextToken:"account-next", limit:100});
 });
+
+it('leaves incomplete alternatives visible but outside the program and marketing summary', async () => {
+  const q = {accountId:'a',status:'QUOTED',carrierId:'carrier',premium:800,effectiveDate:'2097-01-01',expirationDate:'2098-01-01'};
+  h.quotes.mockResolvedValueOnce({data:[{...q,id:'blank',lines:null},{...q,id:'complete',lines:['Crime']}]});
+  const {optionalCandidates} = (await read()).formData;
+  expect(optionalCandidates[0]).toMatchObject({id:'blank',lines:[],currentMarket:false});
+  expect(optionalCandidates[0]).not.toHaveProperty('quote');
+  expect(optionalCandidates[1]).toMatchObject({id:'complete',currentMarket:true,quote:{premium:800,lines:['Crime']}});
+  expect(h.carrier).toHaveBeenCalledTimes(1);
+});
+
+it('reads only distinct alternative carriers, five at a time, in stable quote order', async () => {
+  const offers = Array.from({length:20},(_,i)=>({accountId:'a',status:'QUOTED',id:'a'+i,carrierId:'c'+i%8}));
+  h.quotes.mockResolvedValueOnce({data:offers});
+  let active=0,peak=0;
+  h.carrier.mockImplementation(async ({id})=>{
+    peak=Math.max(++active,peak);
+    await Promise.resolve();
+    active--;
+    return {data:{id,name:'Name '+id}};
+  });
+  const data = (await read()).formData;
+  expect(h.carrier).toHaveBeenCalledTimes(8);
+  expect(peak).toBe(5);
+  expect(data.optionalCandidates.map(q=>q.carrierName)).toEqual(offers.map(q=>'Name '+q.carrierId));
+});

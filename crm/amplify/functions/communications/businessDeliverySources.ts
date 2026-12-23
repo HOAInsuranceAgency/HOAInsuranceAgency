@@ -136,10 +136,37 @@ export async function loadDeliverySource(input: BusinessDeliverySelection): Prom
   return { account, title, facts, quotes, quoteTerms, ipfsQuoteRefs, packageName, requiredLines, files, versions: distinctVersions, commercial, fingerprint };
 }
 /** Fence the exact reviewed records before claiming the non-idempotent external POST. */
-export function deliverySourceChecks(source: DeliverySource): Write[] {
-  return [...source.versions.map(v => {
+export function deliveryDocumentCheck(id: string, updatedAt: string, accountId: string): Write {
+  const table = process.env.DOCUMENT_TABLE;
+  if (!table) throw businessValidation('Business handoff document storage is not configured');
+  return { ConditionCheck: {
+    TableName: table, Key: { id }, ConditionExpression: 'updatedAt = :v AND entityId = :account',
+    ExpressionAttributeValues: { ':v': updatedAt, ':account': accountId },
+  } };
+}
+
+export function deliverySourceChecks(source: DeliverySource, preparation: Write[] = []): Write[] {
+  const checks: Write[] = source.versions.map(v => {
+    if (v.model === 'DOCUMENT') return deliveryDocumentCheck(v.id, v.updatedAt, source.account.id);
     const table = process.env[`${v.model}_TABLE`];
     if (!table) throw businessValidation(`Business handoff ${v.model.toLowerCase()} storage is not configured`);
     return { ConditionCheck: { TableName: table, Key: { id: v.id }, ConditionExpression: 'updatedAt = :at', ExpressionAttributeValues: { ':at': v.updatedAt } } };
-  }), ...(source.commercial ? [check(source.commercial)] : [])];
+  });
+  // An attachment may also be a carrier application or a decline source.
+  // DynamoDB permits only one condition per key. Coalesce identical checks
+  // without dropping an account or version guard from either read.
+  const documents = new Map<string, string>();
+  const combined = [...preparation, ...checks].filter(write => {
+    const condition = write.ConditionCheck;
+    if (!condition || condition.TableName !== process.env.DOCUMENT_TABLE) return true;
+    const key = canonical(condition.Key), guard = canonical(condition);
+    if (!documents.has(key)) {
+      documents.set(key, guard);
+      return true;
+    }
+    if (documents.get(key) !== guard) throw businessValidation('A carrier document changed. Review the proposal again.');
+    return false;
+  });
+  if (source.commercial) combined.push(check(source.commercial));
+  return combined;
 }

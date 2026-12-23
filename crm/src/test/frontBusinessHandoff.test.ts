@@ -15,7 +15,7 @@ vi.mock('../../amplify/functions/crm-access/user-status',()=>({activeTeamUserChe
 vi.mock('../../amplify/functions/communications/businessProposalPdf',()=>({createBusinessProposalPdf:h.pdf}));
 vi.mock('../../amplify/functions/communications/attachments',()=>({downloadFrontAttachment:h.attachment}));
 vi.mock('../../amplify/functions/communications/providers',async original=>({...await original<typeof import('../../amplify/functions/communications/providers')>(),front:h.front,assertRecipient:h.recipients,permittedConversation:async(id:string)=>h.conversationResolver?h.conversationResolver(id):({id:id==='cnv_old'?'cnv_client':id,subject:h.threadSubject})}));
-vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{UserProfile:{list:async()=>({data:[{id:'profile-actor',userId:'actor',firstName:'Actor',lastName:'Example',email:'actor@example.com'}]})},...Object.fromEntries(['Account','Quote','Carrier','Document','Certificate','Building'].map(model=>[model,{get:async({id}:{id:string})=>({data:h.models.get(`${model}:${id}`)}),listDocumentByEntityId:h.documents}]))}})}));
+vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{UserProfile:{listUserProfileByUserId:async()=>({data:[{id:'profile-actor',userId:'actor',firstName:'Actor',lastName:'Example',email:'actor@example.com'}]})},...Object.fromEntries(['Account','Quote','Carrier','Document','Certificate','Building'].map(model=>[model,{get:async({id}:{id:string})=>({data:h.models.get(`${model}:${id}`)}),listDocumentByEntityId:h.documents}]))}})}));
 vi.mock('../../amplify/functions/communications/store',async original=>{
   const actual=await original<typeof import('../../amplify/functions/communications/store')>();
   const execute=async(writes:any[])=>{
@@ -32,7 +32,9 @@ vi.mock('../../amplify/functions/communications/store',async original=>{
     const callback=h.beforeCommit;h.beforeCommit=undefined;callback?.();
     for(const write of writes){const w=write.Put ?? write.ConditionCheck ?? write.Update;if(w.TableName==='UserAccess')continue;
       const old=w.TableName==='Communication'?h.rows.get(w.Item?.id ?? w.Key?.id):h.models.get(`${w.TableName}:${w.Key?.id}`);
-      const failed=w.ConditionExpression==='attribute_not_exists(id)'?!!old:w.ExpressionAttributeValues?.[':v']!==undefined?old?.version!==w.ExpressionAttributeValues[':v']:w.ExpressionAttributeValues?.[':at']!==undefined && write.ConditionCheck?old?.updatedAt!==w.ExpressionAttributeValues[':at']:write.Update?old?.updatedAt!==w.ExpressionAttributeValues[':old']:false;
+      const failed=w.ConditionExpression==='updatedAt = :v AND entityId = :account'
+        ? old?.updatedAt!==w.ExpressionAttributeValues[':v'] || old?.entityId!==w.ExpressionAttributeValues[':account']
+        : w.ConditionExpression==='attribute_not_exists(id)'?!!old:w.ExpressionAttributeValues?.[':v']!==undefined?old?.version!==w.ExpressionAttributeValues[':v']:w.ExpressionAttributeValues?.[':at']!==undefined && write.ConditionCheck?old?.updatedAt!==w.ExpressionAttributeValues[':at']:write.Update?old?.updatedAt!==w.ExpressionAttributeValues[':old']:false;
       if(failed)throw Object.assign(new Error('Conflict'),{name:'ConditionalCheckFailedException'});
     }
     for(const write of writes){if(write.Put)h.rows.set(write.Put.Item.id,structuredClone(write.Put.Item));if(write.Update){const u=write.Update,key=`${u.TableName}:${u.Key.id}`,next={...h.models.get(key)};
