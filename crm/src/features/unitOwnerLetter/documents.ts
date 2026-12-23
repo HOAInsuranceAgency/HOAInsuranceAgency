@@ -12,7 +12,9 @@ export async function currentManager(accountId: string) {
     const page = await loadAccountRelationships(accountId, nextToken);
     return { data: page.relationships, nextToken: page.nextToken };
   });
-  const active = links.filter(link => link.accountId === accountId && link.role === 'MANAGER' && relationshipCurrent(link));
+  // relationshipContext pins the current management link on every page.
+  const unique = new Map(links.map(link => [link.id, link]));
+  const active = [...unique.values()].filter(link => link.accountId === accountId && link.role === 'MANAGER' && relationshipCurrent(link));
   if (active.length !== 1) return '';
   const id = active[0].partyId;
   const parties = await loadPartyIds([id]);
@@ -34,7 +36,9 @@ export async function saveLetter(accountId: string, sources: Source[], carriers:
     communicationRequest('accountPermissions', { accountId }),
   ]);
   if (!access.edit) throw new Error('You no longer have permission to save documents on this account.');
-  const current = letterSources(accountId, policies, carriers, agencyDay(new Date()));
+  const today = agencyDay(new Date());
+  if (letter.expiresOn <= today) throw new Error('A policy on the letter has expired. Review its term before saving.');
+  const current = letterSources(accountId, policies, carriers, today);
   for (const policy of policies) {
     const before = sources.find(s => s.policy.id === policy.id);
     const after = current.find(s => s.policy.id === policy.id);
