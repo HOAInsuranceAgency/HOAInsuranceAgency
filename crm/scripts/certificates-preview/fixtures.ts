@@ -82,8 +82,8 @@ export const client = {
         return { data };
       },
     },
-    Policy: { list: async () => ({ data: policies }) },
-    Carrier: { list: async () => ({ data: carriers }) },
+    Policy: { get: async ({id}: {id:string}) => ({data:policies.find(item => item.id === id) ?? null}), list: async () => ({ data: policies }) },
+    Carrier: { get: async ({id}: {id:string}) => ({data:carriers.find(item => item.id === id) ?? null}), list: async () => ({ data: carriers }) },
   },
   mutations: {
     reserveCertificateNumber: async () => {

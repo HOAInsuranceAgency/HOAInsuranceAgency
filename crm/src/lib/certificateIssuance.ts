@@ -1,7 +1,7 @@
 import { listAllPages } from "../../../shared/pagination";
 import { reserveCertificateNumber } from "./billingApi";
 import { assertGraphqlErrors } from "./apiResponse";
-import { finalPolicyNumber } from "../../../shared/certificatePolicy";
+import { finalPolicyNumber, needsCertificatePolicies } from "../../../shared/certificatePolicy";
 import { PDFDocument, PDFTextField } from "pdf-lib";
 import { aiFillGaps, fillAcord25, signatureFor, type AiFilledField } from "./acord";
 import { buildAcord25Values } from "./acord25";
@@ -37,8 +37,20 @@ export const loadInsurers = () => listAllPages(nextToken => client.models.Carrie
 /** Re-read only the sources used on the form, including the current user's mark.
  * Order by the selection so pagination order cannot change insurer letters. */
 async function source(accountId: string, profile: UserProfile, draft: CertificateDraft) {
-  const [result, policies, carriers, signature] = await Promise.all([
-    client.models.Account.get({ id: accountId }), policiesFor(accountId), loadInsurers(), signatureFor(profile.id),
+  if (!draft.holderName.trim() || !draft.selectedPolicies.length) throw new Error("Enter the holder and select at least one policy.");
+  if (new Set(draft.selectedPolicies).size !== draft.selectedPolicies.length) throw new Error("Select each policy only once.");
+  const [result, selected, signature] = await Promise.all([
+    client.models.Account.get({ id: accountId }),
+    Promise.all(draft.selectedPolicies.map(async id => {
+      const result = await client.models.Policy.get({ id });
+      assertGraphqlErrors(result);
+      const policy = result.data;
+      if (!policy || policy.id !== id || policy.accountId !== accountId)
+        throw new Error("A selected policy is no longer available. Refresh the policies and check your selection.");
+      if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+      return policy;
+    })),
+    signatureFor(profile.id),
   ]);
   const account = result.data;
   assertGraphqlErrors(result);
@@ -49,16 +61,19 @@ async function source(accountId: string, profile: UserProfile, draft: Certificat
   if (!profile.userId || !signature?.key || !signature.fingerprint || !signature.name) {
     throw new Error("Add your signature in Settings → My signature, then return to this draft.");
   }
-  if (!draft.holderName.trim() || !draft.selectedPolicies.length) throw new Error("Enter the holder and select at least one policy.");
-  const selected = draft.selectedPolicies.map(id => {
-    const policy = policies.find(p => p.id === id && p.accountId === accountId);
-    if (!policy) throw new Error("A selected policy is no longer available. Refresh the policies and check your selection.");
-    if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+  const insurerIds = new Set(selected.flatMap(p =>
+    !p.issuingCompanyName?.trim() && p.carrierId ? [p.carrierId] : []));
+  const carriers = await Promise.all(Array.from(insurerIds, async id => {
+    const result = await client.models.Carrier.get({ id });
+    assertGraphqlErrors(result);
+    if (!result.data || result.data.id !== id) throw new Error("Check the issuing company before issuing.");
+    return result.data;
+  }));
+  for (const policy of selected) {
     if (!policy.issuingCompanyName?.trim() && !carriers.find(c => c.id === policy.carrierId)?.name?.trim()) {
       throw new Error(`Check the issuing company for ${policy.policyNumber} before issuing.`);
     }
-    return policy;
-  });
+  }
   acord25CoverageRows(selected);
   const details = {
     accountId, holderName: draft.holderName.trim(), holderAddress: draft.holderAddress.trim() || undefined,
@@ -149,6 +164,9 @@ export async function recordCertificate(
   const number = reviewNumberField(pdf, input.numberFields);
   if (resume && (!resume.certificateNumber || resume.s3Key || resume.accountId !== accountId ||
     (resume.issuedByUserId && resume.issuedByUserId !== profile.userId))) throw new Error("Check this unfinished record before continuing.");
+  const supplyPolicies = needsCertificatePolicies(resume);
+  if (resume && !supplyPolicies && JSON.stringify(draft.selectedPolicies) !== JSON.stringify(draftFrom(resume).selectedPolicies))
+    throw new ReviewExpired("The reserved policy selection must stay unchanged.");
   // The reservation belongs to the draft. Replacing the signed preview must not
   // lose the ID of a create that may already have succeeded on the server.
   const previous = options.reservation;
@@ -185,13 +203,17 @@ export async function recordCertificate(
     }
   }
   const { data, errors } = resume
-    ? await client.models.Certificate.update({ id: resume.id, issuedByUserId: profile.userId, issuedByProfileId: profile.id, issuedBy: input.signature.name })
+    ? await client.models.Certificate.update({ id: resume.id, issuedByUserId: profile.userId, issuedByProfileId: profile.id, issuedBy: input.signature.name,
+        ...(supplyPolicies ? {policyIds: input.details.policyIds} : {}) })
     : await client.models.Certificate.create({
         ...input.details, ...reservation, sourceCommunicationId, issuedAt: new Date().toISOString(),
         ...(replaces ? { replacesCertificateId: replaces.id, replacementReason: draft.reason.trim() } : {}),
       });
   assertGraphqlErrors({errors});
   if (!data) throw new Error("Could not save the certificate. Retry with this review.");
+  if (supplyPolicies && (data.issuedByUserId !== profile.userId || data.id !== resume?.id ||
+      JSON.stringify(data.policyIds) !== JSON.stringify(input.details.policyIds)))
+    throw new ReviewExpired("Refresh certificate history to confirm the saved policies before uploading.");
   return { record: data, bytes };
 }
 

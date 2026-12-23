@@ -911,8 +911,29 @@ describe("certificate history", () => {
     await expect(admin().write("Certificate", "delete", { id: "cert" })).rejects.toThrow("unchanged");
   });
 
-  it("requires a legacy draft to be claimed before uploading, and protects the issuer and number", async () => {
+  it("permits one same-account policy selection only with the first issuer claim", async () => {
+    records["Account:a"].stage = "CLIENT";
     const draft = records["Certificate:cert"];
+    delete draft.s3Key;
+    draft.policyIds = [];
+    const claim = {id:"cert", issuedByUserId:"alice", issuedByProfileId:"alice-profile", issuedBy:"Alice"};
+    const select = (policyIds:string[]) => user().write("Certificate","update",{...claim,policyIds});
+    await expect(select([])).rejects.toThrow("Select a policy");
+    await expect(select(["pb"])).rejects.toThrow(AccessDenied);
+    records["Policy:pa"].policyNumber = "Pending";
+    await expect(select(["pa"])).rejects.toThrow("final policy number");
+    records["Policy:pa"].policyNumber = "GL-2";
+    await expect(select(["pa"])).resolves.toBeUndefined();
+    draft.policyIds = ["pa"];
+    await expect(select(["pa"])).rejects.toThrow(AccessDenied);
+    draft.issuedByUserId = "alice";
+    await expect(select(["pa"])).rejects.toThrow(AccessDenied);
+  });
+
+  it("requires a legacy draft to be claimed before uploading, and protects the issuer and number", async () => {
+    records["Account:a"].stage = "CLIENT";
+    const draft = records["Certificate:cert"];
+    draft.policyIds = ["pa"];
     delete draft.s3Key;
     await expect(user().path("certificates/a/cert.pdf", "write")).rejects.toThrow(AccessDenied);
     await expect(user().write("Certificate", "update", { id: "cert", issuedByUserId: "alice", issuedByProfileId: "alice-profile", issuedBy: "Alice" })).resolves.toBeUndefined();

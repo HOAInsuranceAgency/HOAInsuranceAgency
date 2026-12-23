@@ -467,11 +467,13 @@ it("signs only create-only PDF uploads for an unfinished certificate", async () 
 });
 
 it("does not relabel a legacy uploaded file as the current issuer's reviewed copy", async () => {
-  h.records.set("certificates:cert", { id: "cert", accountId: "a" });
+  h.records.set("accounts:a", {id:"a",stage:"CLIENT"});
+  h.records.set("policies:p", {id:"p",accountId:"a",policyNumber:"GL-1"});
+  h.records.set("certificates:cert", { id: "cert", accountId: "a", policyIds: [] });
   h.records.set("profiles:alice-profile", { id: "alice-profile", userId: "alice", firstName: "Alice", signatureKey: "signatures/alice-profile.png" });
   h.s3.mockResolvedValue({ ContentType: "application/pdf", ContentLength: 1 });
   const claim = () => handler({ mode: "write", model: "Certificate", operation: "update", identity, arguments: {
-    input: { id: "cert", issuedByUserId: "alice", issuedByProfileId: "alice-profile", issuedBy: "Alice" },
+    input: { id: "cert", policyIds: ["p"], issuedByUserId: "alice", issuedByProfileId: "alice-profile", issuedBy: "Alice" },
   } });
   await expect(claim()).rejects.toThrow("legacy file");
   h.s3.mockRejectedValueOnce(Object.assign(new Error("missing"), { name: "NotFound" }));

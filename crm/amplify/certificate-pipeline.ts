@@ -9,7 +9,10 @@ export const CERTIFICATE_IMMUTABILITY_FENCE = `#set($certificateMutable = $ctx.i
 #if($certificateMutable)
 $util.qr($ctx.stash.conditions.add({"or":[{"s3Key":{"attributeExists":false}},{"s3Key":{"attributeType":"NULL"}}]}))
 #if($ctx.args.input.issuedByUserId)
-$util.qr($ctx.stash.conditions.add({"or":[{"issuedByUserId":{"attributeExists":false}},{"issuedByUserId":{"attributeType":"NULL"}},{"issuedByUserId":{"eq":$ctx.identity.sub}}]}))
+$util.qr($ctx.stash.conditions.add({"or":[{"issuedByUserId":{"attributeExists":false}},{"issuedByUserId":{"attributeType":"NULL"}}]}))
+#if($ctx.args.input.containsKey("policyIds"))
+$util.qr($ctx.stash.conditions.add({"or":[{"policyIds":{"attributeExists":false}},{"policyIds":{"attributeType":"NULL"}},{"policyIds":{"eq":[]}}]}))
+#end
 #end
 #end
 `;

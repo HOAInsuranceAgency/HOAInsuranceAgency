@@ -6,7 +6,7 @@ const api = vi.hoisted(() => ({
   models: {
     Account: { get: vi.fn() },
     Certificate: { get: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn() },
-    Policy: { list: vi.fn() }, Carrier: { list: vi.fn() },
+    Policy: { list: vi.fn(), get: vi.fn() }, Carrier: { list: vi.fn(), get: vi.fn() },
   },
   mutations: { reserveCertificateNumber: vi.fn() },
   fill: vi.fn(), signature: vi.fn(), ai: vi.fn(), upload: vi.fn(), exists: vi.fn(),
@@ -31,6 +31,7 @@ beforeEach(async () => {
   api.models.Certificate.list.mockResolvedValue({ data: [] });
   api.models.Policy.list.mockResolvedValue({ data: [{ id: "p", accountId: "a1", policyNumber: "POL-1", lines: ["General Liability"], issuingCompanyName: "Example" }] });
   api.models.Carrier.list.mockResolvedValue({ data: [] });
+  api.models.Policy.get.mockResolvedValue({ data: {id:"p",accountId:"a1",policyNumber:"POL-1",lines:["General Liability"],issuingCompanyName:"Example"} });
   api.mutations.reserveCertificateNumber.mockResolvedValue({ data: { certificateNumber: "C-1" } });
   api.models.Certificate.create.mockResolvedValue({ data: cert });
   api.fill.mockImplementation(async (_account, certificate) => {
@@ -318,6 +319,7 @@ it("keeps unsupported OTHER rows editable and makes the required change clear be
   expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
   expect(api.fill).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("checkbox", { name: /PROP-1/ }));
+  api.models.Policy.get.mockResolvedValue({data:{id:"eo",accountId:"a1",issuingCompanyName:"Example",policyNumber:"EO-2",lines:["Professional Liability"]}});
   await review();
   await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
   await screen.findByRole("button", { name: "Preview" });
@@ -355,13 +357,13 @@ it("requires signed review, preserves matching remark text and links replacement
 it("invalidates review if the underlying policy changed and blocks placeholder numbers", async () => {
   await form();
   await review();
-  api.models.Policy.list.mockResolvedValue({ data: [
-    { id: "p", accountId: "a1", issuingCompanyName: "Example", policyNumber: "POL-2", lines: ["General Liability"] },
-  ] });
+  api.models.Policy.get.mockResolvedValue({ data:
+    { id: "p", accountId: "a1", issuingCompanyName: "Example", policyNumber: "POL-2", lines: ["General Liability"] }
+  });
   await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("policy details");
   expect(api.models.Certificate.create).not.toHaveBeenCalled();
-  api.models.Policy.list.mockResolvedValue({ data: [{ id: "p", accountId: "a1", policyNumber: "bound-123" }] });
+  api.models.Policy.get.mockResolvedValue({ data: { id: "p", accountId: "a1", policyNumber: "bound-123" } });
   await userEvent.click(screen.getByRole("button", { name: "Review signed PDF" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("final policy number"));
   expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
@@ -386,4 +388,51 @@ it("keeps other issuers' unfinished rows and leads read-only", async () => {
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   view.rerender(<CertificatesTab account={{ ...account, stage: "LEAD" }} profile={profile} />);
   expect(screen.queryByRole("button", { name: "+ New certificate" })).toBeNull();
+});
+
+it('finishes a legacy holder-only reservation with one locked policy choice, without reserving again', async () => {
+  const legacy = {...cert, issuedByUserId:null, policyIds:[]};
+  api.models.Certificate.list.mockResolvedValue({data:[legacy]});
+  api.models.Certificate.get.mockResolvedValue({data:legacy});
+  api.models.Certificate.update.mockResolvedValueOnce({data:cert});
+  render(<CertificatesTab account={account} profile={profile}/>);
+  await userEvent.click(await screen.findByRole("button", {name:"Resume"}));
+  expect(await screen.findByRole("textbox",{name:/Certificate holder/})).toBeDisabled();
+  expect(screen.getByRole("button",{name:"Review signed PDF"})).toBeDisabled();
+  await userEvent.click(screen.getByRole("checkbox",{name:/POL-1/}));
+  await review();
+  await userEvent.click(screen.getByRole("button",{name:"Issue reviewed certificate"}));
+  await screen.findByRole("button",{name:"Preview"});
+  expect(api.models.Certificate.update.mock.calls[0][0]).toMatchObject({id:cert.id,policyIds:["p"],issuedByUserId:"u1"});
+  expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
+  expect(api.models.Certificate.create).not.toHaveBeenCalled();
+});
+
+it("reads only selected records and their issuing carriers during preview and final review",async()=>{
+  await form();
+  api.models.Policy.get.mockResolvedValue({data:{id:"p",accountId:"a1",policyNumber:"POL-1",lines:["General Liability"],carrierId:"insurer"}});
+  api.models.Carrier.get.mockResolvedValue({data:{id:"insurer",name:"Example"}});
+  await review();
+  expect(api.models.Policy.get.mock.calls[0][0]).toEqual({id:"p"});
+  expect(api.models.Carrier.get.mock.calls[0][0]).toEqual({id:"insurer"});
+  expect(api.models.Policy.list).toHaveBeenCalledTimes(1);
+  expect(api.models.Carrier.list).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button",{name:"Issue reviewed certificate"}));
+  await screen.findByRole("button",{name:"Preview"});
+  expect(api.models.Policy.get).toHaveBeenCalledTimes(2);
+  expect(api.models.Carrier.get).toHaveBeenCalledTimes(2);
+  expect(api.models.Policy.list).toHaveBeenCalledTimes(1);
+  expect(api.models.Carrier.list).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates the review and refreshes the picker when a policy changes accounts", async () => {
+  await form();
+  await review();
+  api.models.Policy.get.mockResolvedValue({data:{id:"p",accountId:"other",policyNumber:"POL-1"}});
+  await userEvent.click(screen.getByRole("button",{name:"Issue reviewed certificate"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("no longer available");
+  expect(api.models.Policy.get).toHaveBeenCalledTimes(2);
+  expect(api.models.Policy.list).toHaveBeenCalledTimes(2);
+  expect(api.models.Carrier.get).not.toHaveBeenCalled();
+  expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
 });

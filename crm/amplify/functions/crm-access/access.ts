@@ -1,4 +1,4 @@
-import { finalPolicyNumber } from "../../../../shared/certificatePolicy";
+import { finalPolicyNumber, needsCertificatePolicies } from "../../../../shared/certificatePolicy";
 import { assertQuoteDeletion } from './quote-deletion';
 import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { assertHoaCollection } from '../ipfs-invoice';
@@ -188,6 +188,18 @@ export class AccountAccess {
     if (!value || !await this.canRecord(model, value)) throw new AccessDenied();
     return value;
   }
+  private async checkCertificatePolicies(accountId: string, policyIds: unknown) {
+    const account = await this.requireRecord("Account", accountId);
+    if (account.stage !== "CLIENT") throw new Error("Only client accounts can issue certificates.");
+    if (!Array.isArray(policyIds) || !policyIds.length) throw new Error("Select a policy for this certificate.");
+    if (new Set(policyIds).size !== policyIds.length) throw new Error("Select each policy only once.");
+    for (const policyId of policyIds) {
+      const policy = await this.requireRecord("Policy", id(policyId));
+      if (policy.accountId !== accountId) throw new AccessDenied();
+      if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+    }
+  }
+
   private async checkCertificateIssuer(input: RecordData) {
     const profileId = id(input.issuedByProfileId);
     if (!profileId || input.issuedByUserId !== this.actor) throw new AccessDenied();
@@ -255,14 +267,7 @@ export class AccountAccess {
     if (model === "Certificate") {
       if (operation === "create") {
         if (input.s3Key || !id(input.certificateNumber)) throw new AccessDenied();
-        const account = await this.requireRecord("Account", id(input.accountId));
-        if (account.stage !== "CLIENT") throw new Error("Only client accounts can issue certificates.");
-        if (!Array.isArray(input.policyIds) || !input.policyIds.length) throw new Error("Select a policy for this certificate.");
-        for (const policyId of input.policyIds) {
-          const policy = await this.requireRecord("Policy", id(policyId));
-          if (policy.accountId !== input.accountId) throw new AccessDenied();
-          if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
-        }
+        await this.checkCertificatePolicies(id(input.accountId), input.policyIds);
         if (input.replacesCertificateId || input.replacementReason) {
           const prior = await this.requireRecord("Certificate", id(input.replacesCertificateId));
           if (prior.accountId !== input.accountId || !prior.s3Key || !id(input.replacementReason).trim()) {
@@ -281,8 +286,13 @@ export class AccountAccess {
           // A legacy unfinished row can acquire its issuing identity exactly once.
           if (prior.issuedByUserId && prior.issuedByUserId !== this.actor) throw new AccessDenied();
           const claim = !prior.issuedByUserId && input.issuedByUserId === this.actor && !!id(input.issuedBy);
-          if (claim) await this.checkCertificateIssuer(input);
+          const supplyPolicies = claim && needsCertificatePolicies(prior);
+          if (claim) {
+            await this.checkCertificateIssuer(input);
+            await this.checkCertificatePolicies(id(prior.accountId), supplyPolicies ? input.policyIds : prior.policyIds);
+          }
           const allowed = claim ? ["id", "lastWriteBy", "issuedBy", "issuedByUserId", "issuedByProfileId"] : ["id", "lastWriteBy", "s3Key"];
+          if (supplyPolicies) allowed.push("policyIds");
           if (Object.keys(input).some(k => !allowed.includes(k))) throw new AccessDenied();
           if (operation === "update" && !claim &&
               (!prior.issuedByUserId || input.s3Key !== `certificates/${prior.accountId}/${prior.id}.pdf`)) throw new AccessDenied();

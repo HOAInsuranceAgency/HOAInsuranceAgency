@@ -3,7 +3,7 @@ import { Textarea } from "../../components/ui/Textarea";
 import { Table } from "../../components/ui/Table";
 import { Input } from "../../components/ui/Input";
 import { Button } from "../../components/ui/Button";
-import { finalPolicyNumber } from "../../../../shared/certificatePolicy";
+import { finalPolicyNumber, needsCertificatePolicies } from "../../../../shared/certificatePolicy";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import RecordTabStatus from "../../components/RecordTabStatus";
 import AiFilledList from "../../components/AiFilledList";
@@ -196,7 +196,8 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
     "issued",
     "desc"
   );
-  const locked = !!busy || !!editor?.resume;
+  const selectForReservation = needsCertificatePolicies(editor?.resume);
+  const locked = !!busy || (!!editor?.resume && !selectForReservation);
   const active = account.stage === "CLIENT";
   const title = editor?.resume ? `Finish ${editor.resume.certificateNumber}` :
     editor?.replaces ? `Replace ${editor.replaces.certificateNumber}` : "New certificate";
@@ -228,18 +229,20 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
           </div>
           {!review ? <>
             {editor.reused && <p className="coi-info">Copied from {editor.reused.certificateNumber}. Check the policies for the new certificate.</p>}
-            {editor.resume && <p className="coi-info">No PDF was attached. Review the details again to finish this reserved number.</p>}
+            {editor.resume && <p className="coi-info">{selectForReservation
+              ? "Choose the policies for this reserved number. The holder stays unchanged. Issuing locks your selection."
+              : "No PDF was attached. Review the details again to finish this reserved number."}</p>}
             <fieldset className="coi-grid" disabled={locked}>
               <section>
                 <h4>Holder details</h4>
                 <label className="field">Certificate holder <span className="coi-required">*</span>
-                  <Input required value={form.holderName} onChange={e => setF("holderName", e.target.value)} />
+                  <Input required disabled={!!editor.resume} value={form.holderName} onChange={e => setF("holderName", e.target.value)} />
                 </label>
                 <label className="field">Holder address
-                  <Input value={form.holderAddress} onChange={e => setF("holderAddress", e.target.value)} />
+                  <Input disabled={!!editor.resume} value={form.holderAddress} onChange={e => setF("holderAddress", e.target.value)} />
                 </label>
                 <label className="field">Description of operations
-                  <Textarea rows={2} value={form.description} onChange={e => setF("description", e.target.value)} />
+                  <Textarea rows={2} disabled={!!editor.resume} value={form.description} onChange={e => setF("description", e.target.value)} />
                 </label>
                 {editor.replaces && <label className="field">Replacement reason <span className="coi-required">*</span>
                   <Input required value={form.reason} onChange={e => setF("reason", e.target.value)} />
