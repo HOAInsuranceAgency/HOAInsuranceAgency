@@ -3,7 +3,7 @@ import { useDuplicates } from "../features/duplicates/integration";
 import SuggestedCarriers from '../components/SuggestedCarriers';
 import PackageBrokerFees from '../components/PackageBrokerFees';
 import LeadRecordBrief from "../components/LeadRecordBrief";
-import LeadWorkspaceHeader from "../components/LeadWorkspaceHeader";
+import LeadWorkspaceHeader, { AccountHeading } from "../components/LeadWorkspaceHeader";
 import LeadProgressSelect from "../components/LeadProgressSelect";
 import { AccountPermissions, AccountEditBoundary } from '../components/AccountPermissions';
 import { assertGraphqlErrors } from '../lib/apiResponse';
@@ -17,11 +17,9 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   client,
-  fmtDate,
   type Account,
   type UserProfile,
 } from "../lib/client";
-import { Badge, statusBadge, ACCOUNT_STAGE_BADGE } from "../lib/badges";
 import DocumentsPanel from "../components/DocumentsPanel";
 import QuotesPanel from "../components/QuotesPanel";
 import PropertyPanel from "../components/PropertyPanel";
@@ -207,16 +205,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
         followUpOn={headerSnooze?.accountId === account.id ? headerSnooze.followUpOn : undefined}
         followUpUnavailable={headerSnooze === null}
         status={<LeadProgressSelect key={account.id} accountId={account.id} onNavigate={selectTab} onSnoozeChange={setHeaderSnooze} />} />
-        : <h1>{account.name} <Badge {...statusBadge(ACCOUNT_STAGE_BADGE, account.stage)} /></h1>}
-      <p className="sub">
-        {account.type}{account.stage !== "LEAD" && ` · ${[account.city, account.state].filter(Boolean).join(", ") || "no location"}`}
-        {/* Lifecycle dates, one each way: when the lead entered, and — once a
-            bind converts them — when they became a client. */}
-        {account.stage === "LEAD" &&
-          account.createdAt &&
-          ` · entered ${fmtDate(account.createdAt.slice(0, 10))}`}
-        {account.convertedAt && ` · client since ${fmtDate(account.convertedAt.slice(0, 10))}`}
-      </p>
+        : <AccountHeading account={account} />}
 
       {duplicates?.check(account.id)}
       <div className="account-workspace-frame">
@@ -262,7 +251,7 @@ function AccountDetailPage({ profile }: { profile: UserProfile }) {
       )}
       {activeTab === "priorcarrier" && <PriorCarrierTab accountId={account.id} />}
       {activeTab === "losses" && <LossesTab accountId={account.id} />}
-      {activeTab === "policies" && <PoliciesTab accountId={account.id} />}
+      {activeTab === "policies" && <PoliciesTab accountId={account.id} accountName={account.name} />}
       {activeTab === "invoices" && <InvoicesTab accountId={account.id} />}
       {activeTab === "financing" && <FinancingTab account={account} />}
       {activeTab === "documents" && (

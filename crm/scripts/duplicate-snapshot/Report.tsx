@@ -61,7 +61,13 @@ interface Props {
 }
 export function ReportPage({ data, select, feedback }: Props) {
   const [params, setParams] = useSearchParams();
-  const queue = params.get('tab') === 'queue';
+  const queue = params.get('report') !== 'matches';
+  function showReport(matches: boolean) {
+    const next = new URLSearchParams(params);
+    if (matches) next.set('report', 'matches');
+    else next.delete('report');
+    setParams(next);
+  }
   const [report, setReport] = useState<Report>();
   const [reason, setReason] = useState('');
   const [scope, setScope] = useState('open');
@@ -100,13 +106,13 @@ export function ReportPage({ data, select, feedback }: Props) {
   }
   const nav = (
     <div className="copy-tabs">
-      <Button variant={queue ? 'secondary' : 'primary'} aria-pressed={!queue} onClick={() => setParams({})}>
+      <Button variant={queue ? 'secondary' : 'primary'} aria-pressed={!queue} onClick={() => showReport(true)}>
         Snapshot matches
       </Button>
       <Button
         variant={queue ? 'primary' : 'secondary'}
         aria-pressed={queue}
-        onClick={() => setParams({ tab: 'queue' })}
+        onClick={() => showReport(false)}
       >
         Owner review queue
       </Button>

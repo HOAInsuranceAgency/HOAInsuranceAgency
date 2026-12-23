@@ -8,6 +8,7 @@ import { EditProtectionProvider, useEditProtection } from '../../src/lib/editPro
 import { LeadDraftScope } from '../../src/lib/newLeadDraft';
 import { liveUpdates } from '../../src/lib/liveUpdates';
 import type { UserProfile } from '../../src/lib/client';
+import { duplicateAuditPath, duplicateRecordsPath } from '../../src/features/duplicates/settings';
 import { DuplicateContext, type DuplicateIntegration } from '../../src/features/duplicates/integration';
 import { people, type Summary, type Result } from '../../src/features/duplicates/model';
 import { Queue, DuplicateAuditLog } from '../../src/features/duplicates/Reviews';
@@ -106,13 +107,13 @@ function IntegratedCRM() {
             · Merging and outbound services disabled
           </span>
           {admin && location.pathname === '/leads' && <WebsiteInquiry />}
-          {privateMode && <Link to="/duplicate-review">Snapshot matches</Link>}
+          {privateMode && <Link to={duplicateRecordsPath + '&report=matches'}>Snapshot matches</Link>}
           {user === 'owner' && (
-            <Link to={privateMode ? '/duplicate-review?tab=queue' : '/duplicate-review'}>
+            <Link to={duplicateRecordsPath}>
               {pendingCount} pending {pendingCount === 1 ? 'pair' : 'pairs'}
             </Link>
           )}
-          {admin && <Link to="/settings?tab=duplicateAudit">Duplicate audit</Link>}
+          {admin && <Link to={duplicateAuditPath}>Duplicate audit</Link>}
         </div>
         {error && (
           <p className="du-alert" role="alert">

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } fro
 import { useLocation } from 'react-router-dom';
 import { maskFein } from '../../../../shared/duplicateRules';
 import { useLiveRefresh, useLiveUpdateBlock } from '../../lib/useLiveUpdates';
+import { useIsOwner } from '../../lib/auth';
+import { duplicateView } from './settings';
 import { client } from '../../lib/client';
 import AccountPicker from '../../components/AccountPicker';
 import { Button } from '../../components/ui/Button';
@@ -32,7 +34,11 @@ function Connected({ children }: { children: ReactNode }) {
   const [visible, watchAccounts] = useState<string[]>([]);
   const [loadedRevision, setLoadedRevision] = useState(0);
   useEffect(() => attachGate(setPending), []);
-  const active = /^\/(leads|clients|duplicate-review|accounts)(\/|$)/.test(location.pathname);
+  const owner = useIsOwner();
+  const queue = owner && /^\/settings\/?$/.test(location.pathname) &&
+    duplicateView(new URLSearchParams(location.search)) === 'review';
+  const before = queue ? cursors.at(-1) : undefined;
+  const active = queue || /^\/(leads|clients|accounts)(\/|$)/.test(location.pathname);
   useLiveUpdateBlock(!!pending || !!selected);
   useLiveRefresh(
     () => {
@@ -54,11 +60,14 @@ function Connected({ children }: { children: ReactNode }) {
     };
   }, [active]);
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setData(undefined);
+      setError('');
+      return;
+    }
     let current = true;
     const page = async (): Promise<Summary> => {
       const account = location.pathname.match(/^\/accounts\/([^/]+)/)?.[1];
-      const queue = /^\/duplicate-review\/?$/.test(location.pathname);
       if (!queue && !account && !selected) {
         const flagged: string[] = [];
         if (/^\/(leads|clients)\/?$/.test(location.pathname))
@@ -70,7 +79,7 @@ function Connected({ children }: { children: ReactNode }) {
       return call<Summary>({
         op: 'summary',
         queue,
-        before: queue ? cursors.at(-1) : undefined,
+        before,
         focus: selected
           ? [selected.draft.id, selected.hit.record?.id ?? ''].filter(Boolean)
           : account
@@ -95,7 +104,7 @@ function Connected({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [location.key, active, revision, selected, visible, cursors]);
+  }, [location.key, active, queue, before, revision, selected, visible]);
   useEffect(() => {
     setMessage('');
     setCursors([]);
@@ -173,7 +182,7 @@ function Connected({ children }: { children: ReactNode }) {
               </Button>
             </>
           )}
-          <span className="du-muted">Decisions are recorded. Merging is disabled.</span>
+          <span className="du-muted">Review decisions appear in Duplicate audit.</span>
         </div>
         {data ? (
           <Queue items={data.reviews} call={call} done={setMessage} />

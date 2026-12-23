@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +10,7 @@ const models = vi.hoisted(() => ({
 vi.mock("aws-amplify/data", () => ({ generateClient: () => ({ models }) }));
 vi.mock("aws-amplify/auth", () => ({ getCurrentUser: async () => ({ userId: "staff" }) }));
 vi.mock("../../components/QuotesPanel", () => ({ commissionCell: () => "—", termsSummary: () => "—" }));
+vi.mock("../../features/unitOwnerLetter/documents", () => ({ currentManager: async () => "", saveLetter: vi.fn() }));
 vi.mock("../../components/CoverageForm", () => ({
   default: ({ accountId, existing, onSaved, onCancel }: {
     accountId: string; existing: { id: string }; onSaved: () => void; onCancel: () => void;
@@ -35,6 +37,25 @@ function deferred<T>() {
 }
 
 describe("policy reliability", () => {
+  it("opens the letter for the selected property policy and clears it on account change", async () => {
+    const property = { ...policy, lines: ["Commercial Property"] };
+    models.Policy.list.mockResolvedValue({ data: [
+      property, { ...property, id: "p2", policyNumber: "HOA-2" },
+      { ...property, id: "gl", lines: ["General Liability"] },
+      { ...property, id: "old", expirationDate: "2020-01-01" },
+    ] });
+    const view = render(<MemoryRouter><PoliciesTab accountId="a1" accountName="Lake HOA" /></MemoryRouter>);
+    const row = await screen.findByRole("row", { name: /HOA-2/ });
+    const action = within(row).getByRole("button", { name: "Prepare unit owner letter" });
+    expect(action).toHaveAttribute("data-variant", "pill");
+    expect(screen.getAllByRole("button", { name: "Prepare unit owner letter" })).toHaveLength(2);
+    await userEvent.click(action);
+    expect(await screen.findByLabelText("Association name")).toHaveValue("Lake HOA");
+    expect(screen.getByLabelText("Policy number")).toHaveValue("HOA-2");
+    view.rerender(<MemoryRouter><PoliciesTab accountId="a2" accountName="Valley HOA" /></MemoryRouter>);
+    expect(screen.queryByLabelText("Property policy")).not.toBeInTheDocument();
+  });
+
   it("shows HOA agency collection alongside the carrier's direct billing", async () => {
     models.Policy.list.mockResolvedValue({ data: [{ ...policy, billType: "AGENCY", carrierBillType: "DIRECT" }] });
     render(<PoliciesTab accountId="a1" />);

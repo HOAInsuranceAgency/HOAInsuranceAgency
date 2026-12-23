@@ -1,5 +1,6 @@
 import { useLiveMembership } from "./lib/useLiveMembership";
 import { HostedDuplicates } from "./features/duplicates/HostedDuplicates";
+import { duplicateRecordsPath } from "./features/duplicates/settings";
 import { useDuplicates } from "./features/duplicates/integration";
 import { LiveUpdatesProvider } from "./lib/LiveUpdatesProvider";
 import { Button } from "./components/ui/Button";
@@ -392,9 +393,8 @@ export function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
     { to: "/commissions", label: "Commissions", icon: <IconCoin /> },
     ...NAV_ITEMS.slice(1, 4),
     { to: "/relationships", label: "Relationships", icon: <IconUsers /> },
-    ...(duplicates && isOwner ? [{ to: "/duplicate-review", label: "Duplicate review", icon: <IconGrid /> }] : []),
     ...NAV_ITEMS.slice(4),
-  ].filter((item) => duplicates?.offline ? ["/leads", "/clients", "/duplicate-review", "/settings"].includes(item.to) : item.to !== "/" || isAdmin);
+  ].filter((item) => duplicates?.offline ? ["/leads", "/clients", "/settings"].includes(item.to) : item.to !== "/" || isAdmin);
 
   if (/^\/front-sidebar\/?$/.test(location.pathname)) return <FrontSidebar />;
 
@@ -443,7 +443,13 @@ export function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
         {duplicates?.notice}
         <AccountsListDataProvider>
           <Routes>
-            {duplicates && isOwner && <Route path="/duplicate-review" element={duplicates.queue} />}
+            {duplicates && isOwner && (
+              <Route path="/duplicate-review" element={<Navigate replace to={
+                duplicates.offline && new URLSearchParams(location.search).get("tab") !== "queue"
+                  ? duplicateRecordsPath + "&report=matches"
+                  : duplicateRecordsPath
+              } />} />
+            )}
             <Route
               path="/"
               element={isAdmin && !duplicates?.offline ? <Dashboard /> : <Navigate to="/leads" replace />}
