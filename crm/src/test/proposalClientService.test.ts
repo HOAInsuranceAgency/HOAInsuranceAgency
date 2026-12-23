@@ -239,3 +239,36 @@ it('records a terminal program decline only for a marked line and closes concurr
   expect(await action({action:'view',token,session})).toMatchObject({proposal:{program:{declined:true}}});
   expect(h.rows.get('proposal:p').data.optionalQuotes[0].premium).toBe(1250);
 });
+
+it('records a single declined policy and authorizes only the remainder of one program',async()=>{
+  const p=h.rows.get('proposal:p').data;
+  p.snapshot.singleProgram=true;
+  p.snapshot.declinableQuoteIds=['crime','board'];
+  p.information={program:{choiceMode:'POLICY_ELECTIONS',removableQuoteIds:['board','crime'],marketing:[]}};
+  p.quotes=[{id:'base',carrierName:'A',lines:['Property','General Liability'],premium:42000}];
+  p.optionalQuotes=[{id:'crime',carrierName:'B',lines:['Crime/Fidelity'],premium:1250},{id:'board',carrierName:'C',lines:['D&O'],premium:2400}];
+  p.snapshot.options=p.optionalQuotes.map((q:{id:string})=>({id:q.id,quoteId:q.id,label:q.id,quoted:true}));
+  const session=await verify();
+  const selection={...decision,elections:[{optionId:'board',choice:'SELECT'},{optionId:'crime',choice:'DECLINE'}]};
+  const answers={decision:selection,requestedQuoteIds:['board'],declinedQuoteIds:['crime']};
+  await expect(action({action:'declineProgram',token,session,quoteId:'crime',confirmEntireProposal:true})).rejects.toThrow(/individual policies/);
+  for(const invalid of [{declinedQuoteIds:[]},{declinedQuoteIds:['board']},{declinedQuoteIds:['base']},
+    {declinedQuoteIds:['board'],requestedQuoteIds:['crime']}]){
+    await expect(sign(session,'ACKNOWLEDGMENT',{...answers,...invalid})).rejects.toThrow(/marked/);
+  }
+  await sign(session,'ACKNOWLEDGMENT',answers);
+  const changed={...selection,elections:selection.elections.map(e=>({...e,choice:'SELECT'}))};
+  await expect(sign(session,'BINDING_AUTHORIZATION',{decision:changed})).rejects.toThrow(/acknowledgment/);
+  await sign(session,'BINDING_AUTHORIZATION',{decision:selection});
+  const stored=h.rows.get('proposal:p').data;
+  expect(stored.signatures.map((r:{decision:unknown})=>r.decision)).toEqual([selection,selection]);
+  expect(h.rows.has('proposal:p:declined')).toBe(false);
+  expect(stored.snapshot.programDecline).toBeUndefined();
+  expect(stored.snapshot.removalRequest).toBeUndefined();
+  expect(await action({action:'view',token,session})).toMatchObject({proposal:{authorizedToRequestBinding:true}});
+  const {selectedProposalQuotes}=await import('../../../shared/proposalComparison');
+  const {clientChargeTotals}=await import('../../../shared/clientCharges');
+  const selected=selectedProposalQuotes(stored,stored.signatures[1].decision);
+  expect(selected.map(q=>q.id)).toEqual(['base','board']);
+  expect(clientChargeTotals(selected).clientTotalCents).toBe(4440000);
+});

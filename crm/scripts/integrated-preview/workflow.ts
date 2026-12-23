@@ -1,5 +1,4 @@
-import {declineProgram, requireBindRequests, decisionLines, checkReplacement, programStatus, clientProgram, currentMarket, includedDecision, requestPolicyRemoval} from '../../../shared/proposalProgram';
-import {PROGRAM_WORDING_VERSION} from '../../../shared/proposalAcceptance';
+import {declineProgram, policyDecision, requirePolicyResponses, requireBindRequests, decisionLines, checkReplacement, programStatus, clientProgram, currentMarket, includedDecision, requestPolicyRemoval} from '../../../shared/proposalProgram';
 import { eligibleApplicationReturn, distinctApplicationReturn } from '../../../shared/bindingWorkflow';
 import { simulatedFeeStatus, verifiedFeeInvoice } from './paymentExample';
 import {localProposalSources} from './proposalPreparation';
@@ -27,7 +26,7 @@ import { localExpiringCandidates } from './proposalPreparation';
 import {packageForTracking} from '../../../shared/quotePackages';
 import {selectedProposalQuotes} from '../../../shared/proposalComparison';
 /** Local-only workflow adapter. Never imported by a production entry point. */
-import { signerChoicesDiffer, acceptanceExpiry, acceptanceReadiness, acceptanceWording, assertAcceptanceCurrent, parseProposalDecision, ACCEPTANCE_WORDING_VERSION } from '../../../shared/proposalAcceptance';
+import { signerChoicesDiffer, acceptanceExpiry, acceptanceReadiness, acceptanceWording, assertAcceptanceCurrent, parseProposalDecision, proposalSigningRules } from '../../../shared/proposalAcceptance';
 import type { PublishedProposal, ClientProposalView } from '../../../shared/proposalClient';
 import { normalizedSignatureName, parseProposalSignature, signatureRecordEvidence } from '../../../shared/proposalSignature';
 import { authorizedQuoteTerms } from '../../../shared/quoteAuthorization';
@@ -168,12 +167,12 @@ export function createLocalWorkflow(env:WorkflowEnvironment, state:WorkflowState
     if(unquoted.length>9||unquoted.some(v=>typeof v!=='string'||!v.trim()||v.length>100))throw new Error('Name up to nine unquoted coverage choices.');
     const id=crypto.randomUUID(),version=(previous?.snapshot.version??0)+1,reference=`HOA-LOCAL-${id.slice(0,8).toUpperCase()}`;
     const terms=Object.fromEntries([...base,...optional].map(q=>[q.id,material(q)]));
-    const singleProgram=!!design.customization.preparation?.program;
-    if(previous?.snapshot.singleProgram&&!singleProgram)throw new Error('Review and save one revised program before issuing new links.');
+    const rules=proposalSigningRules(design.customization.preparation?.program);
+    if(previous?.snapshot.singleProgram&&!rules.singleProgram)throw new Error('Review and save one revised program before issuing new links.');
     checkReplacement(previous,[...base,...optional].map(q=>q.id));
     const markets=env.rows('Quote').filter(q=>q.accountId===a.id&&!base.some(b=>b.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId&&currentMarket(q,agencyDay(at))).map(sourceQuote);
     const information=design.customization.preparation?assembleProposalInformation(a as any,base[0] as any,design.customization.preparation,localExpiringCandidates(env.rows,a.id),alternativeIds,localBuildingCandidates(env.rows,a.id),markets):undefined;
-    const p:Publication={information:clone(information),snapshot:{id,accountId:a.id,reference,version,sourceFingerprint:fingerprint(terms),createdAt:at,expiresAt,offerExpiresAt:dates.map(date=>acceptanceExpiry(new Date(Date.parse(`${date}T12:00:00Z`)-86400000).toISOString(),[date],settings.timezone)).sort()[0],...(singleProgram?{singleProgram}:{}),wordingVersion:singleProgram?PROGRAM_WORDING_VERSION:ACCEPTANCE_WORDING_VERSION,packageIds:alternatives.map(a=>a.id),requestedEffectiveAt,requestedTimezone:settings.timezone,signers,options:[...optional.map(q=>({id:q.id,quoteId:q.id,label:q.lines.join(', '),quoted:true})),...proposalRequestOptions(design.customization.preparation),...unquoted.map((label,i)=>({id:`unquoted-${i}`,label,quoted:false}))]},accountName:a.legalName||a.name,packageName:alternatives.length>1?'Coverage options for your association':option.name,optionId:option.id,alternatives,quotes:base.map(sourceQuote),optionalQuotes:optional.map(sourceQuote),materialTerms:terms,design:clone(design),wording:acceptanceWording({singleProgram,association:a.legalName||a.name,reference,version,date:agencyClock(at,settings).date,agency:'HOA Insurance Agency'}),pdfKey:id,signatures:[],withdrawnSignerIds:[],original:'',files:{},tokens:Object.fromEntries(signers.map((s:Row)=>[s.id,crypto.randomUUID()]))};
+    const p:Publication={information:clone(information),snapshot:{id,accountId:a.id,reference,version,sourceFingerprint:fingerprint(terms),createdAt:at,expiresAt,offerExpiresAt:dates.map(date=>acceptanceExpiry(new Date(Date.parse(`${date}T12:00:00Z`)-86400000).toISOString(),[date],settings.timezone)).sort()[0],...rules,packageIds:alternatives.map(a=>a.id),requestedEffectiveAt,requestedTimezone:settings.timezone,signers,options:[...optional.map(q=>({id:q.id,quoteId:q.id,label:q.lines.join(', '),quoted:true})),...proposalRequestOptions(design.customization.preparation),...unquoted.map((label,i)=>({id:`unquoted-${i}`,label,quoted:false}))]},accountName:a.legalName||a.name,packageName:alternatives.length>1?'Coverage options for your association':option.name,optionId:option.id,alternatives,quotes:base.map(sourceQuote),optionalQuotes:optional.map(sourceQuote),materialTerms:terms,design:clone(design),wording:acceptanceWording({...rules,association:a.legalName||a.name,reference,version,date:agencyClock(at,settings).date,agency:'HOA Insurance Agency'}),pdfKey:id,signatures:[],withdrawnSignerIds:[],original:'',files:{},tokens:Object.fromEntries(signers.map((s:Row)=>[s.id,crypto.randomUUID()]))};
     const prep=design.customization.preparation;
     const validateSources=()=>{if(prep&&(prep.mailing.mode==='MANAGER'||prep.declines?.length||prep.applications?.length))
       checkProposalSources(prep,localProposalSources(env.rows,a.id),[...base,...optional].map(q=>q.id));};
@@ -187,7 +186,7 @@ export function createLocalWorkflow(env:WorkflowEnvironment, state:WorkflowState
       (p.applications??=[]).push({...forApplicationSigner(f.layout,f.quoteId,signers,input.applicationSigners),documentId:f.documentId,quoteId:f.quoteId,pdfKey,sha256:await digest(bytes)});
       p.files[pdfKey]=encode(bytes);
     }
-    const pdf=await createBusinessProposalPdf({account:clone(a) as any,packageName:p.packageName,requiredLines:plan.requiredLines,quotes:p.quotes,alternatives:p.alternatives,optionalQuotes:p.optionalQuotes,information:p.information,timezone:settings.timezone,reference,preparedAt:at,design:p.design});
+    const pdf=await createBusinessProposalPdf({account:clone(a) as any,packageName:p.packageName,requiredLines:plan.requiredLines,quotes:p.quotes,alternatives:p.alternatives,optionalQuotes:p.optionalQuotes,information:p.information,timezone:settings.timezone,reference,paperAcknowledgment:p.wording.acknowledgment,preparedAt:at,design:p.design});
     if((await env.settings()).timezone!==settings.timezone)throw new Error('The agency timezone changed. Review before publishing.');
     const latest=await env.design(input);
     assertProposalContactCurrent(design.defaultContact??design.contact,latest);
@@ -284,10 +283,10 @@ export function createLocalWorkflow(env:WorkflowEnvironment, state:WorkflowState
       return {ok:true,recordId:id,delivery:'preview',preview:{...copy,attachmentId:id}};
     }
     if(input.action!=='sign')throw new Error('Unknown local signing action.');
-    if(input.intent==='ACKNOWLEDGMENT')requireBindRequests(p,input.requestedQuoteIds);
     if(input.authority!==true||input.consent!==true||input.adoptSignature!==true||!String(input.title??'').trim())throw new Error('Complete every required signing item.');
     if(!['ACKNOWLEDGMENT','BINDING_AUTHORIZATION'].includes(input.intent))throw new Error('Choose a signing intent.');
     const decision=parseProposalDecision(input.decision,p.snapshot),ack=p.signatures.find(s=>s.signerId===signer.id&&s.intent==='ACKNOWLEDGMENT');
+    if(input.intent==='ACKNOWLEDGMENT')requirePolicyResponses(p,decision,input.requestedQuoteIds,input.declinedQuoteIds);
     if(input.intent==='BINDING_AUTHORIZATION'&&(!ack||JSON.stringify(ack.decision)!==JSON.stringify(decision)||decision.questions||decision.elections.some(e=>['UNDECIDED','REQUEST_QUOTE'].includes(e.choice))))throw new Error('Resolve decisions and match the signed acknowledgment before authorizing binding.');
     if(normalizedSignatureName(String(input.name))!==normalizedSignatureName(signer.name))throw new Error('Use the designated signer’s full name.');
     const signature=parseProposalSignature(input.signature,String(input.name));
@@ -345,7 +344,7 @@ export function createLocalWorkflow(env:WorkflowEnvironment, state:WorkflowState
     const canVerify=env.isAdministrator?await env.isAdministrator():true;
     if(operation==='verifyPaperProposal'&&!canVerify)throw new Error('An administrator must verify paper returns.');
     if(operation==='paperProposalContext')return {
-      decisionLines:decisionLines(p),singleProgram:s.singleProgram,proposalId:s.id,reference:s.reference,version:s.version,packageId:p.optionId,
+      policyElections:p.information?.program?.choiceMode==='POLICY_ELECTIONS',decisionLines:decisionLines(p),singleProgram:s.singleProgram,proposalId:s.id,reference:s.reference,version:s.version,packageId:p.optionId,
       recommendation:clientRecommendation(p.information?.recommendation),alternatives:p.alternatives,
       options:s.options,signers:s.signers,canVerify,acknowledgments:clone(paperAcknowledgments(p.signatures)),packets:(p.packets??[]).map(({pdfKey,...packet})=>clone(packet))
     };
@@ -365,7 +364,9 @@ export function createLocalWorkflow(env:WorkflowEnvironment, state:WorkflowState
       assertAcceptanceCurrent(s,currentFingerprint(p),signedAt);
     };
     checkVersion();
-    const decision=preparing||packet!.blankDecisions?parseProposalDecision(input.decision,s):packet!.decision;
+    const decision=!preparing && intent==='ACKNOWLEDGMENT' && p.information?.program?.choiceMode==='POLICY_ELECTIONS'
+      ? policyDecision(p,input.requestedQuoteIds,input.declinedQuoteIds)
+      : preparing||packet!.blankDecisions?parseProposalDecision(input.decision,s):packet!.decision;
     const existing=p.signatures.find(r=>r.intent===intent&&r.signerId===signer.id);
     if(intent==='BINDING_AUTHORIZATION'){
       if(preparing&&input.blankDecisions)throw new Error('Only acknowledgments may have blank selections.');

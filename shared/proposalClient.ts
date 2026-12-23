@@ -62,7 +62,8 @@ export function assertSeparatePaperReturn(records: PublishedProposal['signatures
 
 export interface PaperProposalContext {
  singleProgram?:boolean;
- decisionLines?:{id:string;label:string}[];
+ policyElections?:boolean;
+  decisionLines?:{id:string;label:string}[];
  proposalId:string;reference:string;version:number;packageId:string;alternatives?:ProposalAlternative[];options:ProposalAcceptanceSnapshot['options'];signers:ProposalAcceptanceSnapshot['signers'];
  acknowledgments?: {signerId:string;decision:ProposalSignedRecord['decision'] | null;authorized:boolean}[];
  packets:Omit<PaperProposalPacket,'pdfKey'>[];canVerify:boolean;

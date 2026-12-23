@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-import {PDFDocument} from 'pdf-lib';
+import {PDFDocument,PDFName} from 'pdf-lib';
 import {acceptanceReadiness,acceptanceWording} from '../../../shared/proposalAcceptance';
 const h=vi.hoisted(()=>({rows:new Map<string,any>(),files:new Map<string,Uint8Array>(),commit:vi.fn(),current:vi.fn(),read:vi.fn(),archive:vi.fn(),pdf:vi.fn(),write:vi.fn(),document:vi.fn(),mail:vi.fn()}));
 vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.rows.get(id),commit:h.commit}));
@@ -158,4 +158,32 @@ it('requires the paper marks and archives a verified decline without creating a 
   expect(stored.signatures).toEqual([]);
   expect(h.rows.get('proposal:p:declined').data.archive).toBeTruthy();
   await expect(action('preparePaperProposal',input,'rep',false)).rejects.toThrow(/declined/);
+});
+
+it('retains a signed paper acknowledgment after a line decline and premarks the separate authorization',async()=>{
+  const p=h.rows.get('proposal:p').data;
+  p.snapshot.singleProgram=true;
+  p.snapshot.declinableQuoteIds=['extra'];
+  p.snapshot.options=[{id:'extra',quoteId:'extra',label:'Crime',quoted:true}];
+  p.information={program:{choiceMode:'POLICY_ELECTIONS',removableQuoteIds:['extra'],marketing:[]}};
+  Object.assign(p.quotes[0],{lines:['Property'],carrierName:'A'});
+  p.optionalQuotes=[{id:'extra',carrierName:'B',lines:['Crime'],premium:250}];
+  const pdf=await PDFDocument.create(),page=pdf.addPage();
+  page.node.set(PDFName.of('HOAProgramChecks'),pdf.context.obj([[410,515,0]]));
+  page.node.set(PDFName.of('HOAProgramTotal'),pdf.context.obj(480));
+  h.files.set(p.pdfKey,await pdf.save());
+  const v=await action('preparePaperProposal',{...input,decision:{...decision,elections:[{optionId:'extra',choice:'SELECT'}]}},'rep',false) as any;
+  vi.setSystemTime(new Date('2026-12-02T16:00:00Z'));
+  const verify={...input,packetId:v.packetId,documentId:'d',documentVersion:'v1',name:'Jordan Ellis',title:'President',signedAt:'2026-12-02T15:30:00Z',evidence:'Reviewed complete packet',exactVersionReviewed:true,signatureReviewed:true,authorityReviewed:true,decisionsReviewed:true};
+  const returned={...verify,requestedQuoteIds:[],declinedQuoteIds:['extra']};
+  await expect(action('verifyPaperProposal',verify,'admin',true)).rejects.toThrow(/each marked policy/);
+  await expect(action('verifyPaperProposal',{...returned,signatureReviewed:false},'admin',true)).rejects.toThrow(/written signature/);
+  await action('verifyPaperProposal',returned,'admin',true);
+  const stored=h.rows.get('proposal:p').data;
+  const selected={...decision,elections:[{optionId:'extra',choice:'DECLINE'}]};
+  expect(stored.signatures[0]).toMatchObject({decision:selected,method:'PAPER_VERIFIED'});
+  expect(stored.snapshot.programDecline).toBeUndefined();
+  expect(h.rows.has('proposal:p:declined')).toBe(false);
+  const auth={...input,intent:'BINDING_AUTHORIZATION',decision:selected};
+  await expect(action('preparePaperProposal',auth,'rep',false)).resolves.toHaveProperty('packetId');
 });

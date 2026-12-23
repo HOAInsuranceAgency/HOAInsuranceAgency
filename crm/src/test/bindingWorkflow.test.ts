@@ -40,13 +40,19 @@ it('records the carrier request separately from confirmation and rejects a chang
   await bindingWorkflowOperation('recordCarrierConfirmation',{...input,version:1,evidence:'Binder 123',effectiveAt:'2027-01-01T05:01:00Z'},'rep');
   expect((await confirmedBindingChecks('a','q')).binding).toMatchObject({state:'CONFIRMED',requestEvidence:'Carrier request message 42',confirmationEvidence:'Binder 123'});
 });
-it('tracks only the authorized base and accepted addition when the addition binds first',async()=>{
+it.each([false,true])('tracks only the base and accepted addition when the addition binds first (single program %s)',async(single)=>{
   const p=h.rows.get('proposal:p').data;
+  if(single){
+    p.snapshot.singleProgram=true;
+    p.snapshot.declinableQuoteIds=['optional','declined'];
+    p.information={program:{choiceMode:'POLICY_ELECTIONS',removableQuoteIds:['optional','declined'],marketing:[]}};
+  }
   p.optionalQuotes=[{id:'optional'},{id:'declined'}];
   p.materialTerms.declined='terms';
   p.snapshot.options.push({id:'second',quoteId:'declined',quoted:true});
   const selections={packageId:'package',elections:[{optionId:'opt',choice:'SELECT'},{optionId:'second',choice:'DECLINE'}],questions:''};
   p.signatures=p.signatures.map((s:any)=>({...s,decision:selections}));
+  await expect(verifiedBindingProposal('a','declined','p')).rejects.toThrow('did not select');
   h.quote.mockResolvedValue({data:{id:'optional',accountId:'a',status:'QUOTED'}});
   const input={accountId:'a',quoteId:'optional',proposalId:'p',version:0,requirementsReviewed:true,evidence:'Request'};
   await bindingWorkflowOperation('recordBindingRequest',input,'rep');

@@ -1,4 +1,4 @@
-import {declineProgram, decisionLines, requireBindRequests, DECLINED_MESSAGE} from '../../../../shared/proposalProgram';
+import {declineProgram, policyDecision, decisionLines, requireBindRequests, DECLINED_MESSAGE} from '../../../../shared/proposalProgram';
 import { isDeepStrictEqual } from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
 import {paperAcknowledgments,assertSeparatePaperReturn,type PublishedProposal,type PaperProposalPacket} from '../../../../shared/proposalClient';
@@ -19,7 +19,7 @@ export async function paperProposalOperation(operation:string,input:Record<strin
  const proposal=await get<PublishedProposal>(proposalKey(proposalId));
  if(!proposal||proposal.data.snapshot.accountId!==accountId)throw new Error('Choose a proposal on this account.');
  const p=proposal.data;
- if(operation==='paperProposalContext')return {decisionLines:decisionLines(p),singleProgram:p.snapshot.singleProgram,proposalId,reference:p.snapshot.reference,version:p.snapshot.version,packageId:p.optionId,alternatives:p.alternatives,options:p.snapshot.options,signers:p.snapshot.signers,canVerify:admin,acknowledgments:paperAcknowledgments(p.signatures),
+ if(operation==='paperProposalContext')return {policyElections:p.information?.program?.choiceMode==='POLICY_ELECTIONS',decisionLines:decisionLines(p),singleProgram:p.snapshot.singleProgram,proposalId,reference:p.snapshot.reference,version:p.snapshot.version,packageId:p.optionId,alternatives:p.alternatives,options:p.snapshot.options,signers:p.snapshot.signers,canVerify:admin,acknowledgments:paperAcknowledgments(p.signatures),
  packets:(await accountRows<PaperProposalPacket>(accountId,'PAPER_PROPOSAL_PACKET')).filter(r=>r.data.proposalId===proposalId).map(({data:{pdfKey,...packet}})=>packet)};
  const current=await currentProposal(proposal),now=new Date().toISOString();
  const pointer=await get<{proposalId:string}>(`proposal-current:${accountId}:${p.optionId}`);
@@ -54,7 +54,9 @@ export async function paperProposalOperation(operation:string,input:Record<strin
     (declining?input.declineReviewed!==true:input.signatureReviewed!==true))
    throw new Error(declining?'Verify the packet, marked decline, name, date and authority directly with the designated signer.':'Verify the exact version, written signature, authority and recorded coverage decisions.');
  if(declining&&input.requestedQuoteIds!==undefined)throw new Error('Resolve conflicting responses before recording a decline.');
- const decision=packet.data.blankDecisions?parseProposalDecision(input.decision,p.snapshot):packet.data.decision;
+ const decision=packet.data.intent==='ACKNOWLEDGMENT' && p.information?.program?.choiceMode==='POLICY_ELECTIONS'
+   ? policyDecision(p,input.requestedQuoteIds,input.declinedQuoteIds)
+   : packet.data.blankDecisions?parseProposalDecision(input.decision,p.snapshot):packet.data.decision;
  const name=clean(input.name,'the signer’s printed name',160),title=clean(input.title,'the signer’s title',160),verificationEvidence=clean(input.evidence,'how signer identity, authority and the returned document were verified');
  if(normalizedSignatureName(name)!==normalizedSignatureName(signer.name))throw new Error('The printed name must match the designated signer. Resolve authority changes before signing.');
  const signedAt=clean(input.signedAt,declining?'the decline date, time and timezone':'the signed date, time and timezone',40);

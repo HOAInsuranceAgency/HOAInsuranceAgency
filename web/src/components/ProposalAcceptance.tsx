@@ -53,6 +53,7 @@ import { formatUsdCents } from "../../../shared/money";
 
 import { proposalClientRequest } from "../lib/proposalClient";
 
+import { ProposalPortal, Icon } from "./ProposalPortal";
 import "./ProposalAcceptance.css";
 
 
@@ -100,6 +101,7 @@ export function ProposalAcceptance({
     [error, setError] = useState(""),
 
     [notice, setNotice] = useState(""),
+    [announcement, setAnnouncement] = useState(""),
 
     [withdrawn, setWithdrawn] = useState(false),
 
@@ -151,9 +153,10 @@ export function ProposalAcceptance({
 
     setView(next);
 
-    if (next.proposal) {
+    if (next.verified && next.proposal) {
 
       const p = next.proposal;
+      setBindRequests([]);
 
       setName((value) => value || p.signerName);
 
@@ -241,6 +244,7 @@ export function ProposalAcceptance({
     setError("");
 
     setNotice("");
+    setAnnouncement("");
 
     try {
 
@@ -274,10 +278,8 @@ export function ProposalAcceptance({
 
       await request({ action: "requestCode", token });
 
+      if (sent) setNotice("A new code was sent to your designated email.");
       setSent(true);
-
-      setNotice("A verification code was sent to your designated email.");
-
     });
 
   }
@@ -358,7 +360,7 @@ export function ProposalAcceptance({
       const receipt = await request({
 
         action: "sign",
-        ...(p?.program?.choiceMode&&intent==='ACKNOWLEDGMENT'?{requestedQuoteIds:bindRequests}:{}),
+        ...(p?.program?.choiceMode&&intent==='ACKNOWLEDGMENT'?{requestedQuoteIds:bindRequests,...(policyElections?{declinedQuoteIds:declinedIds}:{})}:{}),
 
         token,
 
@@ -397,7 +399,7 @@ export function ProposalAcceptance({
 
       setNeedsStatusRefresh(false);
 
-      setNotice(
+      setAnnouncement(
 
         intent === "ACKNOWLEDGMENT"
 
@@ -417,7 +419,7 @@ export function ProposalAcceptance({
 
   }
 
-  const p = view?.proposal,
+  const p = view?.verified ? view.proposal : undefined,
 
     ack = p?.signatures.find((s) => s.intent === "ACKNOWLEDGMENT"),
 
@@ -449,14 +451,33 @@ export function ProposalAcceptance({
       if(!latest.proposal?.applicationForms?.some(f=>f.quoteId===nextForm.quoteId&&f.recordId))
         throw new Error('Refresh signing status to check whether the application was saved.');
       setNeedsStatusRefresh(false);
-      setNotice('Your carrier application is signed and saved separately.');
+      setAnnouncement('Your carrier application is signed and saved separately.');
     });
   }
 
   const selectedQuotes=p&&decision?selectedProposalQuotes(p,decision):[];
   const chosenQuotes=p?.program?programOrder(selectedQuotes):selectedQuotes;
-  const lineDecisions=p?.program?.choiceMode==='BIND_OR_DECLINE';
-  const missingMarks=lineDecisions&&!ack?p!.program!.removableQuoteIds.filter(id=>!bindRequests.includes(id)):[];
+  const policyElections = p?.program?.choiceMode === 'POLICY_ELECTIONS';
+  const lineDecisions = policyElections || p?.program?.choiceMode === 'BIND_OR_DECLINE';
+  const declinedIds = policyElections && decision ? decision.elections
+    .filter(e => e.choice === 'DECLINE')
+    .map(e => p?.options.find(o => o.id === e.optionId)?.quoteId ?? e.optionId) : [];
+  const excludedQuotes = p?.optionalQuotes.filter(q => declinedIds.includes(q.id)) ?? [];
+
+  function choosePolicy(id: string, include: boolean) {
+    if (ack || !decision || !p?.program?.removableQuoteIds.includes(id)) return;
+    setBindRequests(ids => include ? [...ids.filter(v => v !== id), id] : ids.filter(v => v !== id));
+    const option = p.options.find(o => (o.quoteId ?? o.id) === id);
+    if (!policyElections || !option) return;
+    setDecision({...decision, elections: decision.elections.map(e => e.optionId === option.id
+      ? {...e, choice: include ? 'SELECT' : 'DECLINE'} : e)});
+    // The signature must cover the prices and decisions that were visible when it was adopted.
+    setSignature(null);
+    setAdoptSignature(false);
+    setSignatureReset(value => value + 1);
+  }
+  const markedIds = lineDecisions && !ack ? p.program?.removableQuoteIds ?? [] : [];
+  const missingMarks = markedIds.filter(id => !bindRequests.includes(id) && !declinedIds.includes(id));
 
   const selectedBase = p?.alternatives?.length ? p.quotes.filter(q=>p.alternatives?.find(a=>a.id===decision?.packageId)?.quoteIds.includes(q.id)) : p?.quotes??[];
 
@@ -507,73 +528,41 @@ export function ProposalAcceptance({
 
     ).length ?? 0;
 
+  const firstMissing = chosenQuotes.find(quote => missingMarks.includes(quote.id));
+  const policyTarget = firstMissing
+    ? "#policy-response-" + markedIds.indexOf(firstMissing.id)
+    : "#program-premium";
   const requirements = [
-    ...(lineDecisions&&!ack&&p!.program!.removableQuoteIds.length?[{label:'Review each marked premium line',done:missingMarks.length===0,href:'#program-premium'}]:[]),
-
-    ...((p?.alternatives?.length??0)>1 ? [{label:'Select one coverage option',done:!!decision?.packageId,href:'#client-proposal-document'}] : []),
-
-
-
-    {
-
-      label: "Enter your full name and title / role",
-
-      done: signerMatches && !!name.trim() && !!title.trim(),
-
-      href: "#client-signer",
-
-    },
-
-    {
-
-      label: "Confirm authority to act for the association",
-
-      done: authority,
-
-      href: "#client-signer",
-
-    },
-
-    {
-
-      label: "Consent to electronic records and signatures",
-
-      done: consent,
-
-      href: "#client-consent-agree",
-
-    },
-
-    {
-
-      label: "Type or draw a valid signature",
-
-      done: signatureReady,
-
-      href: "#client-signature",
-
-    },
-
-    {
-
-      label: "Adopt your signature for this step",
-
-      done: adoptSignature && signatureReady,
-
-      href: "#client-signature",
-
-    },
-
+    ...(markedIds.length ? [{
+      label: 'Respond to marked policies', done: !missingMarks.length, href: policyTarget
+    }] : []),
+    ...((p?.alternatives?.length ?? 0) > 1 ? [{
+      label: 'Select one coverage option', done: !!decision?.packageId, href: '#client-proposal-document'
+    }] : []),
+    {label: "Enter your name and role", done: signerMatches && !!name.trim() && !!title.trim(), href: signerMatches ? "#client-title" : "#client-name"},
+    {label: "Confirm your authority", done: authority, href: "#client-authority"},
+    {label: "Consent to e-signing", done: consent, href: "#client-consent-check"},
+    {label: "Type or draw your signature", done: signatureReady, href: "#client-signature"},
+    {label: "Adopt your signature", done: adoptSignature && signatureReady, href: signatureReady ? "#client-adopt" : "#client-signature"},
   ];
 
   const incomplete = requirements.filter((r) => !r.done);
 
+  const nextAction = missingMarks.length
+    ? {label: "Review marked policies", href: policyTarget}
+    : !decision?.packageId
+      ? {label: "Review coverage options", href: "#client-proposal-document"}
+      : !incomplete.length
+        ? {label: "Review before signing", href: "#client-submit"}
+        : {label: ack ? "Go to authorization" : "Go to acknowledgment", href: "#client-intent"};
   const signatureBlocked = busy || removals.length>0 || needsStatusRefresh || (!!ack && pending);
   useEffect(() => {
     if (!focusNext.current || !ack || busy || needsStatusRefresh) return;
     focusNext.current = false;
     signingHeading.current?.focus({ preventScroll: true });
-    signingHeading.current?.scrollIntoView?.({ block: "start" });
+    // Include the new step and the link back to the acknowledged terms in the viewport.
+    const start = signingHeading.current?.closest(".hoa-proposal-client")?.querySelector(".portal-progress");
+    (start ?? signingHeading.current)?.scrollIntoView?.({ block: "start" });
   }, [ack, authorization, busy, needsStatusRefresh,nextForm?.quoteId]);
 
   const authorizing = !!ack && !authorization && !pending;
@@ -602,7 +591,7 @@ export function ProposalAcceptance({
     </small>}
     <button className="secondary" disabled={busy}
       onClick={() => void download(record.id)}>
-      {record.intent === "ACKNOWLEDGMENT" ? "Download signed acknowledgment" : "Download signed authorization"}
+      <Icon name="download" size={16}/> {record.intent === "ACKNOWLEDGMENT" ? "Download signed acknowledgment" : "Download signed authorization"}
     </button>
       </div>
     ))}
@@ -611,7 +600,7 @@ export function ProposalAcceptance({
       <small>{form.signedAt&&new Date(form.signedAt).toLocaleString()}</small>
       {delivery[form.recordId]&&<small>{delivery[form.recordId]==='preview'?'Local email preview · Separate PDF attached · No email sent':
         delivery[form.recordId]==='accepted'?'Signed PDF sent to '+view.maskedEmail:'Email delivery unconfirmed. Download your signed PDF here.'}</small>}
-      <button className="secondary" disabled={busy} onClick={()=>void download(form.recordId,form.quoteId)}>Download signed carrier application</button>
+      <button className="secondary" disabled={busy} onClick={()=>void download(form.recordId,form.quoteId)}><Icon name="download" size={16}/> Download signed carrier application</button>
     </div>)}
   </>);
   const consentTerms = p && decision && view && (<>
@@ -700,50 +689,30 @@ export function ProposalAcceptance({
     )}
   </>);
 
-  if (!token)
-    return (
+  if (!token) return (
+    <ProposalPortal>
+      <section className="proposal-verify">
+        <Icon name="lock" size={30}/>
+        <h2>Open your private proposal link</h2>
+        <p>Contact your representative if you need a new link or a paper copy.</p>
+      </section>
+    </ProposalPortal>
+  );
 
-      <div className="hoa-proposal-client">
-
-        <h1>Open your private proposal link</h1>
-
-        <p>
-
-          Contact your representative if you need a new link or a paper copy.
-
-        </p>
-
-      </div>
-
-    );
+  const step = !view?.verified ? 1 : !ack ? 2 : !authorization ? 3 : nextForm ? 4 : hasCarrierStep ? 5 : 4;
+  const closed = withdrawn || p?.program?.declined || p?.program?.requestedRemovals;
+  const term = chosenQuotes[0];
+  // Only show a single term when every included policy has the same dates.
+  const commonTerm = p?.program && term?.effectiveDate && term.expirationDate &&
+    chosenQuotes.every(q => q.effectiveDate === term.effectiveDate && q.expirationDate === term.expirationDate)
+      ? displayDate(term.effectiveDate) + " – " + displayDate(term.expirationDate) : undefined;
 
   return (
-
-    <div className="hoa-proposal-client">
-
-      <header>
-
-        <span className="proposal-eyebrow">
-
-          HOA INSURANCE AGENCY · CLIENT REVIEW
-
-        </span>
-
-        <h1>{p?.accountName ?? "Your insurance proposal"}</h1>
-
-        <p>
-
-          {view?.reference ?? "Secure proposal review"}
-
-          {p ? ` · Version ${p.version}` : ""}
-
-        </p>
-
-      </header>
-
+    <ProposalPortal association={p?.accountName} reference={view?.reference}
+      version={p?.version} term={commonTerm} step={closed ? undefined : step} carrierStep={hasCarrierStep}>
       {withdrawn ? (
 
-        <section>
+          <section className="proposal-verify">
 
           <h2>Paper delivery requested</h2>
 
@@ -765,80 +734,17 @@ export function ProposalAcceptance({
 
         <>
 
-          {!p?.program?.declined&&!p?.program?.requestedRemovals&&<nav className={hasCarrierStep?"proposal-progress has-carrier-step":"proposal-progress"} aria-label="Proposal progress">
-
-            <span
-
-              aria-current={!view?.verified ? "step" : undefined}
-
-              className={!view?.verified ? "current" : "complete"}
-
-            >
-
-              1 · Verify email
-
-            </span>
-
-            <span
-
-              aria-current={view?.verified && !ack ? "step" : undefined}
-
-              className={
-
-                view?.verified && !ack ? "current" : ack ? "complete" : ""
-
-              }
-
-            >
-
-              2 · Review &amp; acknowledge
-
-            </span>
-
-            <span
-
-              aria-current={ack && !authorization ? "step" : undefined}
-
-              className={authorization ? "complete" : ack ? "current" : ""}
-
-            >
-
-              3 · Authorize request{authorization ? " · Recorded" : ""}
-
-            </span>
-            {hasCarrierStep&&<span aria-current={nextForm?'step':undefined} className={nextForm?'current':authorization?'complete':''}>4 · Carrier application</span>}
-            <span aria-current={authorization&&!nextForm ? "step" : undefined} className={authorization&&!nextForm ? "current" : ""}>{hasCarrierStep?'5':'4'} · Done</span>
-          </nav>}
-
           {!view?.verified ? (
 
             <section className="proposal-verify">
 
-              <h2>Verify your email</h2>
-
-              <p>
-
-                {view
-
-                  ? `We’ll send a one-time code to ${view.maskedEmail}.`
-
-                  : "Loading your private proposal…"}
-
-              </p>
-
-              <p className="proposal-muted">
-
-                Email verification does not sign a document or authorize
-
-                binding.
-
-              </p>
-
-              <button disabled={busy || !view} onClick={() => void send()}>
-
-                {sent ? "Send another code" : "Send verification code"}
-
-              </button>
+              <span className="portal-symbol"><Icon name="mail" size={25}/></span>
+              <h2>{sent ? "Check your email" : "Verify your email"}</h2>
+              {view ? <p>{sent ? 'Enter the six-digit code sent to ' : 'We’ll send a one-time code to '}<strong>{view.maskedEmail}</strong>.</p>
+                : !error && <p role="status">Loading your private proposal…</p>}
+              {!sent && view && <button disabled={busy} onClick={() => void send()}>
+                Send verification code
+              </button>}
 
               {sent && (
 
@@ -860,6 +766,7 @@ export function ProposalAcceptance({
 
                     <input
 
+                      autoFocus
                       inputMode="numeric"
 
                       autoComplete="one-time-code"
@@ -884,10 +791,10 @@ export function ProposalAcceptance({
 
                   </button>
 
+                  <button className="secondary" type="button" disabled={busy} onClick={() => void send()}>Send another code</button>
                 </form>
-
               )}
-
+              <p className="proposal-muted">Verification gives you access to review the proposal. Signing and authorization come later.</p>
             </section>
 
           ) : (
@@ -897,24 +804,24 @@ export function ProposalAcceptance({
             decision && (
 
               p.program?.declined ? (
-                <main className="program-hold" role="status">
+                <div className="program-hold" role="status">
                   <span className="proposal-eyebrow">SIGNING CLOSED</span>
                   <h2>This proposal was declined</h2>
                   <p>The entire proposal is closed for all signers. No binding request will be made on this version.</p>
                   <ProgramContact contact={p.program.contact}/>
                   {signedCopies}
-                </main>
+                </div>
               ) : p.program?.requestedRemovals ? (
-                <main className="program-hold" role="status">
+                <div className="program-hold" role="status">
                   <span className="proposal-eyebrow">REQUEST RECEIVED</span>
                   <h2>Signing is paused for this proposal</h2>
                   <p>Removal requested for {p.program.requestedRemovals.join(', ')}. No coverage or price has changed.</p>
                   <p>Everyone must wait for a revised proposal and new signing links from {p.program.contact.name}.</p>
                   <ProgramContact contact={p.program.contact}/>
                   {signedCopies}
-                </main>
+                </div>
               ) : authorization&&nextForm ? (
-                <main className="carrier-sign-step">
+                <div className="carrier-sign-step">
                   <div className="carrier-sign-header">
                     <span className="proposal-eyebrow">Step 4 of 5 · Authorization recorded</span>
                     <h2 tabIndex={-1} ref={signingHeading}>{applicationName(nextForm.quoteId)}</h2>
@@ -925,11 +832,11 @@ export function ProposalAcceptance({
                     recovery={needsStatusRefresh&&!busy&&refresh} onDownload={()=>void download(undefined,nextForm.quoteId)}
                     onSign={s=>void signForm(s)}/>
                   <details className="carrier-sign-prior"><summary>Previously signed documents</summary>{signedCopies}</details>
-                </main>
+                </div>
               ) : authorization ? (
-                <main className="proposal-completion">
+                <div className="proposal-completion">
                   <div className="proposal-milestone">
-                    <div className="proposal-seal" aria-hidden="true">✓</div>
+                    <div className="proposal-seal"><Icon name="check" size={30}/></div>
                     <div>
                       <span>{paperForms.length ? "Separate paper form required" : electronicForms.length?"Step 5 of 5 · Signing complete":"Step 4 of 4 · Signing complete" }</span>
                       <h2 tabIndex={-1} ref={signingHeading}>{paperForms.length ? "Proposal signed. Check your carrier forms." : electronicForms.length?"Your documents are signed":"Both signatures recorded"}</h2>
@@ -939,9 +846,24 @@ export function ProposalAcceptance({
                       <span>{p.program?'Total program cost':'Selected policy cost'}</span><strong>{formatUsdCents(total)}</strong>
                     </div>
                   </div>
-                  <div className="proposal-receipt">
+                  <section className="proposal-followup">
                     <div>
-                      <section>
+                      <h3>What happens next</h3>
+                      <p><strong>{p.authorizedToRequestBinding
+                        ? "All required authorizations received."
+                        : p.choicesDiffer
+                          ? "Coverage selections differ. Please contact your representative before proceeding."
+                          : "Your authorization is recorded. Other signer decisions or review items remain."}</strong>{" "}
+                        {p.authorizedToRequestBinding
+                          ? "Your representative will coordinate the request. Coverage requires carrier confirmation."
+                          : "Coverage requires carrier confirmation. Your representative will coordinate the request once " +
+                            (p.program ? "all required signatures are in." : "all required signatures and decisions agree.")}</p>
+                      <p className="proposal-muted">Separate broker-fee disclosures, if required, remain separate documents.</p>
+                    </div>
+                    {refresh}
+                  </section>
+                  <div className="proposal-receipt">
+                    <section>
                         {!!paperForms.length && <div className="carrier-return">
                           <h2>Carrier application required</h2>
                           <p>Sign each carrier form separately and return it securely to your representative before binding. If you already returned it, keep a copy for your records.</p>
@@ -952,43 +874,36 @@ export function ProposalAcceptance({
                         </div>}
                         <h2>Your signed documents</h2>
                         {signedCopies}
-                        <button className="secondary" disabled={busy} onClick={() => void download()}>Download proposal PDF</button>
+                        <button className="secondary" disabled={busy} onClick={() => void download()}><Icon name="download" size={16}/> {declinedIds.length ? "Download original proposal PDF" : "Download proposal PDF"}</button>
                         {consentTerms}
                       </section>
-                      <section>
-                        <h2>What happens next</h2>
-                        <p><strong>{p.authorizedToRequestBinding
-                          ? "All required authorizations received."
-                          : p.choicesDiffer
-                            ? "Coverage selections differ. Please contact your representative before proceeding."
-                            : "Your authorization is recorded. Other signer decisions or review items remain."}</strong></p>
-                        <p>Coverage requires carrier confirmation. Your representative will coordinate the request once {p.program?'all required signatures are in.':'all required signatures and decisions agree.'}</p>
-                        <p className="proposal-muted">Separate broker-fee disclosures, if required, remain separate documents.</p>
-                        {refresh}
-                      </section>
-                    </div>
                     <section aria-label="Your review summary">
-                      <span className="proposal-eyebrow">{p.program?'Your program':'Your selection'}</span>
+                      {!p.program && <span className="proposal-eyebrow">YOUR SELECTION</span>}
                       <h2>{p.program?'Coverage summary':p.alternatives?.find(a=>a.id===decision.packageId)?.name ?? p.packageName}</h2>
                       {chosenQuotes.map(q=><div className="proposal-receipt-line" key={q.id}>
                         <div><strong>{q.lines.join(', ')}</strong><br/>{q.carrierName}</div>
                         <strong>{formatUsdCents(clientChargeTotals([q]).clientTotalCents)}</strong>
                       </div>)}
-                      <p>Requested effective time<br/><strong>{formatProposalEffectiveTime(p.requestedEffectiveAt,p.requestedTimezone)}</strong></p>
+                      {excludedQuotes.map(q=><div className="proposal-receipt-line" key={q.id}>
+                <div><strong>{coverageName(q)}</strong><br/>{q.carrierName}</div>
+                <strong>Declined · Excluded from total</strong>
+              </div>)}
+              <p>Requested effective time<br/><strong>{formatProposalEffectiveTime(p.requestedEffectiveAt,p.requestedTimezone)}</strong></p>
                       {decisionList}
+                      {p.program && <ProgramContact contact={p.program.contact}/>}
                     </section>
                   </div>
-                </main>
+                </div>
               ) : <div className="proposal-review-layout">
-                <main>
+                <div className="proposal-review-content">
 
                   <ReviewContainer className={authorizing ? "proposal-recorded-choices" : undefined}>
                     {authorizing && <summary>{p.program?'Review your acknowledged program':'Review signed choices & original proposal'}</summary>}
                     {p.program ? <>
-                      <ProgramReview proposal={p} removals={removals}
-                      requested={ack?p.program.removableQuoteIds:bindRequests} acknowledged={!!ack}
-                      onBind={id=>{setRemovals([]);setBindRequests(ids=>ids.includes(id)?ids:[...ids,id]);}} busy={busy||needsStatusRefresh}
-                      download={()=>void download()} onToggle={id=>setRemovals(ids=>ids.includes(id)?ids.filter(v=>v!==id):lineDecisions?[id]:[...ids,id])}
+                      <ProgramReview proposal={p} total={total} removals={removals} declined={declinedIds}
+                      requested={ack?p.program.removableQuoteIds.filter(id=>!declinedIds.includes(id)):bindRequests} acknowledged={!!ack}
+                      onBind={id=>choosePolicy(id,true)} busy={busy||needsStatusRefresh}
+                      download={()=>void download()} onToggle={id=>policyElections?choosePolicy(id,false):setRemovals(ids=>ids.includes(id)?ids.filter(v=>v!==id):lineDecisions?[id]:[...ids,id])}
                       onSubmit={()=>void run(async()=>{
                         setNeedsStatusRefresh(true);
                         apply(await request(lineDecisions?
@@ -1364,13 +1279,13 @@ export function ProposalAcceptance({
                     </>}
                   </ReviewContainer>
 
-              <section id="client-signing" hidden={removals.length>0}>
+              <section id="client-signing" hidden={removals.length>0} aria-labelledby="client-intent">
 
                     {authorizing ? (
                       <div className="proposal-milestone">
                         <div>
                           <span>{hasCarrierStep?"Step 3 of 5 · Authorization":"Step 3 of 4 · Final signature"}</span>
-                          <h2 tabIndex={-1} ref={signingHeading}>Separate binding authorization</h2>
+                          <h2 id="client-intent" tabIndex={-1} ref={signingHeading}>Separate binding authorization</h2>
                           <p>{hasCarrierStep?"After authorization, you’ll review and sign the carrier application separately.":"Acknowledgment signed · One signature left"}</p>
                         </div>
                         <div className="proposal-milestone-total">
@@ -1378,20 +1293,22 @@ export function ProposalAcceptance({
                           <small>{formatProposalEffectiveTime(p.requestedEffectiveAt,p.requestedTimezone)}</small>
                         </div>
                       </div>
-                    ) : <h2 tabIndex={-1} ref={signingHeading}>
-                      {ack && pending ? "Your representative needs to follow up" : "Proposal acknowledgment"}
-                    </h2>}
+                    ) : <div className="client-intent-heading">
+                      <span className="portal-symbol"><Icon name="pen" size={22}/></span>
+                      <div>
+                        <h2 id="client-intent" tabIndex={-1} ref={signingHeading}>
+                          {ack && pending ? "Your representative needs to follow up" : "Proposal acknowledgment"}
+                        </h2>
+                        {!ack && <p>
+                          {!p.program && decision.elections.length > 0 && "Your signature includes the declines and no-change selections shown above. "}
+                          {pending ? "Your representative will follow up before you can authorize a binding request." : "Acknowledge your review here. You’ll sign separately to authorize a binding request."}
+                        </p>}
+                      </div>
+                    </div>}
                     {signedCopies}
-                    {authorizing && p.program && <p className="proposal-muted">Need a change? Review your acknowledged program above before authorizing.</p>}
                     {authorizing && <p className="proposal-next-step">
-                      <strong>Sign again to authorize the request</strong>
-                      Check the cost and effective time, then sign below. Coverage still requires carrier confirmation.
+                      Check the cost and effective time, then sign again to authorize the request. Coverage still requires carrier confirmation.
                     </p>}
-                {!ack && <p className="proposal-next-step">
-                  <strong>{p.program?'Review your program':'Review your choices'}{decision.packageId ? ' · ' + formatUsdCents(total) : ''}</strong>
-                  {!p.program && decision.elections.length > 0 && "Your signature includes the declines and no-change selections shown above. "}
-                  {pending ? "Your representative will follow up before you can authorize a binding request." : "You’ll sign separately to authorize a binding request."}
-                </p>}
                 <div className="proposal-wording">
                   {(ack && !pending ? p.wording.bindingAuthorization : p.wording.acknowledgment)
                     .split(/\n\s*\n/).map((para, index) => <p key={index}>{para}</p>)}
@@ -1415,23 +1332,22 @@ export function ProposalAcceptance({
 
                     {!authorization && !(ack && pending) && (
 
-                      <fieldset disabled={signatureBlocked}>
-
-                        <legend className="proposal-required-note">
-
-                          Required to sign{" "}
-
-                          {ack
-
-                            ? "the separate binding authorization"
-
-                            : "your acknowledgment"}
-
-                        </legend>
+                      <fieldset disabled={signatureBlocked} className={authorizing ? "binding-authorization" : undefined}>
+                        {authorizing ? (
+                          <legend className="binding-heading">
+                            <span>
+                              <strong><Icon name="shield" size={20} />Binding authorization</strong>
+                              <small>Separate signature required</small>
+                            </span>
+                          </legend>
+                        ) : (
+                          <legend className="proposal-required-note">Required to sign your acknowledgment</legend>
+                        )}
 
                         <div className="proposal-signing-grid">
 
-                          <div>
+                    <div>
+                      <h3>Your details</h3>
 
                             <div
 
@@ -1447,7 +1363,8 @@ export function ProposalAcceptance({
 
                                 <input
 
-                                  autoComplete="name"
+                            id="client-name"
+                            autoComplete="name"
 
                                   value={name}
 
@@ -1469,7 +1386,10 @@ export function ProposalAcceptance({
 
                                 <input
 
-                                  value={title}
+                            id="client-title"
+                            autoComplete="organization-title"
+                            placeholder="e.g. Board president"
+                            value={title}
 
                                   maxLength={160}
 
@@ -1485,7 +1405,8 @@ export function ProposalAcceptance({
 
                               <input
 
-                                type="checkbox"
+                          id="client-authority"
+                          type="checkbox"
 
                                 checked={authority}
 
@@ -1503,6 +1424,7 @@ export function ProposalAcceptance({
 
                       <label className="proposal-check" id="client-consent-agree">
                         <input
+                          id="client-consent-check"
                           type="checkbox"
                           checked={consent}
 
@@ -1516,7 +1438,10 @@ export function ProposalAcceptance({
 
                           </div>
 
-                          <div id="client-signature">
+                    <div>
+                      <h3 id="client-signature" tabIndex={-1}>
+                        {authorizing ? "Signature to request binding" : "Your signature"}
+                      </h3>
 
                             <ProposalSignatureInput
 
@@ -1534,11 +1459,15 @@ export function ProposalAcceptance({
 
                             />
 
-                            <label className="proposal-check">
+                      {signature && !signatureReady && <p role="status" className="signature-feedback">
+                        {signature.kind === "TYPED" ? "Type your name exactly as it appears in Your full name." : "Please draw a complete signature or switch to typing."}
+                      </p>}
+                      <label className="proposal-check">
 
                               <input
 
-                                type="checkbox"
+                          id="client-adopt"
+                          type="checkbox"
 
                                 checked={adoptSignature}
 
@@ -1571,6 +1500,7 @@ export function ProposalAcceptance({
                         <div className="proposal-sign-action">
 
                           <p id="client-signing-requirements" role="status">
+                      {p.program && <strong>Program total · {formatUsdCents(total)}{excludedQuotes.length > 0 && ' · Declined: ' + excludedQuotes.map(coverageName).join(', ')}</strong>}
 
                             {incomplete.length
 
@@ -1582,7 +1512,8 @@ export function ProposalAcceptance({
 
                           <button
 
-                            aria-describedby="client-signing-requirements"
+                    id="client-submit"
+                    aria-describedby="client-signing-requirements"
 
                         disabled={incomplete.length > 0 || busy
 
@@ -1622,25 +1553,18 @@ export function ProposalAcceptance({
 
                   </section>
 
-                </main>
+                </div>
 
                 <aside aria-label="Your review summary">
 
-                  <section>
-
-                    <span className="proposal-eyebrow">
-
-                      {p.program?'TOTAL PROGRAM COST':'YOUR DECISION SUMMARY'}
-
-                    </span>
-
-                    <h2>{decision.packageId?formatUsdCents(total):'Choose an option'}</h2>
-
-                    <p>{p.program?'Includes all listed policies and fees':'Selected quoted policy cost'}</p>
-
-                    {p.program?<dl className="proposal-cost-breakdown">
-                      {chosenQuotes.map(quote=><div key={quote.id}><dt>{quote.lines.join(', ')}</dt><dd>{formatUsdCents(clientChargeTotals([quote]).clientTotalCents)}</dd></div>)}
-                    </dl>:<dl className="proposal-cost-breakdown">
+                  <section className="client-summary">
+                    <div className="client-cost" aria-live="polite" aria-atomic="true">
+                      <span className="proposal-eyebrow">{p.program?'TOTAL PROGRAM COST':'YOUR DECISION SUMMARY'}</span>
+                      <h2>{decision.packageId?formatUsdCents(total):'Choose an option'}</h2>
+                      {excludedQuotes.length ? <p>Excludes {excludedQuotes.map(coverageName).join(', ')} · {formatUsdCents(clientChargeTotals(excludedQuotes).clientTotalCents)} removed</p>
+              : <p>{p.program?'Includes all listed policies and fees':'Selected quoted policy cost'}</p>}
+                    </div>
+                    {!p.program && <dl className="proposal-cost-breakdown">
 
                       <div>
 
@@ -1677,71 +1601,42 @@ export function ProposalAcceptance({
                       </div>}
 
                     </dl>}
-                    {!!removals.length&&<p className="proposal-notice">{lineDecisions?'Review the decline before proceeding.':needsStatusRefresh?'Check your removal request before continuing.':'Submit your removal request or undo it before signing.'}</p>}
-                    {!authorization && !removals.length && (
-
+                    <dl className="client-facts">
+                      <div>
+                        <dt>Requested effective time</dt>
+                        <dd>{formatProposalEffectiveTime(p.requestedEffectiveAt,p.requestedTimezone)}</dd>
+                      </div>
+                      <div><dt>Required signers</dt><dd>{p.requiredSigners}</dd></div>
+                    </dl>
+                    {!removals.length && !needsStatusRefresh && !(ack && pending) && (
+                      <a className="client-continue" href={nextAction.href}>
+                        {nextAction.label}<Icon name="next"/>
+                      </a>
+                    )}
+                    {!!removals.length && <p className="proposal-notice">{lineDecisions?'Review the decline before proceeding.':needsStatusRefresh?'Check your removal request before continuing.':'Submit your removal request or undo it before signing.'}</p>}
+                    {!removals.length && (
                       <div className="proposal-checklist">
-
-                        <h3>
-
-                          {ack
-
-                            ? "Before authorization"
-
-                            : "Before acknowledgment"}
-
-                        </h3>
-
-                        <p className="proposal-muted">
-
-                          {needsStatusRefresh
-
-                            ? "Refresh signing status before continuing."
-
-                            : ack && pending
-
-                              ? "Representative follow-up required before authorization."
-
-                              : `${requirements.length - incomplete.length} of ${requirements.length} signing requirements complete`}
-
-                        </p>
-
-                    {!(ack && pending) && (<ul>
-
-                          {requirements.map((r) => (
-
-                            <li
-
-                              key={r.label}
-
-                              className={r.done ? "complete" : ""}
-
-                            >
-
-                              <span aria-hidden="true">
-
-                                {r.done ? "✓" : "○"}
-
-                              </span>
-
-                              <a href={r.href}>
-
-                                {r.label}
-
-                                <span className="proposal-sr-only">
-
-                                  {r.done ? " — complete" : " — required"}
-
-                                </span>
-
-                              </a>
-
-                            </li>
-
-                          ))}
-
-                        </ul>)}
-
+                        <div className="client-progress-title">
+                          <h3>Signing checklist</h3>
+                          {!needsStatusRefresh && !(ack && pending) && <span>{requirements.length - incomplete.length} of {requirements.length}</span>}
+                        </div>
+                        {needsStatusRefresh ? <p>Refresh signing status before continuing.</p>
+                        : ack && pending ? <p>Representative follow-up required before authorization.</p>
+                        : <>
+                          <progress aria-label="Signing requirements complete" value={requirements.length-incomplete.length} max={requirements.length}/>
+                          <ul>
+                            {requirements.map(r => (
+                              <li key={r.label} className={r.done ? "complete" : ""}>
+                                <a href={r.href}>
+                                  <span className="client-check">{r.done && <Icon name="check" size={13}/>}</span>
+                                  {r.label}
+                                  <span className="proposal-sr-only">{r.done ? " — complete" : " — required"}</span>
+                                  <Icon name="next" size={16}/>
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        </>}
                         {pending && (
 
                           <p className="proposal-required-note">
@@ -1770,48 +1665,9 @@ export function ProposalAcceptance({
 
                     {decisionList}
 
-                    <dl>
-
-                      <dt>Requested effective time</dt>
-
-                      <dd>
-
-                        {formatProposalEffectiveTime(p.requestedEffectiveAt,p.requestedTimezone)}
-
-                      </dd>
-
-                      <dt>Required signers</dt>
-
-                      <dd>{p.requiredSigners}</dd>
-
-                    </dl>
-
-                    <p className="proposal-notice">
-
-                      Signing does not establish coverage. Your representative
-
-                      must coordinate the request and obtain carrier
-
-                      confirmation.
-
+                    <p className="client-binding-note">
+                      <Icon name="info" size={18}/><span><strong>Signing does not establish coverage.</strong> Your representative must coordinate the request and obtain carrier confirmation.</span>
                     </p>
-
-                    {authorization && (
-
-                      <p>
-
-                        {p.authorizedToRequestBinding
-
-                          ? "All required authorizations received."
-
-                          : p.choicesDiffer
-                            ? "Coverage selections differ. Please contact your representative before proceeding."
-                            : "Your authorization is recorded. Other signer decisions or review items remain."}
-
-                      </p>
-
-                    )}
-
                     {!removals.length && needsStatusRefresh && (
 
                       <p className="proposal-notice">
@@ -1837,7 +1693,7 @@ export function ProposalAcceptance({
                     </p>
 
                   </section>
-
+                  {p.program && <ProgramContact contact={p.program.contact}/>}
                 </aside>
 
               </div>
@@ -1850,33 +1706,20 @@ export function ProposalAcceptance({
 
       )}
 
-      {notice && (
-
-        <p className="proposal-notice" role="status">
-
-          {notice}
-
-        </p>
-
-      )}
+      <span className="proposal-sr-only" role="status">{announcement}</span>
+      {notice && <p className="proposal-notice" role="status">{notice}</p>}
 
       {error && (
 
-        <p className="proposal-error" role="alert">
-
-          {error}
-
-          {!view && (
-
-            <button onClick={() => setRetry((v) => v + 1)}>Retry</button>
-
-          )}
-
-        </p>
+        <div className="proposal-error">
+          <span role="alert">{error}</span>
+          {!view ? <button onClick={() => setRetry(v => v + 1)}>Retry</button>
+            : <button className="secondary" type="button" onClick={() => setError("")}>Dismiss</button>}
+        </div>
 
       )}
 
-    </div>
+    </ProposalPortal>
 
   );
 
@@ -2006,7 +1849,7 @@ function QuoteComparison({
 
           <dd>
 
-            {quote.effectiveDate} to {quote.expirationDate}
+            {displayDate(quote.effectiveDate)} to {displayDate(quote.expirationDate)}
 
           </dd>
 
@@ -2016,7 +1859,7 @@ function QuoteComparison({
 
           <dt>Offer valid through</dt>
 
-          <dd>{quote.offerExpiresAt || "Confirm with your representative"}</dd>
+          <dd>{displayDate(quote.offerExpiresAt) || "Confirm with your representative"}</dd>
 
         </div>
 
@@ -2065,81 +1908,345 @@ function QuoteComparison({
 }
 
 type VerifiedProposal = NonNullable<ClientProposalView['proposal']>;
-function ProgramContact({contact}:{contact:NonNullable<VerifiedProposal['program']>['contact']}){
-  return <p className="program-contact">Questions? Contact {contact.name} · <a href={'mailto:'+contact.email}>{contact.email}</a> · <a href={'tel:'+contact.phone}>{contact.phone}</a></p>;
+function displayDate(value?: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      });
 }
-function ProgramReview({proposal:p,removals,busy,onToggle,onSubmit,download,requested,onBind,acknowledged}:{
-  requested:string[];onBind:(id:string)=>void;acknowledged:boolean;
-  proposal:VerifiedProposal; removals:string[]; busy:boolean; onToggle:(id:string)=>void; onSubmit:()=>void;download:()=>void;
-}){
-  const program=p.program!;
-  const quotes=programOrder([...p.quotes,...p.optionalQuotes]);
-  const choices=program.choiceMode==='BIND_OR_DECLINE';
-  const marked=program.removableQuoteIds.length>0;
-  return <section id="client-proposal-document" className="program-review">
-    <div className="proposal-section-heading">
-      <div><span className="proposal-eyebrow">PROGRAM OVERVIEW</span><h2>Your proposed coverage</h2></div>
-      <button className="secondary" type="button" disabled={busy} onClick={download}>Download proposal PDF</button>
+
+function ProgramContact({ contact }: { contact: NonNullable<VerifiedProposal["program"]>["contact"] }) {
+  return (
+    <div className="program-contact">
+      <span className="proposal-eyebrow">YOUR HOA REPRESENTATIVE</span>
+      <strong>{contact.name}</strong>
+      <a href={"mailto:" + contact.email}>
+        <Icon name="mail" size={16} />
+        {contact.email}
+      </a>
+      <a href={"tel:" + contact.phone}>
+        <Icon name="phone" size={16} />
+        {contact.phone}
+      </a>
     </div>
-    {p.recommendation&&<ul className="client-program-points">{programHighlights(p.recommendation.rationale).map((item,i)=><li key={i}>{item}</li>)}</ul>}
-    <h3 id="program-premium">Premium and binding</h3>
-    <p className="proposal-muted">{choices&&marked?'Choose one response on each marked line. Declining any line closes the entire proposal for all signers. Request to bind still requires a separate signed authorization.':'Open a coverage line for limits and conditions. All listed coverage is included.'}</p>
-    {quotes.map(q=>{
-      const removable=program.removableQuoteIds.includes(q.id);
-      const pending=removals.includes(q.id);
-      return <div className={'program-policy'+(pending?' is-requested':'')} key={q.id}>
-        <details>
-          <summary><span><strong>{coverageName(q)}</strong><small>{q.carrierName}</small></span>
-            <strong>{formatUsdCents(clientChargeTotals([q]).clientTotalCents)}</strong></summary>
-          <div className="proposal-option-body"><QuoteComparison quote={q} detailsOnly /></div>
+  );
+}
+
+function ProgramHighlights({ items, original }: { items: string[]; original: boolean }) {
+  const panel = (
+    <div className="program-highlights">
+      {!original && <h3>Program highlights</h3>}
+      <ul>
+        {items.map((item, i) => {
+          // Emphasize the standard labels without rewriting the rep's reviewed text.
+          const label = item.match(/^(?:Property blanket limit(?= of )|Property deductible:|General liability:|Also included:|Coverage includes(?= ))/)?.[0];
+          return (
+            <li key={i} className={item.startsWith("Total for the policy term:") ? "program-highlight-total" : undefined}>
+              {label ? <><strong>{label}</strong>{item.slice(label.length)}</> : item}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+  if (!original) return panel;
+  return (
+    <details className="program-reference">
+      <summary>
+        <Icon name="file" />
+        Original proposal highlights · Before declines
+        <Icon name="down" />
+      </summary>
+      {panel}
+    </details>
+  );
+}
+
+function ProgramReview({
+  proposal: p,
+  total,
+  removals,
+  declined,
+  busy,
+  onToggle,
+  onSubmit,
+  download,
+  requested,
+  onBind,
+  acknowledged,
+}: {
+  requested: string[];
+  onBind: (id: string) => void;
+  acknowledged: boolean;
+  proposal: VerifiedProposal;
+  total: number;
+  removals: string[];
+  declined: string[];
+  busy: boolean;
+  onToggle: (id: string) => void;
+  onSubmit: () => void;
+  download: () => void;
+}) {
+  const program = p.program!;
+  const quotes = programOrder([...p.quotes, ...p.optionalQuotes]);
+  const perPolicy = program.choiceMode === "POLICY_ELECTIONS";
+  const choices = perPolicy || program.choiceMode === "BIND_OR_DECLINE";
+  const marked = program.removableQuoteIds.length > 0;
+  const highlights = p.recommendation && programHighlights(p.recommendation.rationale);
+  return (
+    <section id="client-proposal-document" className="program-review" tabIndex={-1}>
+      <div className="program-heading">
+        <div>
+          <h2>Your proposed coverage</h2>
+          <p>Open a policy to review limits, deductibles and conditions.</p>
+        </div>
+        <button className="secondary" type="button" disabled={busy} onClick={download}>
+          <Icon name="download" size={17} />
+          {declined.length ? "Download original proposal PDF" : "Download proposal PDF"}
+        </button>
+      </div>
+      <div className="client-mobile-total" aria-live="polite" aria-atomic="true">
+        Total program cost <strong>{formatUsdCents(total)}</strong>
+      </div>
+      <div id="program-premium" tabIndex={-1}>
+        {choices && marked && !acknowledged && (
+          <div className="program-instructions">
+            <Icon name="info" size={20} />
+            <div>
+              <strong>Respond to each marked policy.</strong>{" "}
+              {perPolicy ? "Declining removes only that policy and its cost. You can change your responses until you sign."
+                : "Declining one closes the entire proposal for all signers."} Binding requires a separate signed authorization.
+            </div>
+          </div>
+        )}
+        {quotes.map((q) => {
+          const removable = program.removableQuoteIds.includes(q.id);
+          const pending = removals.includes(q.id);
+          const excluded = declined.includes(q.id);
+          const responded = requested.includes(q.id) && !pending;
+          const symbol = coverageGroups(q.lines).includes("property")
+            ? "building"
+            : q.lines.includes("D&O")
+              ? "people"
+              : "shield";
+          return (
+            <div
+              className="program-policy"
+              key={q.id}
+              id={
+                choices && removable
+                  ? "policy-response-" + program.removableQuoteIds.indexOf(q.id)
+                  : undefined
+              }
+              tabIndex={choices && removable ? -1 : undefined}
+            >
+              <details>
+                <summary>
+                  <span className="portal-symbol">
+                    <Icon name={symbol} size={22} />
+                  </span>
+                  <span className="policy-name">
+                    <strong>{coverageName(q)}</strong>
+                    <small>{q.carrierName}</small>
+                  </span>
+                  {excluded ? (
+                    <span className="program-excluded">Declined</span>
+                  ) : choices && removable && !responded ? (
+                    <span className="program-needed">{pending ? "Confirm decline" : "Response needed"}</span>
+                  ) : (
+                    <span className="program-included">
+                      <Icon name="check" size={15} />
+                      {choices && removable ? "Requested" : "Included"}
+                    </span>
+                  )}
+                  <strong className={excluded ? "policy-price excluded-price" : "policy-price"}>
+                    {formatUsdCents(clientChargeTotals([q]).clientTotalCents)}
+                  </strong>
+                  <Icon name="down" />
+                </summary>
+                <div className="proposal-option-body">
+                  <QuoteComparison quote={q} detailsOnly />
+                </div>
+              </details>
+              {choices && removable && (
+                <fieldset className="program-choices" disabled={busy || acknowledged || !!removals.length}>
+                  <legend>
+                    {coverageName(q)} · {q.carrierName}
+                  </legend>
+                  <label>
+                    <input
+                      type="radio"
+                      name={"decision-" + q.id}
+                      checked={responded}
+                      onChange={() => onBind(q.id)}
+                    />
+                    Request to bind
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name={"decision-" + q.id}
+                      checked={pending || excluded}
+                      onChange={() => onToggle(q.id)}
+                    />
+                    Decline
+                  </label>
+                </fieldset>
+              )}
+              {choices && pending && (
+                <div role="alert" className="program-confirm">
+                  <strong>Decline the entire proposal?</strong>
+                  <p>
+                    This stops signing for everyone. It does not remove just {coverageName(q)}. To change a
+                    single line, contact {program.contact.name} instead.
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => onToggle(q.id)}
+                    >
+                      Go back
+                    </button>
+                    <button type="button" disabled={busy} onClick={onSubmit}>
+                      Decline entire proposal
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!choices && removable && (
+                <button
+                  className="secondary"
+                  type="button"
+                  aria-pressed={pending}
+                  aria-label={
+                    (pending ? "Undo removal request for " : "Request removal of ") +
+                    q.lines.join(", ") +
+                    " with " +
+                    q.carrierName
+                  }
+                  disabled={busy}
+                  onClick={() => onToggle(q.id)}
+                >
+                  {pending ? "Undo request" : "Request removal"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {!choices && !!removals.length && (
+        <div className="program-confirm" role="status">
+          <strong>Request a revised proposal</strong>
+          <ul>
+            {quotes
+              .filter((q) => removals.includes(q.id))
+              .map((q) => (
+                <li key={q.id}>
+                  {q.lines.join(", ")} · {q.carrierName}
+                </li>
+              ))}
+          </ul>
+          <p>
+            Submitting pauses signing for everyone. Your representative will review the request and issue a
+            new proposal before anyone signs. This total stays unchanged.
+          </p>
+          <button type="button" onClick={onSubmit} disabled={busy}>
+            Submit removal request
+          </button>
+        </div>
+      )}
+      {!!highlights?.length && <ProgramHighlights items={highlights} original={declined.length > 0} />}
+      {choices ? (
+        <details className="program-reference">
+          <summary>
+            <Icon name="file" />
+            {declined.length ? "Original coverage details" : "Coverage details"}
+            <Icon name="down" />
+          </summary>
+          {declined.length > 0 && <p>As originally quoted. Your request excludes {quotes.filter(q=>declined.includes(q.id)).map(coverageName).join(', ')}.</p>}
+          {programSections(quotes).map((section) => (
+            <div className="program-terms" key={section.heading}>
+              <h3>{section.heading}</h3>
+              {section.tables.map((table, i) => (
+                <div key={i}>
+                  {table.heading && <h4>{table.heading}</h4>}
+                  <dl>
+                    {table.rows.map(([label, value], j) => (
+                      <div key={j}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ))}
+            </div>
+          ))}
+          <p>Contact your representative for any terms or prices that are missing.</p>
         </details>
-        {choices&&removable&&<fieldset className="program-choices" disabled={busy||acknowledged||!!removals.length}>
-          <legend>{coverageName(q)} · {q.carrierName}</legend>
-          <label><input type="radio" name={'decision-'+q.id} checked={requested.includes(q.id)&&!pending}
-            onChange={()=>onBind(q.id)}/>Request to bind</label>
-          <label><input type="radio" name={'decision-'+q.id} checked={pending}
-            onChange={()=>onToggle(q.id)}/>Decline</label>
-        </fieldset>}
-        {choices&&!removable&&<span className="program-included">Included</span>}
-        {choices&&pending&&<div role="alert" className="program-confirm">
-          <strong>Decline the entire proposal?</strong>
-          <p>This stops signing for everyone. It does not remove just {coverageName(q)}. To change a single line, contact {program.contact.name} instead.</p>
-          <div><button type="button" className="secondary" disabled={busy} onClick={()=>onToggle(q.id)}>Go back</button>
-          <button type="button" disabled={busy} onClick={onSubmit}>Decline entire proposal</button></div>
-        </div>}
-        {!choices&&removable&&<button className="secondary" type="button" aria-pressed={pending}
-          aria-label={(pending?'Undo removal request for ':'Request removal of ')+q.lines.join(', ')+' with '+q.carrierName}
-          disabled={busy} onClick={()=>onToggle(q.id)}>{pending?'Undo request':'Request removal'}</button>}
-      </div>;
-    })}
-    {!choices&&!!removals.length&&<div className="program-confirm" role="status">
-      <strong>Request a revised proposal</strong>
-      <ul>{quotes.filter(q=>removals.includes(q.id)).map(q=><li key={q.id}>{q.lines.join(', ')} · {q.carrierName}</li>)}</ul>
-      <p>Submitting pauses signing for everyone. Your representative will review the request and issue a new proposal before anyone signs. This total stays unchanged.</p>
-      <button type="button" onClick={onSubmit} disabled={busy}>Submit removal request</button>
-    </div>}
-    <ProgramContact contact={program.contact}/>
-    {choices?<details className="program-reference">
-      <summary>Coverage details</summary>
-      {programSections(quotes).map(section=><section key={section.heading}>
-        <h3>{section.heading}</h3>
-        {section.tables.map((table,i)=><div key={i}>
-          {table.heading&&<h4>{table.heading}</h4>}
-          <dl>{table.rows.map(([label,value],j)=><div key={j}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        </div>)}
-      </section>)}
-      <p>Contact your representative for any terms or prices that are missing.</p>
-    </details>:<details className="program-reference">
-      <summary>Coverage details</summary>
-      <dl>{programCoverage(quotes).map(([name,info])=><div key={name}><dt>{name}</dt><dd>{info}</dd></div>)}</dl>
-      <p>Contact your representative for any terms or prices that are missing.</p>
-    </details>}
-    {!!program.marketing.length&&<details className="program-reference">
-      <summary>Alternative Marketing · {program.marketing.length} other {program.marketing.length===1?'quote':'quotes'}</summary>
-      <p>For reference only. These quotes are outside your program and total.</p>
-      <dl>{program.marketing.map((m,i)=><div key={i}><dt>{m.carrier} · {m.price}</dt><dd>{m.coverage} · {m.highlights}</dd></div>)}</dl>
-    </details>}
-    {!!p.declines?.length&&<details className="program-reference"><summary>Carriers that declined to quote</summary>
-      {p.declines.map((d,i)=><p key={i}>{d.carrier} · {d.reason}</p>)}</details>}
-  </section>;
+      ) : (
+        <details className="program-reference">
+          <summary>
+            <Icon name="file" />
+            Coverage details
+            <Icon name="down" />
+          </summary>
+          <dl>
+            {programCoverage(quotes).map(([name, info]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{info}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>Contact your representative for any terms or prices that are missing.</p>
+        </details>
+      )}
+      {!!program.marketing.length && (
+        <details className="program-reference">
+          <summary>
+            <Icon name="building" />
+            Alternative Marketing · {program.marketing.length} other{" "}
+            {program.marketing.length === 1 ? "quote" : "quotes"}
+            <Icon name="down" />
+          </summary>
+          <p>For reference only. These quotes are outside your program and total.</p>
+          <dl>
+            {program.marketing.map((m, i) => (
+              <div key={i}>
+                <dt>
+                  {m.carrier} · {m.price}
+                </dt>
+                <dd>
+                  {m.coverage} · {m.highlights}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+      {!!p.declines?.length && (
+        <details className="program-reference">
+          <summary>
+            <Icon name="file" />
+            Carriers that declined to quote
+            <Icon name="down" />
+          </summary>
+          {p.declines.map((d, i) => (
+            <p key={i}>
+              {d.carrier} · {d.reason}
+            </p>
+          ))}
+        </details>
+      )}
+    </section>
+  );
 }

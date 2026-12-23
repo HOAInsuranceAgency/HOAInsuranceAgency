@@ -138,7 +138,7 @@ export default function ProposalPreparationFields({value,onChange,data,workspace
     </PreparationSection>
 
     {program?<PreparationSection workspace={workspace} open id="proposal-additions" title={<>Other carrier quotes <span className="muted">· {value.optionalQuoteIds.length} included</span></>}>
-      <p className="small muted">All included lines count toward the total. Only removable lines show Request to bind and Decline. One decline closes the entire proposal. Alternative Marketing is for reference only.</p>
+      <p className="small muted">All included lines count toward the total. Only removable lines show Request to bind and Decline. Declining removes only that policy and its cost. Alternative Marketing is for reference only.</p>
       {additions.map(({candidate:q,overlap})=>{
         const included=value.optionalQuoteIds.includes(q.id);
         const use=included?program.removableQuoteIds.includes(q.id)?'REMOVABLE':'REQUIRED':omitted.includes(q.id)||q.currentMarket===false?'EXCLUDE':'MARKET';

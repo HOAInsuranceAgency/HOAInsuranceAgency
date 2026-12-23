@@ -7,18 +7,33 @@ import { validCalendarDate } from './renewalPolicy';
 /** Agency-approved wording. These are separate documents and separate signature intents. */
 export const ACCEPTANCE_WORDING_VERSION = '2026-12-01';
 export const PROGRAM_WORDING_VERSION = '2026-12-22-program';
-export function acceptanceWording(input: { singleProgram?: boolean; association: string; reference: string; version: number; date: string; agency: string }) {
-  const proposal = `proposal ${input.reference}, version ${input.version}`;
-  return {
-    acknowledgment: `I am authorized to act for ${input.association} in reviewing this insurance proposal.
+export const POLICY_ELECTION_WORDING_VERSION = '2026-12-23-policy-elections';
 
-I have reviewed ${proposal}, dated ${input.date}, and ${input.singleProgram ? `the complete program and total shown below. I understand that changes require a revised proposal and fresh signatures. I am acknowledging this version as presented.` : `the decision summary shown below. The summary accurately records my package selection, optional coverage selections and declinations, and any questions or requested changes.
+/** Freeze the rep's selection rules alongside the exact wording used for both signatures. */
+export function proposalSigningRules(program?: {removableQuoteIds: string[]}) {
+  if (!program) return {wordingVersion: ACCEPTANCE_WORDING_VERSION};
+  return {
+    singleProgram: true,
+    declinableQuoteIds: [...program.removableQuoteIds].sort(),
+    wordingVersion: program.removableQuoteIds.length ? POLICY_ELECTION_WORDING_VERSION : PROGRAM_WORDING_VERSION,
+  };
+}
+export function proposalAcknowledgmentText(input:{association:string;singleProgram?:boolean;declinableQuoteIds?:string[]},description:string) {
+  return `I am authorized to act for ${input.association} in reviewing this insurance proposal.
+
+I have reviewed ${description}, and ${input.singleProgram && input.declinableQuoteIds?.length ? `the proposed program. My responses accurately identify the policies I am requesting and any I have declined. The total for my selections excludes declined policies. I understand that other changes require a revised proposal and fresh signatures.` : input.singleProgram ? `the complete program and total shown below. I understand that changes require a revised proposal and fresh signatures. I am acknowledging this version as presented.` : `the decision summary shown below. The summary accurately records my package selection, optional coverage selections and declinations, and any questions or requested changes.
 
 An unanswered coverage option remains undecided. A request for additional coverage does not mean that coverage has been quoted or secured.`}
 
 I understand that this proposal summarizes quoted terms. The applicable policies, endorsements, exclusions, and conditions determine coverage.
 
-My signature acknowledges this proposal and the decisions recorded here. It does not authorize a binding request or establish insurance coverage.`,
+My signature acknowledges this proposal and the decisions recorded here. It does not authorize a binding request or establish insurance coverage.`;
+}
+
+export function acceptanceWording(input: { singleProgram?: boolean; declinableQuoteIds?: string[]; association: string; reference: string; version: number; date: string; agency: string }) {
+  const proposal = `proposal ${input.reference}, version ${input.version}`;
+  return {
+    acknowledgment: proposalAcknowledgmentText(input, `${proposal}, dated ${input.date}`),
     electronicConsent: `I choose to review and sign the proposal acknowledgment and, if I separately authorize it, the binding request electronically. This consent applies to these documents and their signed copies for proposal ${input.reference}.
 
 I can access the documents displayed here and download or print PDF copies. I understand that entering my name and selecting a clearly labeled signing button expresses my intent to sign that document electronically. Verifying my email address alone does not sign a document.
@@ -47,6 +62,8 @@ export interface ProposalDecision { packageId: string; elections: { optionId: st
 export interface ProposalSigner { id: string; name: string; email: string; authorityBasis: string; required: boolean }
 export interface ProposalAcceptanceSnapshot {
   singleProgram?: boolean;
+  /** Absent on issued versions that required the full program. */
+  declinableQuoteIds?: string[];
   removalRequest?: RemovalRequest;
   programDecline?: ProgramDecline;
   id: string; reference: string; version: number; accountId: string; sourceFingerprint: string;
@@ -75,7 +92,7 @@ export function acceptanceExpiry(createdAt: string, offerDates: readonly string[
   if (end <= start) throw new Error('Obtain current carrier terms before requesting client acceptance.');
   return new Date(end).toISOString();
 }
-export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcceptanceSnapshot, 'packageIds' | 'options' | 'singleProgram' | 'removalRequest'>): ProposalDecision {
+export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcceptanceSnapshot, 'packageIds' | 'options' | 'singleProgram' | 'declinableQuoteIds' | 'removalRequest'>): ProposalDecision {
   if (!value || typeof value !== 'object') throw new Error('Review the proposal decisions.');
   const raw = value as Record<string, unknown>;
   if (typeof raw.packageId !== 'string' || !snapshot.packageIds.includes(raw.packageId)) throw new Error('Choose a proposal package.');
@@ -85,13 +102,18 @@ export function parseProposalDecision(value: unknown, snapshot: Pick<ProposalAcc
   const elections = raw.elections.map(value => {
     if (!value || typeof value !== 'object') throw new Error('Review each coverage decision.');
     const r = value as Record<string, unknown>, option = snapshot.options.find(o => o.id === r.optionId);
-    if (!option || seen.has(option.id) || !['SELECT','DECLINE','UNDECIDED','REQUEST_QUOTE'].includes(String(r.choice))) throw new Error('Review each coverage decision.');
+    if (!option || typeof r.choice !== 'string' || seen.has(option.id) || !['SELECT','DECLINE','UNDECIDED','REQUEST_QUOTE'].includes(String(r.choice))) throw new Error('Review each coverage decision.');
     if (r.choice === 'SELECT' && !option.quoted) throw new Error('Unquoted coverage can be requested, but cannot be selected as quoted coverage.');
     seen.add(option.id); return { optionId: option.id, choice: r.choice as CoverageElection };
   }).sort((a, b) => a.optionId.localeCompare(b.optionId));
   if(snapshot.removalRequest)throw new Error(PAUSED_MESSAGE);
-  if(snapshot.singleProgram && (snapshot.packageIds.length!==1||raw.questions.trim()||elections.some(e=>e.choice!=='SELECT')))
-    throw new Error('Sign the full program as presented or request a revised proposal before signing.');
+  if (snapshot.singleProgram && (snapshot.packageIds.length !== 1 || raw.questions.trim() || elections.some(e => {
+    if (e.choice === 'SELECT') return false;
+    const option = snapshot.options.find(o => o.id === e.optionId)!;
+    return e.choice !== 'DECLINE' || !option.quoted || !snapshot.declinableQuoteIds?.includes(option.quoteId ?? option.id);
+  }))) throw new Error(snapshot.declinableQuoteIds
+    ? 'Only marked policies can be declined. Review each response before signing.'
+    : 'Sign the full program as presented or request a revised proposal before signing.');
   return { packageId: raw.packageId, elections, questions: raw.questions.trim() };
 }
 /** Domain validation only. Public endpoints must separately authenticate the signer and persist atomically. */

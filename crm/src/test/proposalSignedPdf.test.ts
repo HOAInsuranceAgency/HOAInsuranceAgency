@@ -191,7 +191,7 @@ it('identifies only the intended recipient beside the blank signature line for e
   }
 });
 
-it('prints one reviewed program with read-only marketing and identical paper and electronic totals',async()=>{
+it('keeps the printable acknowledgment, elections and selected cost in the matching proposal version',async()=>{
  const {proposal,record}=await scenario();
  const alternatives=[{id:'pkg',name:'Property package',quoteIds:['q']}];
  const recommendation={optionId:'pkg',optionalQuoteIds:['crime'],rationale:'Review the quoted limits and deductibles.'};
@@ -200,18 +200,28 @@ it('prints one reviewed program with read-only marketing and identical paper and
    program:{removableQuoteIds:['crime']},recommendation,optionalQuoteIds:['crime'],mailing:{mode:'PROPERTY'},expiring:[],coverageRequests:[]
  },[],['pkg'],[],[other]);
  information.recommendation!.reviewKey=await recommendationReviewKey(recommendationReviewInput(recommendation,alternatives,proposal.quotes,proposal.optionalQuotes,information.program));
- Object.assign(proposal,{alternatives,information,optionId:'pkg',wording:acceptanceWording({singleProgram:true,association:'Maple Grove',reference:'HOA-TEST',version:1,date:'December 2',agency:'HOA Insurance Agency'})});
- Object.assign(proposal.snapshot,{singleProgram:true,signers:[{id:'s',name:'Jordan Ellis',email:'jordan@example.invalid',required:true,authorityBasis:'President'}]});
- const original=await createBusinessProposalPdf({account:{name:'Maple Grove'},packageName:proposal.packageName,quotes:proposal.quotes,optionalQuotes:proposal.optionalQuotes,requiredLines:['Property'],reference:'HOA-TEST',preparedAt:'2026-12-02T15:00:00Z',information,alternatives});
- const base=contents(await PDFDocument.load(original.bytes));h.original.mockResolvedValue(original.bytes);
- const body=base.join(' ');
+ Object.assign(proposal,{alternatives,information,optionId:'pkg',wording:acceptanceWording({singleProgram:true,declinableQuoteIds:['crime'],association:'Maple Grove',reference:'HOA-TEST',version:1,date:'December 2',agency:'HOA Insurance Agency'})});
+ Object.assign(proposal.snapshot,{singleProgram:true,declinableQuoteIds:['crime'],signers:[{id:'s',name:'Jordan Ellis',email:'jordan@example.invalid',required:true,authorityBasis:'President'}]});
+ const original=await createBusinessProposalPdf({account:{name:'Maple Grove'},packageName:proposal.packageName,quotes:proposal.quotes,optionalQuotes:proposal.optionalQuotes,requiredLines:['Property'],reference:'HOA-TEST',paperAcknowledgment:proposal.wording.acknowledgment,preparedAt:'2026-12-02T15:00:00Z',information,alternatives});
+ const originalPages=contents(await PDFDocument.load(original.bytes));h.original.mockResolvedValue(original.bytes);
+ // Only the standalone ink form is exchanged for the versioned form.
+ const base=originalPages.slice(0,-1),body=base.join(' ');
+ const worksheet=originalPages[originalPages.length-1];
+ for(const field of ['Proposal acknowledgment','WRITTEN SIGNATURE','Printed full name','Title / authority','Date and time signed','Time zone','HOA-TEST','separate signatures'])expect(worksheet).toContain(field);
+ expect(body).not.toContain('WRITTEN SIGNATURE');
  for(const term of ['Alternative Marketing','Second carrier','$9,000.00','$11,250.00','Ordinance & Law','Cyber','Sewer or Drain'])expect(body).toContain(term);
  expect(body).not.toMatch(/Compare alternatives|Your options in detail|No change|Request a quote|recommended|\boption\b|Policy #?\d+\b/i);
- expect(base[0].indexOf('Policy term')).toBeLessThan(base[0].indexOf('First named insured'));
+ expect(base[0]).toContain('Policy term');
+ expect(base[0]).toContain('First named insured');
  expect(base[0]).toContain('Your association insurance team');
  expect(base.slice(1).join(' ')).not.toContain('Your association insurance team');
  expect(base[1]).toContain('Your program at a glance');
- expect(base[1]).toContain('Included coverage');expect(base[1]).toContain('Program details');
+ for(const label of ['Program details','POLICY TERM','COVERAGE AND CARRIER','DEDUCTIBLE OR RETENTION','Alternative Marketing','Second carrier','YOUR RESPONSE'])expect(base[1]).toContain(label);
+ expect(body).not.toMatch(/Premium and binding|Cost including fees|PROPOSAL AT A GLANCE/);
+ for(const label of ['Confirm the property details','Sign the required forms','Confirm coverage in writing','HOA Insurance Agency disclaimer','Carrier terms that apply to this quote','Compensation and fees','Separate agency or broker fee'])expect(body).toContain(label);
+ expect(body).not.toMatch(/Honeycomb|Quincy|50 Highland|Specialty Builders/);
+ expect(body).toContain('Declining excludes only that policy');
+ expect(body).not.toMatch(/declines the entire proposal/);
  expect(body.match(/Request to bind/g)).toHaveLength(1);
  expect(body.match(/Decline\b/g)).toHaveLength(1);
  expect(body.indexOf('Property coverage and deductibles')).toBeLessThan(body.indexOf('Crime and board liability'));
@@ -219,22 +229,90 @@ it('prints one reviewed program with read-only marketing and identical paper and
  const signed=await signedRecordPdf(proposal,record);
  for(const [bytes,mark] of [[paper,'WRITTEN SIGNATURE'],[signed,'ELECTRONIC SIGNATURE']] as const){
    const pages=contents(await PDFDocument.load(bytes));
-   if(mark==='WRITTEN SIGNATURE')expect(pages.slice(0,base.length)).toEqual(base);
+ expect(pages.join(' ').match(/WRITTEN SIGNATURE|ELECTRONIC SIGNATURE/g)).toEqual([mark]);
+ if(mark==='WRITTEN SIGNATURE')expect(pages.slice(0,base.length)).toEqual(base);
    else {
-     // Signing appends two vector strokes at each Request to bind box. Original streams stay intact.
+    // Preserve every original stream, add the chosen price and check the marked line.
      base.forEach((stream,i)=>expect(pages[i]).toContain(stream));
      const modified=base.filter((stream,i)=>pages[i]!==stream);
-     expect(modified).toHaveLength(1);
-     expect(modified[0]).toContain('Request to bind');
+    expect(modified).toHaveLength(1);
+    expect(modified.join(' ')).toContain('Request to bind');
+    expect(pages[1]).toContain('Selected: $11,250.00');
      expect(pages.slice(0,base.length).join(' ').match(/\nS\n/g)?.length).toBe((body.match(/\nS\n/g)?.length??0)+2);
    }
    const appendix=pages.slice(base.length).join(' ');
    expect(appendix).toContain(mark);
-   expect(appendix).toContain('Total program cost: $11,250.00');
+  expect(appendix).toContain(mark==='WRITTEN SIGNATURE'?'Proposed cost before declines: $11,250.00':'Total program cost: $11,250.00');
    if(mark==='WRITTEN SIGNATURE'){
-     expect(appendix).toContain('Leave the signature blank');
+    expect(appendix).toContain('Declining removes only that policy');
+    expect(appendix).not.toContain('Leave the signature blank');
      expect(appendix).not.toContain('Request to bind');
    }else expect(appendix).toContain('Request to bind');
    expect(appendix).not.toMatch(/Second carrier|Mark one box|Your confirmed choices|Choose your coverage/);
  }
+ record.decision.elections[0].choice='DECLINE';
+ const authorization=await paperPacketPdf(proposal,{id:'authorize',proposalId:'p',signerId:'s',intent:'BINDING_AUTHORIZATION',
+   decision:record.decision,createdAt:'2026-12-02T15:00:00Z',createdBy:'rep',pdfKey:'key',documentSha256:'sha',pdfSha256:'sha'},original.bytes);
+ for(const bytes of [authorization,await signedRecordPdf(proposal,record),await signedRecordPdf(proposal,{...record,intent:'ACKNOWLEDGMENT'})]){
+    const pages=contents(await PDFDocument.load(bytes));
+    const table=pages.find(p=>p.includes('Total after your selections'))!;
+    expect(pages.join(' ').match(/WRITTEN SIGNATURE|ELECTRONIC SIGNATURE/g)).toHaveLength(1);
+    expect(table).toContain('Selected: $10,000.00');
+    expect(table).toMatch(/505\.6 [\d.]+ m/);
+    const appendix=pages.slice(base.length).join(' ');
+    expect(appendix).toContain('Total program cost: $10,000.00');
+    expect(appendix).toContain('Declined (excluded from total)');
+    expect(appendix).not.toContain('Request to bind');
+ }
+});
+
+it('prints an all-in program for paper review without extra decisions or example carrier terms',async()=>{
+ const {proposal}=await scenario();
+ const quote=proposal.quotes[0];
+ Object.assign(quote,{
+   billType:'AGENCY',brokerFee:400,minimumEarnedPremiumPct:15,
+   passThroughCharges:[{id:'tax',kind:'SURPLUS_LINES',description:'Surplus lines tax',amountCents:12040}],
+   clientConditions:'Confirm the property valuation before binding.',
+ });
+ const alternatives=[{id:'pkg',name:'Property package',quoteIds:[quote.id]}];
+ const recommendation={optionId:'pkg',optionalQuoteIds:[] as string[],rationale:'Review the terms for Maple Grove.'};
+ const account={name:'Maple Grove'};
+ const information=assembleProposalInformation(account,quote,{
+   program:{removableQuoteIds:[]},recommendation,optionalQuoteIds:[],mailing:{mode:'PROPERTY'},expiring:[],coverageRequests:[],
+ },[],['pkg'],[],[]);
+ information.recommendation!.reviewKey=await recommendationReviewKey(recommendationReviewInput(recommendation,alternatives,[quote],[],information.program));
+ const result=await createBusinessProposalPdf({account,packageName:proposal.packageName,quotes:[quote],requiredLines:['Property'],reference:'HOA-SAMPLE',information,alternatives});
+ const pages=contents(await PDFDocument.load(result.bytes));
+ const body=pages.join(' ');
+ expect(pages[1]).toContain('$10,520.40');
+ for(const label of ['Minimum earned premium 15%','Confirm the property valuation','Surplus lines tax: $120.40','HOA broker fee: $400.00','Compensation and fees'])expect(body).toContain(label);
+ expect(body).not.toMatch(/Honeycomb|Quincy|Request to bind|Decline\b|YOUR RESPONSE|Alternative Marketing|Total after your selections/);
+ expect(body.match(/WRITTEN SIGNATURE/g)).toHaveLength(1);
+ const form=pages[pages.length-1];
+ expect(form).toContain('Printed full name');
+ expect(form).toContain('HOA-SAMPLE');
+ expect(form).toContain('Total program cost');
+ expect(form).toContain('does not authorize a binding request');
+});
+
+it('keeps alternative quotes together with their reference note and carries coverage forward after a long list',async()=>{
+ const {proposal}=await scenario();
+ const account={name:'Maple Grove'};
+ const quote=proposal.quotes[0];
+ const alternatives=[{id:'pkg',name:'Property package',quoteIds:[quote.id]}];
+ const recommendation={optionId:'pkg',optionalQuoteIds:[] as string[],rationale:'Review this property program.'};
+ const others=Array.from({length:18},(_,i)=>({...quote,id:'alt-'+i,carrierName:'Other carrier '+(i+1),premium:9000+i}));
+ const information=assembleProposalInformation(account,quote,{
+   program:{removableQuoteIds:[]},recommendation,optionalQuoteIds:[],mailing:{mode:'PROPERTY'},expiring:[],coverageRequests:[],
+ },[],['pkg'],[],others);
+ information.recommendation!.reviewKey=await recommendationReviewKey(recommendationReviewInput(recommendation,alternatives,[quote],[],information.program));
+ const pdf=await createBusinessProposalPdf({account,packageName:proposal.packageName,requiredLines:['Property'],quotes:[quote],alternatives,information});
+ const pages=contents(await PDFDocument.load(pdf.bytes));
+ expect(pages[1]).toContain('Alternative Marketing');
+ expect(pages[1]).toContain('$10,000.00');
+ const continued=pages.find(page=>page.includes('Alternative Marketing (continued)'));
+ expect(continued).toContain('For reference only');
+ expect(continued).toContain('Property coverage and deductibles');
+ expect(pages.join(' ').match(/Other carrier \d+/g)).toHaveLength(others.length);
+ expect(pages.join(' ').match(/WRITTEN SIGNATURE/g)).toHaveLength(1);
 });

@@ -22,7 +22,7 @@ const publish=(extra:Record<string,any>={})=>w.operation('publishProposalAccepta
 const token=(p:any,index=0)=>new URL(p.links[index].url).searchParams.get('token')!;
 const decision=(choice?:string)=>({packageId:'package',elections:choice?[{optionId:'extra',choice}]:[],questions:''});
 async function verify(t:string){await w.clientRequest(t,{action:'requestCode'});await w.clientRequest(t,{action:'verifyCode',code:'123456'});await w.clientRequest(t,{action:'download'});}
-async function sign(t:string,intent='ACKNOWLEDGMENT',d=decision()){return w.clientRequest(t,{action:'sign',intent,decision:d,name:'Test Signer',title:'President',authority:true,consent:true,accessConfirmed:true,adoptSignature:true,signature:{kind:'TYPED',text:'Test Signer'}});}
+async function sign(t:string,intent='ACKNOWLEDGMENT',d=decision(),marks:Record<string,string[]>={}){return w.clientRequest(t,{action:'sign',intent,decision:d,...marks,name:'Test Signer',title:'President',authority:true,consent:true,accessConfirmed:true,adoptSignature:true,signature:{kind:'TYPED',text:'Test Signer'}});}
 async function authorize(p:any,d=decision()){const t=token(p);await verify(t);await sign(t,'ACKNOWLEDGMENT',d);await sign(t,'BINDING_AUTHORIZATION',d);return t;}
 async function confirm(p:any,quoteId='q') {await w.operation('recordBindingRequest',{accountId:'a',quoteId,proposalId:p.proposal.id,version:0,evidence:'LOCAL sent request',requirementsReviewed:true});await w.operation('recordCarrierConfirmation',{accountId:'a',quoteId,proposalId:p.proposal.id,version:1,evidence:'LOCAL carrier confirmation',requirementsReviewed:true,effectiveAt:p.proposal.requestedEffectiveAt});}
 const bind=(id='q')=>w.bindPolicy({quoteId:id,terms:packageTerms(rows.Quote.find(q=>q.id===id)),premium:String(rows.Quote.find(q=>q.id===id).premium),agencyRate:String(rows.Quote.find(q=>q.id===id).commissionPct??''),billType:'AGENCY',policyNumber:`LOCAL-${id}`});
@@ -84,6 +84,25 @@ describe('connected local lead workflow',()=>{
     expect((await w.operation('packageProgress',{accountId:'a',optionId:'package'}))?.items).toHaveLength(1);
     expect(dashboardLeadSelection(env.plans.get('a')!)).toMatchObject({selectedQuoteIds:['q'],alternativeQuoteIds:['extra']});
   });
+it('continues through binding and handoff when the signed program excludes a marked policy',async()=>{
+ const design=await env.design({});
+ const preparation={mailing:{mode:'PROPERTY' as const},expiring:[],coverageRequests:[],program:{removableQuoteIds:['extra']},
+   optionalQuoteIds:['extra'],recommendation:{optionId:'package',optionalQuoteIds:['extra'],rationale:'Proposed as reviewed'}};
+ env.design=async()=>({...design,customization:{...design.customization,preparation}});
+ const p=await publish(), t=token(p);
+ await verify(t);
+ expect(w.state.proposals[0].snapshot.declinableQuoteIds).toEqual(['extra']);
+ await sign(t,'ACKNOWLEDGMENT',decision('DECLINE'),{requestedQuoteIds:[],declinedQuoteIds:['extra']});
+ await expect(confirm(p)).rejects.toThrow(/authorization/);
+ await sign(t,'BINDING_AUTHORIZATION',decision('DECLINE'));
+ await expect(confirm(p,'extra')).rejects.toThrow(/authorization/);
+ expect(env.plans.get('a')).toMatchObject({selectedOptionalQuoteIds:[],declinedOptionalQuoteIds:['extra']});
+ await confirm(p);
+ const result=await bind();
+ expect(result.account.stage).toBe('CLIENT');
+ expect(rows.Policy.map(v=>v.quoteId)).toEqual(['q']);
+ expect(w.state.handoffs.map(h=>h.quoteId)).toEqual(['q']);
+});
   it('invalidates authorization on quote revisions without overwriting signed snapshots',async()=>{
     const p=await publish();await authorize(p);await confirm(p);rows.Quote[0].premium=50000;
     await expect(bind()).rejects.toThrow(/signing/);expect(w.state.proposals[0].quotes[0].premium).toBe(43210);

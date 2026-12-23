@@ -23,6 +23,7 @@ const draft:ProposalPreparation={mailing:{mode:'PROPERTY'},expiring:[],coverageR
 
 it('prices required and removable policies once and excludes marketing from signing and pricing',()=>{
   const info=assembleProposalInformation({name:'Test'},base,draft,[],['pkg'],[],others);
+  expect(info.program?.choiceMode).toBe('POLICY_ELECTIONS');
   expect(info.coverageRequests).toEqual([]);
   expect(info.program?.marketing).toEqual([{carrier:'Carrier market',coverage:'Property',price:'$39,500.00',highlights:'$25,000.00 deductible'}]);
   expect(draftProposalRecommendation(recommendation,[option],[base],others,true)).toContain('$45,650.00');
@@ -122,4 +123,17 @@ it('keeps the page and value of additional labeled carrier terms through quote r
     expect(offer.evidence,field).toContainEqual(expect.objectContaining({field,value,page:2}));
     expect(saved[field],field).toEqual(value);
   }
+});
+
+it('permits a decline only on a rep-marked additional quote and keeps the package intact',()=>{
+  const snapshot={singleProgram:true,packageIds:['pkg'],declinableQuoteIds:['crime'],
+    options:included.map(id=>({id:'policy-'+id,quoteId:id,label:id,quoted:true}))};
+  const decision=includedDecision('pkg',snapshot.options);
+  decision.elections[0].choice='DECLINE';
+  expect(parseProposalDecision(decision,snapshot)).toEqual(decision);
+  decision.elections[1].choice='DECLINE';
+  expect(()=>parseProposalDecision(decision,snapshot)).toThrow(/Only marked/);
+  expect(()=>parseProposalDecision({...decision,packageId:'market'},snapshot)).toThrow();
+  decision.elections[1].choice='UNDECIDED';
+  expect(()=>parseProposalDecision(decision,snapshot)).toThrow(/Only marked/);
 });

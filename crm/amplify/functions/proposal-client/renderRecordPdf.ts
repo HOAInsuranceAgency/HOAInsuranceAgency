@@ -1,4 +1,3 @@
-import {markSignedProgram} from '../communications/programPages';
 import { appendSigningForm, signingSection } from "./signingFormPdf";
 import { PDFDocument, StandardFonts, type PDFFont } from "pdf-lib";
 import type { PublishedProposal } from "../../../../shared/proposalClient";
@@ -37,31 +36,23 @@ export async function renderSignedRecordPdf(
   returnedScan?: Uint8Array,
 ) {
   const pdf = await PDFDocument.load(original);
-  const program=proposal.information?.program;
-  if(program?.choiceMode==='BIND_OR_DECLINE'){
-    for(const id of program.removableQuoteIds){
-      const choice=proposal.snapshot.options.find(item=>item.quoteId===id||item.id===id);
-      if(!choice||!record.decision.elections.some(e=>e.optionId===choice.id&&e.choice==='SELECT'))
-        throw new Error('The signed record is missing a required premium decision.');
-    }
-    markSignedProgram(pdf.getPages(),program.removableQuoteIds.length);
-  }
   const regular = await pdf.embedFont(StandardFonts.Helvetica),
     bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logo = await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO);
   const { navy, ink } = PROPOSAL_PAGE;
-  const first = pdf.getPageCount();
   const signature = await appendSigningForm(pdf, proposal, {
     intent: record.intent,
     decision: record.decision,
     record,
   });
+  const first = signature?.first ?? pdf.getPageCount();
+  const modern = !!signature?.modern;
   const auditFirst = pdf.getPageCount();
   let page = pdf.addPage([612, 792]),
     y = 687,
     section = "SIGNATURE RECORD";
   function heading() {
-    proposalPageHeader(page, logo, bold, proposal.accountName);
+    proposalPageHeader(page, logo, bold, proposal.accountName, modern);
     y = 701;
   }
   function next() {
@@ -136,7 +127,7 @@ export async function renderSignedRecordPdf(
   section =
     record.method === "PAPER_VERIFIED" ? "PAPER VERIFICATION RECORD" : "E-SIGNATURE AUDIT TRAIL";
   heading();
-  text(`${signingSection(proposal, 2)}  |  ${section}`, true, 8);
+  text(`${modern?"05":signingSection(proposal, 2)}  |  ${section}`, true, 8);
   y -= 16;
   text("Signing record & audit trail", true, 25);
   text(`${proposal.snapshot.reference} | Version ${proposal.snapshot.version}`, false, 10);
@@ -200,6 +191,7 @@ export async function renderSignedRecordPdf(
       bold,
       `${proposal.snapshot.reference} | Version ${proposal.snapshot.version} | ${i < auditFirst ? label : "Signing audit trail"}`,
       `Signing record  ${i - first + 1} / ${pages.length - first}`,
+      modern,
     );
   // The scan can contain one page or an entire packet. Link to its actual first
   // page without assuming where the client put the signature or marking the scan.

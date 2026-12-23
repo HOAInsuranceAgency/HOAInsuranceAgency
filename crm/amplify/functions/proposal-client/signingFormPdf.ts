@@ -1,3 +1,4 @@
+import { markSignedProgram } from "../communications/programPages";
 import {programOrder,coverageName} from '../../../../shared/proposalProgramLayout';
 import { formatProposalEffectiveTime } from "../../../../shared/proposalTime";
 import { selectedProposalQuotes } from "../../../../shared/proposalComparison";
@@ -17,6 +18,9 @@ import {
   proposalPageHeader,
   proposalPageFooter,
   proposalCard,
+  proposalBodyLength,
+  paperSignatureLines,
+  proposalKicker,
 } from "../communications/proposalPageStyle";
 
 // Each returned packet has one intent and can omit the add-ons or coverage review.
@@ -49,11 +53,32 @@ export async function appendSigningForm(
     logo = await pdf.embedPng(HOA_PROPOSAL_DARK_LOGO);
   const { navy, muted, border, gold, pale, ink: inkColor } = PROPOSAL_PAGE;
   const white = rgb(1, 1, 1);
-  const first = pdf.getPageCount();
+  const program = p.information?.program;
+  const elections = program?.choiceMode === 'POLICY_ELECTIONS';
+  const marked = program?.removableQuoteIds ?? [];
+  const selected = selectedProposalQuotes(p, form.decision);
+  const selectedTotal = clientChargeTotals(selected).clientTotalCents;
+  const completed = !!form.record || (elections && form.intent === 'BINDING_AUTHORIZATION');
+  // Print the same selections on the signed record and the separate paper authorization.
+  if (program?.choiceMode && completed) {
+    const declined = marked.map(id => {
+      const option = p.snapshot.options.find(o => (o.quoteId ?? o.id) === id);
+      const response = option && form.decision.elections.find(e => e.optionId === option.id)?.choice;
+      if (response !== 'SELECT' && !(elections && response === 'DECLINE'))
+        throw new Error('The signed record is missing a required premium decision.');
+      return response === 'DECLINE';
+    });
+    markSignedProgram(pdf.getPages(), marked.length, elections ? {declined, total:selectedTotal, font:bold} : undefined);
+  }
+  const first = proposalBodyLength(pdf);
+  const modern = first < pdf.getPageCount();
+  // Work on the derivative only. Replace the generic ink worksheet with this
+  // version's designated form or signed evidence. Keep all proposal content.
+  while (pdf.getPageCount() > first) pdf.removePage(pdf.getPageCount() - 1);
   let page = pdf.addPage([612, 792]),
     y = 686;
   function header() {
-    proposalPageHeader(page, logo, bold, p.accountName);
+    proposalPageHeader(page, logo, bold, p.accountName, modern);
     y = 701;
   }
   let continuation = "Coverage decisions";
@@ -140,11 +165,12 @@ export async function appendSigningForm(
     p.snapshot.requestedEffectiveAt,
     p.snapshot.requestedTimezone,
   );
-  const totalText = single ? 'Total program cost: '+formatUsdCents(clientChargeTotals([...p.quotes,...p.optionalQuotes]).clientTotalCents) : blank
+  const totalText = single ? (elections && marked.length && !completed ? 'Proposed cost before declines: ' : 'Total program cost: ')+
+    formatUsdCents(completed ? selectedTotal : clientChargeTotals([...p.quotes,...p.optionalQuotes]).clientTotalCents) : blank
     ? p.alternatives?.length
       ? "Total: the cost of your chosen option plus only the optional coverages selected above."
       : `Base quoted policy cost: ${formatUsdCents(clientChargeTotals(p.quotes).clientTotalCents)}. Add only the optional costs you select.`
-    : `Selected quoted policy cost: ${formatUsdCents(clientChargeTotals(selectedProposalQuotes(p, form.decision)).clientTotalCents)}`;
+    : `Selected quoted policy cost: ${formatUsdCents(selectedTotal)}`;
 
   function rule(left: number, right: number, baseline: number, color = border) {
     page.drawLine({
@@ -371,7 +397,10 @@ export async function appendSigningForm(
   // Separate, clearly identified signatures attest to the preceding versioned worksheet.
   if(!single)nextPage("");
   continuation = acknowledgment ? "Proposal acknowledgment" : "Binding authorization";
-  text(
+  if(modern){
+    proposalKicker(page,bold,y,acknowledgment?'04   ·   ACKNOWLEDGMENT':'04   ·   BINDING AUTHORIZATION');
+    y-=12;
+  }else text(
     acknowledgment
       ? `${signingSection(p, 1)}  |  ACKNOWLEDGMENT`
       : `${signingSection(p, 1)}  |  BINDING AUTHORIZATION`,
@@ -396,6 +425,10 @@ export async function appendSigningForm(
   );
   y -= 12;
   const paperChoices=!form.record&&p.information?.program?.choiceMode==='BIND_OR_DECLINE'&&!!p.information.program.removableQuoteIds.length;
+  if(elections && !completed && marked.length){
+    text(modern?"Mark each response in Program details. Declining removes only that policy and its charges. Sign to acknowledge your selections.":"Mark each response on the premium table. Declining removes only that policy and its charges. Sign to acknowledge your selections.",9,true);
+    y-=6;
+  }
   if(paperChoices){
     text(acknowledgment
       ? "Check the premium table before signing. If you marked Decline, stop here. Leave the signature blank, print your name, title, date and time below, and return all pages. This declines the entire proposal."
@@ -416,7 +449,9 @@ export async function appendSigningForm(
       : wording.replace("electronic signature", "written signature");
   const summaryLines = single ? [
     totalText, ...programOrder([...p.quotes,...p.optionalQuotes]).map(q=>coverageName(q)+' · '+q.carrierName+' · '+formatUsdCents(clientChargeTotals([q]).clientTotalCents)+
-      (form.record&&p.information?.program?.choiceMode&&p.information.program.removableQuoteIds.includes(q.id)?' · Request to bind':''))
+      (completed && program?.choiceMode && marked.includes(q.id)
+        ? selected.some(item => item.id === q.id) ? ' · Request to bind' : ' · Declined (excluded from total)'
+        : ''))
 
   ] : form.blankDecisions
     ? [
@@ -441,7 +476,7 @@ export async function appendSigningForm(
   text(approvedWording, acknowledgment ? 10 : 9);
   y -= 8;
   if (!acknowledgment && !form.blankDecisions) {
-    const applicable = selectedProposalQuotes(p, form.decision).filter(
+    const applicable = selected.filter(
       (q) => publicCoverageDetails(q.coverageDetails).requirements.length || q.clientConditions,
     );
     if (applicable.length) {
@@ -520,8 +555,10 @@ export async function appendSigningForm(
   }
   const top = y;
   const signaturePage = page;
-  proposalCard(page, top, signatureHeight);
-  page.drawLine({ start: { x: 53, y: top }, end: { x: 559, y: top }, color: gold, thickness: 1.8 });
+  if (!modern || r) {
+    proposalCard(page, top, signatureHeight);
+    page.drawLine({ start: { x: 53, y: top }, end: { x: 559, y: top }, color: gold, thickness: 1.8 });
+  } else rule(45,567,top);
   page.drawText(
     r
       ? r.method === "PAPER_VERIFIED"
@@ -595,7 +632,7 @@ export async function appendSigningForm(
       color: muted,
     });
   }
-  rule(58, 552, top - 66 - recipientSpace, r ? border : muted);
+  if(r || !modern)rule(58,552,top-66-recipientSpace,r?border:muted);
   if (r) {
     const identity = `${r.name} | ${r.title}`;
     page.drawText(identity, {
@@ -612,6 +649,8 @@ export async function appendSigningForm(
       size: 8.5,
       color: inkColor,
     });
+  } else if (modern) {
+    paperSignatureLines(page,bold,top-recipientSpace,compactIdentity);
   } else {
     const fields: [string, number, number, number][] = compactIdentity
       ? [
@@ -642,7 +681,7 @@ export async function appendSigningForm(
       8,
     );
   // Signed records are numbered together with the audit trail once it is complete.
-  if (form.record) return { page: signaturePage, top };
+  if (form.record) return { page: signaturePage, top, first, modern };
   for (let i = first; i < pdf.getPageCount(); i++) {
     const sheet = pdf.getPage(i);
     if (form.packetId)
@@ -659,6 +698,7 @@ export async function appendSigningForm(
       bold,
       `${p.snapshot.reference} | Version ${p.snapshot.version} | ${acknowledgment ? "Acknowledgment" : "Binding authorization"}`,
       `Signing form  ${i - first + 1} / ${pdf.getPageCount() - first}`,
+      modern,
     );
   }
 }

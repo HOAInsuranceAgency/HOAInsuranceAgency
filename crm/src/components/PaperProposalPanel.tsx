@@ -102,8 +102,8 @@ function PaperEditor({
     packet = p?.packets.find((v) => v.id === packetId),
     doc = docs.data.find((d) => d.id === documentId);
   const [marks,setMarks]=useState<Record<string,string>>({});
-  const lines=p?.decisionLines??[];
-  const declinedLine=lines.find(l=>marks[l.id]==='DECLINE');
+  const lines=p?.policyElections && packet?.intent==='BINDING_AUTHORIZATION' ? [] : p?.decisionLines??[];
+  const declinedLine=!p?.policyElections && lines.find(l=>marks[l.id]==='DECLINE');
   const multiplePackages = (p?.alternatives?.length ?? 0) > 1;
   const acknowledgment = p?.acknowledgments?.find(a => a.signerId === signerId);
   const useAcknowledgment = intent === "BINDING_AUTHORIZATION" && p?.acknowledgments !== undefined;
@@ -188,7 +188,10 @@ function PaperEditor({
           signedAt: new Date(signedAt).toISOString(),
           evidence,
           ...(declinedLine?{declinedQuoteId:declinedLine.id,declineReviewed:!!checked.decline,confirmEntireProposal:!!checked.decisions}:
-            lines.length?{requestedQuoteIds:lines.filter(l=>marks[l.id]==='BIND').map(l=>l.id)}:{}),
+            lines.length?{
+          requestedQuoteIds:lines.filter(l=>marks[l.id]==='BIND').map(l=>l.id),
+          ...(p?.policyElections?{declinedQuoteIds:lines.filter(l=>marks[l.id]==='DECLINE').map(l=>l.id)}:{})
+        }:{}),
           ...(packet.blankDecisions
             ? {
                 decision: {
@@ -329,7 +332,7 @@ function PaperEditor({
                     </Select>
                   </label>
                 </fieldset>
-                {p.singleProgram && !blocked && <p className="paper-signing__confirmed">The program is offered as a whole. {lines.length?'On the premium table, a decline on any marked line closes the entire proposal.':'Contact the representative for changes before signing.'}</p>}
+                {p.singleProgram && !blocked && <p className="paper-signing__confirmed">{p.policyElections && p.decisionLines?.length ? 'Record each marked policy separately. Declined policies are excluded from the total and binding request.' : lines.length?'On the premium table, a decline on any marked line closes the entire proposal.':'Contact the representative for changes before signing.'}</p>}
                 {!p.singleProgram && intent === "ACKNOWLEDGMENT" && !blocked && (
                   <label className="proposal-section-choice">
                     <Input
@@ -511,7 +514,7 @@ function PaperEditor({
                 </fieldset>
                 {packet&&lines.length>0&&<fieldset className="paper-signing__checks" disabled={busy}>
                   <legend>Returned premium table</legend>
-                  <p>Record the marks exactly as returned. A single decline closes this entire proposal. Resolve missing or conflicting marks before accepting it.</p>
+                  <p>Record the marks exactly as returned. {p.policyElections?'Decline excludes only the marked policy.':'A single decline closes this entire proposal.'} Resolve missing or conflicting marks before accepting it.</p>
                   {lines.map(item=><label key={item.id} className="field">{item.label}
                     <Select value={marks[item.id]??''} onChange={event=>{setMarks({...marks,[item.id]:event.target.value});setChecked({});}}>
                       <option value="">Check returned line…</option>
@@ -665,7 +668,7 @@ function PaperEditor({
                         packet.blankDecisions &&
                         ((multiplePackages && !reviewPackage) || p.options.some((o) => !reviewChoices[o.id]))
                       ) ||
-                      (!declinedLine&&lines.some(item=>marks[item.id]!=='BIND')) ||
+                      (!declinedLine&&lines.some(item=>marks[item.id]!=='BIND'&&!(p.policyElections&&marks[item.id]==='DECLINE'))) ||
                       !doc ||
                       !name.trim() ||
                       !title.trim() ||

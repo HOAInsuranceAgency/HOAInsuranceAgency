@@ -1,5 +1,4 @@
 import {checkReplacement,programStatus} from '../../../../shared/proposalProgram';
-import {PROGRAM_WORDING_VERSION} from '../../../../shared/proposalAcceptance';
 import {applicationHistory,pendingApplicationSigners} from '../../../../shared/carrierApplication';
 import {freezeApplications} from './proposalSources';
 import {assertProposalContactCurrent} from '../../../../shared/proposalDesign';
@@ -9,7 +8,7 @@ import { loadOptionalProposalQuotes, resolveProposalInformation } from './propos
 import {loadProposalComparison} from './proposalComparison';
 import {accountRows} from './workflow';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { signerChoicesDiffer, acceptanceExpiry, acceptanceWording, ACCEPTANCE_WORDING_VERSION, type ProposalSigner } from '../../../../shared/proposalAcceptance';
+import { signerChoicesDiffer, acceptanceExpiry, acceptanceWording, proposalSigningRules, type ProposalSigner } from '../../../../shared/proposalAcceptance';
 import type { PublishedProposal,PaperProposalPacket } from '../../../../shared/proposalClient';
 import { agencyClock } from '../../../../shared/salesWorkflowCalendar';
 import { proposalEffectiveInstant } from '../../../../shared/proposalTime';
@@ -110,12 +109,13 @@ export async function proposalAcceptanceOperation(operation: string, input: Reco
   const base = process.env.SITE_BASE_URL; if (!base || !/^https:\/\//.test(base)) throw new Error('Client website address is not configured.');
   const id = randomUUID(), version = (pointer?.version ?? 0) + 1, reference = `HOA-${id.slice(0, 8).toUpperCase()}`;
   const offerExpiresAt = dates.map(date => acceptanceExpiry(new Date(Date.parse(`${date}T12:00:00Z`) - 86400000).toISOString(), [date!],requestedTimezone)).sort()[0];
-  const snapshot: PublishedProposal['snapshot'] = { id, reference, version, accountId, sourceFingerprint: materialFingerprint(materialTerms), createdAt: now, expiresAt: acceptanceExpiry(now, dates as string[],requestedTimezone), offerExpiresAt, ...(preparation?.program?{singleProgram:true}:{}),wordingVersion: preparation?.program?PROGRAM_WORDING_VERSION:ACCEPTANCE_WORDING_VERSION, packageIds: alternatives.map(a=>a.id), signers, requestedEffectiveAt, requestedTimezone,
+  const rules = proposalSigningRules(preparation?.program);
+  const snapshot: PublishedProposal['snapshot'] = { id, reference, version, accountId, sourceFingerprint: materialFingerprint(materialTerms), createdAt: now, expiresAt: acceptanceExpiry(now, dates as string[],requestedTimezone), offerExpiresAt, ...rules, packageIds: alternatives.map(a=>a.id), signers, requestedEffectiveAt, requestedTimezone,
     options: [...optionalQuotes.map(q => ({ id: q.id, quoteId: q.id, label: `${q.carrierName} - ${q.lines.join(', ')}`, quoted: true })), ...proposalRequestOptions(preparation), ...unquoted.map((label, i) => ({ id: `unquoted-${i}`, label: String(label).trim(), quoted: false }))] };
   const pdfKey = `proposals/${accountId}/${id}/proposal.pdf`;
-  const data: PublishedProposal = { ...(preparation?.applications?.length?{applications:await freezeApplications(accountId,id,preparation.applications,signers,input.applicationSigners)}:{}), information:prepared.information, snapshot, alternatives, accountName: source.account.legalName || source.account.name, packageName: source.packageName!, optionId, quotes: source.quotes, optionalQuotes, materialTerms, design: designState.design, wording: acceptanceWording({singleProgram:!!preparation?.program, association: source.account.legalName || source.account.name, reference, version, date: today, agency: 'HOA Insurance Agency' }), pdfKey, signatures: [], withdrawnSignerIds: [] };
+  const data: PublishedProposal = { ...(preparation?.applications?.length?{applications:await freezeApplications(accountId,id,preparation.applications,signers,input.applicationSigners)}:{}), information:prepared.information, snapshot, alternatives, accountName: source.account.legalName || source.account.name, packageName: source.packageName!, optionId, quotes: source.quotes, optionalQuotes, materialTerms, design: designState.design, wording: acceptanceWording({...rules, association: source.account.legalName || source.account.name, reference, version, date: today, agency: 'HOA Insurance Agency' }), pdfKey, signatures: [], withdrawnSignerIds: [] };
   if (Buffer.byteLength(JSON.stringify(data)) > 190000) throw new Error('This proposal is too large for client signing. Split it into smaller reviewed packages.');
-  const pdf = await createBusinessProposalPdf({ account: source.account, packageName: source.packageName!, requiredLines: source.requiredLines, quotes: source.quotes, alternatives, optionalQuotes, information:prepared.information, timezone:requestedTimezone, reference, preparedAt: now, design: designState.design });
+  const pdf = await createBusinessProposalPdf({ account: source.account, packageName: source.packageName!, requiredLines: source.requiredLines, quotes: source.quotes, alternatives, optionalQuotes, information:prepared.information, timezone:requestedTimezone, reference, paperAcknowledgment:data.wording.acknowledgment, preparedAt: now, design: designState.design });
   await writeProposalPdf(pdfKey, pdf.bytes);
   const links = signers.map(signer => ({ signerId: signer.id, name: signer.name, token: randomBytes(32).toString('base64url') }));
   const writes: Write[] = [calendar.saved ? check(calendar.saved) : absent(SALES_WORKFLOW_SETTINGS_KEY), absent(`deleted-account:${accountId}`), ...deliverySourceChecks(source), ...extraChecks, ...proposalDesignChecks(accountId, optionId, designState), put(row('PROPOSAL_ACCEPTANCE', proposalKey(id), data, { accountId })), put(row('PROPOSAL_CURRENT', pointerId, { proposalId: id }, { accountId, previous: pointer }), pointer),

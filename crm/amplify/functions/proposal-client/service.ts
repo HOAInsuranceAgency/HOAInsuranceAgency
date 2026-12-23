@@ -1,4 +1,4 @@
-import {requestPolicyRemoval,clientProgram,declineProgram,requireBindRequests} from '../../../../shared/proposalProgram';
+import {requestPolicyRemoval,clientProgram,declineProgram,requirePolicyResponses} from '../../../../shared/proposalProgram';
 import { isDeepStrictEqual } from 'node:util';
 import {applicationToSign,clientApplications,type ApplicationReview} from '../../../../shared/carrierApplication';
 import {signCarrierPdf} from './applicationPdf';
@@ -124,7 +124,7 @@ export async function proposalClientAction(input: Record<string, unknown>, reque
   // Decisions have sorted elections. DynamoDB can return map keys in a different order, including within signatures.
   const existing=p.signatures.find(s=>s.signerId===signer.id&&s.intent===intent);
   if(existing){if(existing.method!=='EMAIL_CODE'||!isDeepStrictEqual(existing.decision,decision)||existing.name!==name||existing.title!==title||(existing.signature&&!isDeepStrictEqual(existing.signature,parseProposalSignature(input.signature,name))))throw new Error('This document is already signed. Contact your representative to review changes.');return {ok:true,...view(session),recordId:existing.id};}
-  if(intent==='ACKNOWLEDGMENT')requireBindRequests(p,input.requestedQuoteIds);
+  if(intent==='ACKNOWLEDGMENT')requirePolicyResponses(p,decision,input.requestedQuoteIds,input.declinedQuoteIds);
   if(normalizedSignatureName(name)!==normalizedSignatureName(signer.name))throw new Error('Use the designated signer’s full name. Contact your representative if the signer needs to change.');
   if(input.adoptSignature!==true)throw new Error('Confirm that you adopt this signature for the document you are signing.');
   const signature=parseProposalSignature(input.signature,name),id=randomUUID();

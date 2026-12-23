@@ -13,7 +13,7 @@ export interface MarketingQuote {
   price: string;
   highlights: string;
 }
-export interface ProgramSummary extends ProgramRules { marketing: MarketingQuote[]; choiceMode?: 'BIND_OR_DECLINE' }
+export interface ProgramSummary extends ProgramRules { marketing: MarketingQuote[]; choiceMode?: 'BIND_OR_DECLINE' | 'POLICY_ELECTIONS' }
 export interface ProgramDecline {
   signerId:string;
   quoteId:string;
@@ -47,7 +47,7 @@ export function programSummary(p: ProposalPreparation, candidates: PublicProposa
       price:q.premium>0?formatUsdCents(clientChargeBreakdown(q).clientTotalCents):'Price not recorded',
       highlights:details.slice(0,3).join(' / ')||'Terms not recorded'};
   });
-  return {removableQuoteIds:[...p.program.removableQuoteIds].sort(),marketing,choiceMode:'BIND_OR_DECLINE'};
+  return {removableQuoteIds:[...p.program.removableQuoteIds].sort(),marketing,choiceMode:'POLICY_ELECTIONS'};
 }
 
 export function includedDecision(packageId:string,options:{id:string}[]):ProposalDecision {
@@ -73,11 +73,13 @@ function validateChange(p: PublishedProposal, signerId:string, value:unknown, no
 
 // Preserve the original contract only for already issued removal-request versions.
 export function requestPolicyRemoval(p:PublishedProposal,signerId:string,value:unknown,now:string) {
+  if(p.information?.program?.choiceMode==='POLICY_ELECTIONS')throw new Error('Choose Decline on the individual policy before signing.');
   if(p.information?.program?.choiceMode)throw new Error('A decline closes the entire proposal. Review this version before continuing.');
   return validateChange(p,signerId,value,now);
 }
 
 export function declineProgram(p:PublishedProposal, signerId:string, quoteId:unknown, confirmed:unknown, declinedAt:string, method:ProgramDecline['method']):ProgramDecline {
+  if(p.information?.program?.choiceMode==='POLICY_ELECTIONS')throw new Error('Decline individual policies when acknowledging this proposal.');
   if(p.information?.program?.choiceMode!=='BIND_OR_DECLINE'||confirmed!==true)
     throw new Error('Confirm that you are declining the entire proposal for everyone.');
   const request=validateChange(p,signerId,[quoteId],declinedAt);
@@ -92,9 +94,46 @@ export function requireBindRequests(p:PublishedProposal,ids:unknown) {
     throw new Error('Choose Request to bind for each marked line before signing. Decline closes the entire proposal.');
 }
 
+// The first signature records one explicit answer per marked quote. Unmarked
+// policies stay included. The second signature must reuse the first decision.
+export function policyDecision(p: PublishedProposal, requested: unknown, declined: unknown): ProposalDecision {
+  const rules = p.information?.program;
+  const marked = p.snapshot.declinableQuoteIds;
+  if (!p.snapshot.singleProgram || rules?.choiceMode !== 'POLICY_ELECTIONS' || !marked ||
+      marked.length !== rules.removableQuoteIds.length || new Set(marked).size !== marked.length ||
+      marked.some(id => !rules.removableQuoteIds.includes(id) || !p.optionalQuotes.some(q => q.id === id) ||
+        !p.snapshot.options.some(o => o.quoted && (o.quoteId ?? o.id) === id))) {
+    throw new Error('Review the marked policies with your representative.');
+  }
+  const yes = requested ?? [], no = declined ?? [];
+  const answers = Array.isArray(yes) && Array.isArray(no) ? [...yes, ...no] : [];
+  if (!Array.isArray(yes) || !Array.isArray(no) || answers.length !== marked.length ||
+      new Set(answers).size !== marked.length || !marked.every(id => answers.includes(id))) {
+    throw new Error('Choose Request to bind or Decline once for each marked policy.');
+  }
+  const decision = includedDecision(p.optionId, p.snapshot.options);
+  const excluded = new Set(p.snapshot.options.filter(o => no.includes(o.quoteId ?? o.id)).map(o => o.id));
+  for (const election of decision.elections) {
+    if (excluded.has(election.optionId)) election.choice = 'DECLINE';
+  }
+  return decision;
+}
+
+export function requirePolicyResponses(p: PublishedProposal, decision: ProposalDecision, requested: unknown, declined: unknown) {
+  if (p.information?.program?.choiceMode !== 'POLICY_ELECTIONS') {
+    requireBindRequests(p, requested);
+    return;
+  }
+  const expected = policyDecision(p, requested, declined);
+  if (expected.packageId !== decision.packageId || expected.elections.length !== decision.elections.length ||
+      expected.elections.some((e, i) => decision.elections[i].optionId !== e.optionId || decision.elections[i].choice !== e.choice)) {
+    throw new Error('The marked policies must match the signed decision.');
+  }
+}
+
 export function decisionLines(p:PublishedProposal){
   const program=p.information?.program;
-  if(program?.choiceMode!=='BIND_OR_DECLINE')return [];
+  if(!program?.choiceMode)return [];
   return p.optionalQuotes.filter(q=>program.removableQuoteIds.includes(q.id))
     .map(q=>({id:q.id,label:q.lines.join(', ')+' · '+q.carrierName}));
 }

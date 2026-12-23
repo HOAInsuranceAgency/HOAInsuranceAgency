@@ -28,7 +28,7 @@ it('refreshes other signer completion without submitting another signature',asyn
  render(<ProposalAcceptance request={request} previewToken="fictional"/>);
  expect(await screen.findByText('Your authorization is recorded. Other signer decisions or review items remain.')).toBeVisible();
     expect(screen.getByRole('heading',{name:'Both signatures recorded'})).toBeVisible();
-    expect(screen.getByText('4 · Done')).toHaveAttribute('aria-current','step');
+    expect(within(screen.getByRole('navigation',{name:'Proposal progress'})).getByText('Done')).toHaveAttribute('aria-current','step');
     expect(screen.queryByRole('button',{name:'Sign & authorize binding request'})).toBeNull();
  allDone=true;await userEvent.click(screen.getByRole('button',{name:'Refresh signing status'}));
  expect(await screen.findByText('All required authorizations received.')).toBeVisible();
@@ -158,4 +158,73 @@ it.each(['declineProgram','requestRemoval'])('recovers %s after a lost response 
   expect(screen.queryByRole('button',{name:'Sign acknowledgment'})).toBeNull();
   expect(request.mock.calls.map(([input])=>input.action)).toEqual(['view',action,'view']);
   expect(request.mock.calls[1][0]).toMatchObject(close?{quoteId:'crime',confirmEntireProposal:true}:{quoteIds:['crime']});
+});
+
+it('keeps verification private and guides the signer through only the unanswered policies in display order', async () => {
+  const property = {id:'base',carrierName:'Housing Mutual',lines:['Commercial Property'],premium:42000};
+  const additions = [
+    {id:'board',carrierName:'Board Mutual',lines:['D&O'],premium:2400},
+    {id:'crime',carrierName:'Fidelity Mutual',lines:['Crime/Fidelity'],premium:1250},
+  ];
+  const proposal = {
+    id:'program',version:3,accountName:'Cedar Hollow',packageId:'base-plan',packageName:'Association package',
+    quotes:[property], optionalQuotes:additions,
+    recommendation:{
+      optionId:'base-plan',optionalQuoteIds:['board','crime'],
+      rationale:'Property deductible: $10,000 per occurrence\nA note from the rep.\nTotal for the policy term: $45,650.00 including recorded fees.'
+    },
+    options:additions.map(q => ({id:q.id,quoteId:q.id,quoted:true,label:q.lines[0]})),
+    requestedEffectiveAt:'2027-03-01T05:01:00Z',requestedTimezone:'America/New_York',signerName:'Jordan Ellis',
+    wording:acceptanceWording({association:'Cedar Hollow',reference:'TEST',version:3,date:'December 23',agency:'HOA',singleProgram:true,declinableQuoteIds:['board','crime']}),
+    requiredSigners:1, signatures:[], acknowledged:false, authorizedToRequestBinding:false, problems:[],
+    program:{
+      choiceMode:'POLICY_ELECTIONS', removableQuoteIds:['board','crime'],
+      contact:{name:'Alex Morgan',email:'agent@example.invalid',phone:'555-0100'},
+      marketing:[{carrier:'Other carrier',price:'$39,500.00',coverage:'Property',highlights:'Different deductible'}]
+    }
+  };
+  const view = {reference:'TEST',expiresAt:'2027-01-01T12:00:00Z',maskedEmail:'j***@example.invalid'};
+  const request = vi.fn(async ({action}: Record<string,unknown>) => action === 'verifyCode'
+    ? {...view,verified:true,session:'test-session',proposal}
+    : {...view,verified:false});
+  render(<ProposalAcceptance request={request} previewToken="fictional" />);
+  expect(await screen.findByRole('img',{name:'HOA Insurance Agency'})).toBeVisible();
+  expect(screen.queryByText('Cedar Hollow')).toBeNull();
+  await userEvent.click(await screen.findByRole('button',{name:'Send verification code'}));
+  await userEvent.type(screen.getByLabelText('Six-digit code'),'123456');
+  await userEvent.click(screen.getByRole('button',{name:'Verify & review'}));
+  await screen.findByText('Cedar Hollow');
+  const summary = within(screen.getByLabelText('Your review summary'));
+  const current = () => document.querySelector(summary.getByRole('link',{name:'Review marked policies'}).getAttribute('href')!);
+  expect(current()).toHaveTextContent('Fidelity Mutual');
+  expect(screen.getAllByRole('radio',{name:'Request to bind'})).toHaveLength(2);
+  expect(screen.getByRole('button',{name:'Sign acknowledgment'})).toBeDisabled();
+  const decline=screen.getAllByRole('radio',{name:'Decline'})[0];
+  await userEvent.click(decline);
+  expect(summary.getByRole('heading',{name:'$44,400.00'})).toBeVisible();
+  const original = screen.getByText('Original proposal highlights · Before declines');
+  expect(original.closest('details')).not.toHaveAttribute('open');
+  await userEvent.click(original);
+  const highlights = within(original.closest('details')!).getAllByRole('listitem');
+  expect(highlights).toHaveLength(3);
+  expect(highlights[0]).toHaveTextContent('Property deductible: $10,000 per occurrence');
+  expect(highlights[1]).toHaveTextContent('A note from the rep.');
+  expect(highlights[2]).toHaveTextContent('Total for the policy term: $45,650.00 including recorded fees.');
+  expect(highlights[2]).toHaveClass('program-highlight-total');
+  expect(screen.queryByText(/Decline the entire proposal/)).toBeNull();
+  expect(screen.getByRole('button',{name:'Sign acknowledgment'})).toBeDisabled();
+  expect(current()).toHaveTextContent('Board Mutual');
+  await userEvent.click(screen.getAllByRole('radio',{name:'Request to bind'})[1]);
+  expect(summary.getByRole('heading',{name:'$44,400.00'})).toBeVisible();
+  await userEvent.click(screen.getAllByRole('radio',{name:'Request to bind'})[0]);
+  expect(summary.getByRole('heading',{name:'$45,650.00'})).toBeVisible();
+  expect(original).not.toBeInTheDocument();
+  expect(screen.getByRole('heading',{name:'Program highlights'})).toBeVisible();
+  await userEvent.click(decline);
+  expect(summary.getByRole('heading',{name:'$44,400.00'})).toBeVisible();
+  expect(summary.getByRole('link',{name:'Go to acknowledgment'})).toHaveAttribute('href','#client-intent');
+  expect(summary.getByRole('progressbar')).toHaveAttribute('value','1');
+  expect(summary.getByRole('link',{name:/Enter your name and role/})).toHaveAttribute('href','#client-title');
+  expect(summary.getByRole('link',{name:/Confirm your authority/})).toHaveAttribute('href','#client-authority');
+  expect(request.mock.calls.map(([input])=>input.action)).toEqual(['view','requestCode','verifyCode']);
 });
