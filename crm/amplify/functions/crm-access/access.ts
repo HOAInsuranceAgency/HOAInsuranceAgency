@@ -1,4 +1,5 @@
-import { finalPolicyNumber, needsCertificatePolicies } from "../../../../shared/certificatePolicy";
+import { finalPolicyNumber } from "../../../../shared/certificatePolicy";
+import { needsCertificatePolicies } from "../../../../shared/certificateReservation";
 import { assertQuoteDeletion } from './quote-deletion';
 import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { assertHoaCollection } from '../ipfs-invoice';

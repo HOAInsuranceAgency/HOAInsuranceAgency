@@ -1,7 +1,8 @@
 import { listAllPages } from "../../../shared/pagination";
 import { reserveCertificateNumber } from "./billingApi";
 import { assertGraphqlErrors } from "./apiResponse";
-import { finalPolicyNumber, needsCertificatePolicies } from "../../../shared/certificatePolicy";
+import { finalPolicyNumber } from "../../../shared/certificatePolicy";
+import { needsCertificatePolicies } from "../../../shared/certificateReservation";
 import { PDFDocument, PDFTextField } from "pdf-lib";
 import { aiFillGaps, fillAcord25, signatureFor, type AiFilledField } from "./acord";
 import { buildAcord25Values } from "./acord25";
