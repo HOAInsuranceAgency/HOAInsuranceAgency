@@ -1,3 +1,4 @@
+import { carrierFeeOnly } from '../../../../shared/carrierFeeOnly';
 import RecordTabStatus from "../../components/RecordTabStatus";
 import { invoiceDisplayStatus, isNonpayableAdjustmentStatement } from '../../../../shared/invoicePaymentStatus';
 import { usesIpfs } from "../../../../shared/ipfsCollection";
@@ -8,7 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { Table } from "../../components/ui/Table";
 import { useRef, useState } from "react";
-import { client, fmtDate, fmtMoney, type Contact, type Invoice, type InvoiceLine, type Policy, type Quote } from "../../lib/client";
+import { client, fmtDate, type Contact, type Invoice, type InvoiceLine, type Policy, type Quote } from "../../lib/client";
 import { listAllPages } from "../../../../shared/pagination";
 import { isAuthorizationError } from "../../../../shared/authorizationError";
 import { allWithAuthorizationPriority } from "../../lib/allWithAuthorizationPriority";
@@ -16,7 +17,7 @@ import { useAsyncResource } from "../../lib/useAsyncResource";
 import { SaveStatus, useSaveStatus } from "../../components/SaveStatus";
 import { BillingFlowchart } from "../../components/billing-flowchart/BillingFlowchart";
 import { InvoiceEditor } from "../../components/InvoiceEditor";
-import { invoiceTotals, premiumLineFromPolicy } from "../../../../shared/invoiceTotals";
+import { formatMoney, invoiceTotals, premiumLineFromPolicy } from "../../../../shared/invoiceTotals";
 import {
   brokerFeeLineFromSource,
   findAdjustmentOriginal,
@@ -64,16 +65,16 @@ export function addDays(isoDay: string, days: number): string {
 /** How long an association gets to pay, unless a producer changes it. */
 export const DEFAULT_TERM_DAYS = 14;
 
-export function InvoicesTab({ accountId }: { accountId: string }) {
+export function InvoicesTab({ accountId, initialInvoiceId }: { accountId: string; initialInvoiceId?: string }) {
   return (
     <>
       <BillingFlowchart />
-      <InvoicesTabContent key={accountId} accountId={accountId} />
+      <InvoicesTabContent key={`${accountId}:${initialInvoiceId ?? ""}`} accountId={accountId} initialInvoiceId={initialInvoiceId} />
     </>
   );
 }
 
-function InvoicesTabContent({ accountId }: { accountId: string }) {
+function InvoicesTabContent({ accountId, initialInvoiceId }: { accountId: string; initialInvoiceId?: string }) {
   const res = useAsyncResource(
     async () => {
       /**
@@ -131,7 +132,7 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
   const permissions = useAccountPermissions();
   const createStatus = useSaveStatus();
   const creating = useRef(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialInvoiceId ?? null);
   const [editorBusy, setEditorBusy] = useState(false);
   /** "policy:<id>" | "quote:<id>" — the anchor the next invoice bills. */
   const [anchorKey, setAnchorKey] = useState("");
@@ -278,16 +279,22 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
   // PAID and VOID free the slot — voiding a bill is how a policy gets
   // billed again. The rule itself is the pure module's, with its tests.
   const busyAnchors = liveAnchorIds(invoices, lines);
+  // Payment releases a premium invoice slot for adjustments, never a second original fee.
+  const paidIds = new Set(invoices.filter(i=>i.status==='PAID').map(i=>i.id));
+  const settledFees = new Set(lines.filter(l=>l.kind==='BROKER_FEE' && paidIds.has(l.invoiceId)).map(l=>l.brokerFeeQuoteId));
   for (const policy of policies) {
     if (policy.groupedDraftInvoiceId) busyAnchors.add(policy.id);
-    if (policy.quoteId && (policy.groupedDraftInvoiceId || (policy.carrierBillType === "DIRECT" && policy.carrierBillToAgency !== true))) busyAnchors.add(policy.quoteId);
+    if (policy.quoteId && (policy.groupedDraftInvoiceId || (!carrierFeeOnly(policy) && policy.carrierBillType === "DIRECT" && policy.carrierBillToAgency !== true))) busyAnchors.add(policy.quoteId);
   }
   const adjustmentOriginals = new Map(policies.map(policy => [policy.id, findAdjustmentOriginal(policy, invoices, lines)]));
   const initialPolicyIds = new Set(unbilledAgencyPolicies(policies, busyAnchors).map(policy => policy.id));
-  const openPolicies = policies.filter(policy => !usesIpfs(policy) && policy.billType !== "DIRECT" && (policy.carrierBillType !== "DIRECT" || policy.carrierBillToAgency === true) && !busyAnchors.has(policy.id)
+  const openPolicies = policies.filter(policy => carrierFeeOnly(policy)
+    ? policy.status === "ACTIVE" && !!policy.quoteId && !settledFees.has(policy.quoteId) && !policy.brokerFeeCollected && !busyAnchors.has(policy.id) && !busyAnchors.has(policy.quoteId)
+    : !usesIpfs(policy) && policy.billType !== "DIRECT" && (policy.carrierBillType !== "DIRECT" || policy.carrierBillToAgency === true) && !busyAnchors.has(policy.id)
     && (!policy.quoteId || !busyAnchors.has(policy.quoteId))
     && (initialPolicyIds.has(policy.id) || adjustmentOriginals.get(policy.id)));
-  const openQuotes = invoiceableQuotes(quotes, busyAnchors, isOpenQuoteStatus);
+  const openQuotes = invoiceableQuotes(quotes, busyAnchors, isOpenQuoteStatus)
+    .filter(quote=>!carrierFeeOnly(quote) || !settledFees.has(quote.id));
   const anchorAvailable = openPolicies.some(policy => anchorKey === `policy:${policy.id}`) ||
     openQuotes.some(quote => anchorKey === `quote:${quote.id}`);
   return (
@@ -297,9 +304,10 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
       {!res.error && !res.refreshError && <RecordTabStatus label="Invoice work summary" metrics={[
         {label:"Drafts",value:invoices.filter(i=>i.status==='DRAFT').length},
         {label:"Awaiting payment",value:invoices.filter(i=>['SENT','PAYMENT_FAILED'].includes(invoiceDisplayStatus(i))&&!isNonpayableAdjustmentStatement(i)).length},
+        {label:"Processing",value:invoices.filter(i=>i.status==='PROCESSING').length},
         {label:"Failed invoices",value:invoices.filter(i=>invoiceDisplayStatus(i)==='PAYMENT_FAILED').length,attention:true},
         {label:"Paid",value:invoices.filter(i=>i.status==='PAID').length},
-      ]}>{invoices.some(i=>invoiceDisplayStatus(i)==='PAYMENT_FAILED') ? "Open failed invoices to review the payment attempt and client follow-up. A failed attempt leaves the invoice outstanding." : invoices.some(i=>i.status==='DRAFT') ? "Open draft invoices to confirm charges, recipient and payment terms before sending." : "Review invoice status and due dates below. Choose an eligible policy or quote when you need a new invoice."}</RecordTabStatus>}
+      ]}>{invoices.some(i=>invoiceDisplayStatus(i)==='PAYMENT_FAILED') ? "Open failed invoices to review the payment attempt and client follow-up. A failed attempt leaves the invoice outstanding." : invoices.some(i=>i.status==='PROCESSING') ? "Payment is processing. Wait for confirmation before following up with the client." : invoices.some(i=>i.status==='DRAFT') ? "Open draft invoices to confirm charges, recipient and payment terms before sending." : "Review invoice status and due dates below. Choose an eligible policy or quote when you need a new invoice."}</RecordTabStatus>}
       <div className="card invoice-record-list">
         <div className="card-head">
           <h2>Invoices</h2>
@@ -320,13 +328,13 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
                   {p.effectiveDate ? ` (${p.effectiveDate})` : ""}
                   {p.billType ? "" : " — bill type not recorded"}
                   {p.status && p.status !== "ACTIVE" ? ` — ${p.status.replaceAll("_", " ").toLowerCase()}` : ""}
-                  {adjustmentOriginals.get(p.id) ? " — endorsement/audit adjustment" : ""}
+                  {carrierFeeOnly(p) ? " — HOA broker fee only" : adjustmentOriginals.get(p.id) ? " — endorsement/audit adjustment" : ""}
                 </option>
               ))}
               {openQuotes.map((q) => (
                 <option key={q.id} value={`quote:${q.id}`}>
                   Quote — {(q.lines ?? []).filter(Boolean).join(", ") || "coverage"}
-                  {q.effectiveDate ? ` (${q.effectiveDate})` : ""}
+                  {q.effectiveDate ? ` (${q.effectiveDate})` : ""}{carrierFeeOnly(q) && " — HOA broker fee only"}
                 </option>
               ))}
             </Select>
@@ -379,7 +387,7 @@ function InvoicesTabContent({ accountId }: { accountId: string }) {
                         <Badge {...statusBadge(INVOICE_STATUS_BADGE, invoiceDisplayStatus(inv))} />
                       </td>
                       <td className="num">
-                        {fmtMoney(invoiceTotals(own).retail)}
+                        {formatMoney(invoiceTotals(own).retail)}
                       </td>
                       <td className="row-action">
                         <Button variant="link"

@@ -1,3 +1,4 @@
+import { CLIENT_PAYS_LABELS } from "../../lib/clientPaysLabels";
 import chartImage from "./client-billing-flowchart.png";
 import printableChart from "./client-billing-flowchart.pdf?url";
 import "./BillingFlowchart.css";
@@ -5,19 +6,19 @@ import "./BillingFlowchart.css";
 export function BillingFlowchart() {
   return (
     <details className="card billing-flowchart">
-      <summary>Billing flowchart — carrier, HOA CRM or IPFS?</summary>
+      <summary>Billing flowchart — {CLIENT_PAYS_LABELS.DIRECT}, {CLIENT_PAYS_LABELS.AGENCY} or {CLIENT_PAYS_LABELS.IPFS}?</summary>
       <img src={chartImage} width="1400" height="1082" alt="" loading="lazy" />
       <div className="billing-flowchart-text">
         <h3>Who bills the client?</h3>
         <dl>
-          <dt>No broker fee and no IPFS request → use carrier direct bill when available</dt>
+          <dt>Carrier offers direct bill, no broker fee and no IPFS request → {CLIENT_PAYS_LABELS.DIRECT}</dt>
           <dd>The client pays the carrier in full or on the carrier’s installment plan. HOA collects $0. Skip the HOA CRM invoice.</dd>
           <dt>Broker fee, IPFS request or agency bill only → use agency billing</dt>
-          <dd>Select agency bill when the carrier offers it. If the carrier offers only direct bill, set the billing address on the carrier’s bill to HOA Insurance Agency. On the quote, set Client pays to HOA CRM or IPFS.</dd>
+          <dd>Select agency bill when the carrier offers it. If the carrier offers only direct bill, set the billing address on the carrier’s bill to HOA Insurance Agency. On the quote, set Client pays to {CLIENT_PAYS_LABELS.AGENCY} or {CLIENT_PAYS_LABELS.IPFS}.</dd>
         </dl>
         <h3>For agency billing, which platform collects payment?</h3>
         <dl>
-          <dt>Paid in full → HOA CRM</dt>
+          <dt>Paid in full → {CLIENT_PAYS_LABELS.AGENCY}</dt>
           <dd>Invoice the full policy charges and itemize any broker fee. HOA collects the invoice amount and pays the amount due to the carrier.</dd>
           <dt>IPFS with no broker fee or a fee at or below the cap → IPFS only</dt>
           <dd>IPFS collects the down payment and installments. HOA collects $0 from the client.</dd>

@@ -11,7 +11,7 @@ export async function quoteExtractionHistory(input: Record<string, unknown>) {
   // Explicit projection: previousQuote may contain commission and other internal fields.
   return { history: entries.map(({ id, data: d }) => ({ id, quoteId: d.quoteId, documentId: d.documentId,
     documentName: d.documentName || 'Carrier PDF', sourceVersion: d.sourceVersion, confirmedAt: d.confirmedAt, actor: d.actor,
-    hasArchivedSource:!!(d as QuoteExtractionHistory & {archivedSource?:ArchivedEvidence}).archivedSource, offer: d.offer, values: d.values, previousValues: d.previousValues,
+    hasArchivedSource:!!(d as QuoteExtractionHistory & {archivedSource?:ArchivedEvidence}).archivedSource, offer: d.offer, extraIds:d.extraIds??[], values: d.values, previousValues: d.previousValues,
   })).sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt)) };
 }
 

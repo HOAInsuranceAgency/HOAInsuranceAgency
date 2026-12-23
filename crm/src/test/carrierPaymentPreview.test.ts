@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { commissionPolicy } from './commissionFixtures';
-import type { CarrierPaymentArrangement } from '../../../shared/commissions';
+import { receiptOnlyCarrierTerms, type CarrierPaymentArrangement } from '../../../shared/commissions';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), requireRecord: vi.fn() }));
 vi.mock('../../amplify/functions/commissions/store', () => ({ get: h.get }));
@@ -27,7 +27,7 @@ beforeEach(() => {
 it('returns only the selected arrangement summary, without private evidence or other carrier rules', async () => {
   const result = await previewCarrierPaymentTerms(event());
   expect(h.requireRecord).toHaveBeenCalledExactlyOnceWith('Quote', 'q');
-  expect(result).toEqual({ carrierTermsVersion: 1, basis: 'WRITTEN', payment: {
+  expect(result).toEqual({ carrierTermsVersion: 1, setupPending: false, basis: 'WRITTEN', payment: {
     id: 'written-direct', payor: 'Harbor MGA', trigger: 'EFFECTIVE', cadence: 'MONTHLY',
     lagDays: 5, cutoffDay: 25, paymentDay: 15,
   } });
@@ -42,12 +42,17 @@ it('checks quote access before reading the private carrier ledger', async () => 
 it('does not infer structured timing from a legacy carrier schedule', async () => {
   h.get.mockResolvedValue(commissionPolicy().carrierTerms);
   expect(await previewCarrierPaymentTerms(event())).toEqual({
-    carrierTermsVersion: 1, basis: 'COLLECTED',
+    carrierTermsVersion: 1, setupPending: false, basis: 'COLLECTED',
   });
 });
-it('rejects missing matches and invalid bill types without returning another arrangement', async () => {
-  await expect(previewCarrierPaymentTerms(event('AGENCY'))).rejects.toThrow();
+it('flags missing matches for follow-up and rejects invalid bill types without returning another arrangement', async () => {
+  expect(await previewCarrierPaymentTerms(event('AGENCY'))).toEqual({carrierTermsVersion: 1, setupPending: true, basis: 'UNSPECIFIED'});
   h.get.mockClear();
   await expect(previewCarrierPaymentTerms(event('MONTHLY'))).rejects.toThrow('Choose a bill type');
   expect(h.get).not.toHaveBeenCalled();
+});
+
+it('previews explicit receipt-only tracking without inventing or exposing carrier payment rules', async () => {
+  h.get.mockResolvedValue(receiptOnlyCarrierTerms({ id: 'c', name: 'Carrier', version: 3 }));
+  expect(await previewCarrierPaymentTerms(event())).toEqual({ carrierTermsVersion: 3, setupPending: false, basis: 'UNSPECIFIED' });
 });

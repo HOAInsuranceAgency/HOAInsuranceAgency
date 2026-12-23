@@ -1,3 +1,6 @@
+import {quotePropertyScheduleChecks} from './quotePropertySchedule';
+import { loadOptionalProposalQuotes, resolveProposalInformation } from './proposalPreparation';
+import { readProposalDesign, proposalDesignChecks } from './proposalDesign';
 import { AccountAccess } from '../crm-access/access';
 import type { Identity } from '../crm-access/policy';
 import type { RoleRequest } from '../crm-access/active-role';
@@ -30,7 +33,7 @@ interface FrozenFile { id: string; name: string; key: string; contentType: strin
 interface HtmlResource { tag:string; attribute:string; url:string; }
 interface MessageContentProof { schema:1; subject:string; semanticHtml:string; authoredHtml:string; authoredText:string; signedText:string; signatureSha256:string; resources:HtmlResource[]; }
 interface NativeImageAlias { native:string; source:string; }
-interface PreviewRecord { actor: string; preview: BusinessDeliveryPreview; sourceFingerprint: string; files: FrozenFile[]; reference: string; memberVersion: number; allowedRecipients: string[]; commercialVersion?:number; contentProof?:MessageContentProof; }
+interface PreviewRecord { proposalPreparationHash?:string; proposalDesignHash?: string; actor: string; preview: BusinessDeliveryPreview; sourceFingerprint: string; files: FrozenFile[]; reference: string; memberVersion: number; allowedRecipients: string[]; commercialVersion?:number; contentProof?:MessageContentProof; }
 interface AttemptRecord extends BusinessDeliveryAttempt { actor: string; previewId: string; previewHash: string; requestHash: string; reference: string; facts: string[]; files: FrozenFile[]; quoteTerms: Record<string,string>; sender: BusinessDeliverySender; sourceFingerprint: string; frontMessageId?: string; lastCheckedBy?:string; lastCheckedAt?:string; contentProof?:MessageContentProof; nativeImageAliases?:NativeImageAlias[]; }
 interface TargetPointer { accountId:string; kind:string; recordId:string; attemptId:string; }
 interface MessagePointer { accountId:string; attemptId:string; }
@@ -234,6 +237,15 @@ export async function businessDeliveryContext(input:{accountId:string},actor:str
   return context;
 }
 /** Freeze the PDF and selected attachments once; prepare never regenerates them. */
+// A package's contact check already guards this workflow key. Ensure the
+// authorization and design reads saw the same assignment before reusing it.
+function deliveryWorkflowChecks(workflow:Row<LeadWorkflow>|undefined, design?:Awaited<ReturnType<typeof readProposalDesign>>) {
+  if (!design) return workflow ? [check(workflow)] : [];
+  if (workflow?.version!==design.workflow?.version || workflow?.data.salespersonId!==design.workflow?.data.salespersonId)
+    throw businessValidation('The account assignment changed. Review a new preview.');
+  return [];
+}
+
 export async function previewBusinessDelivery(input:BusinessDeliverySelection,actor:string,access:ServerAccess={admin:false}):Promise<BusinessDeliveryPreview> {
   const workflow=await accountAccess(input.accountId,actor,access);
   const source=await loadDeliverySource(input),identity=await sender(actor),selected=await thread(input.accountId,input.conversationId);
@@ -245,8 +257,17 @@ export async function previewBusinessDelivery(input:BusinessDeliverySelection,ac
     files.push({id:fileId,name:cleanName(name),key,contentType,size:data.length,sha256:fileHash(data),...(sourceKey?{sourceKey}:{})});
   };
   let feeLink: string | undefined, feeSigned = false;
+  let proposalPreparationHash:string|undefined;const preparationChecks:Write[]=[];
+  let proposalState: Awaited<ReturnType<typeof readProposalDesign>> | undefined;
   if(input.kind==='PACKAGE'){
-    const proposal=await createBusinessProposalPdf({account:source.account,packageName:source.packageName!,requiredLines:source.requiredLines,quotes:source.quotes,hasSourceDocuments:source.files.length > 0,reference,preparedAt:new Date().toISOString()});await add(`proposal:${input.recordId}`,proposal.filename,proposal.bytes);
+    proposalState=await readProposalDesign(input.accountId,input.recordId);
+    const {design}=proposalState;
+    const preparation=design.customization.preparation;
+    const mapped=preparation?await resolveProposalInformation(source,preparation,[input.recordId]):undefined;
+    const optional=preparation?await loadOptionalProposalQuotes(source,preparation.optionalQuoteIds):undefined;
+    if(mapped&&optional){preparationChecks.push(...mapped.checks,...optional.checks);proposalPreparationHash=hash(canonical({information:mapped.information,optionalQuotes:optional.optionalQuotes}));}
+    preparationChecks.push(...await quotePropertyScheduleChecks(input.accountId,[...source.quotes,...(optional?.optionalQuotes??[])],preparationChecks));
+    const proposal=await createBusinessProposalPdf({design,...(preparation?{information:mapped?.information,optionalQuotes:optional?.optionalQuotes,alternatives:[{id:input.recordId,name:source.packageName!,quoteIds:source.quotes.map(q=>q.id)}]}:{}),account:source.account,packageName:source.packageName!,requiredLines:source.requiredLines,quotes:source.quotes,hasSourceDocuments:source.files.length > 0,reference,preparedAt:new Date().toISOString()});await add(`proposal:${input.recordId}`,proposal.filename,proposal.bytes);
     if(source.quotes.some(quote=>brokerFeeCents(quote.brokerFee)>0)) {
       const prepared=await prepareBrokerFeeAgreement(input.accountId,source.quotes.map(quote=>({...quote,...(source.ipfsQuoteRefs[quote.id] ? {ipfsQuoteRef:source.ipfsQuoteRefs[quote.id]} : {}),accountId:input.accountId,terms:JSON.parse(source.quoteTerms[quote.id]).terms})));
       const agreement=await getAgreement(prepared.agreementId);if(!agreement)throw businessValidation('The fee agreement could not be loaded. Review a fresh proposal preview');
@@ -259,8 +280,8 @@ export async function previewBusinessDelivery(input:BusinessDeliverySelection,ac
   const subject=selected.subject??source.title,contentProof=freezeContent(subject,body,identity.signatureHtml);
   const preview:BusinessDeliveryPreview={id,previewId:id,previewHash:'',selection:{accountId:input.accountId,kind:input.kind,recordId:input.recordId,conversationId:selected.id,documentIds:input.documentIds ?? []},sender:identity.sender,conversationId:selected.id,conversationLabel:selected.label,subject,body,facts:source.facts,quotes:source.quotes,attachments:files.map(f=>({id:f.id,name:f.name,contentType:f.contentType,size:f.size,sha256:f.sha256})),warnings:['Nothing has been sent. Review every attachment and recipient in Front before sending.',...(input.kind==='PACKAGE'?['Use client-facing carrier quotations and required notices. Check selected source documents for private agency compensation and wholesaler payment instructions.']:[]),...(input.kind==='PACKAGE' && source.files.length===0?['No carrier quotation PDFs are selected. The proposal contains recorded terms only; review the carrier quotations before sending.']:[])],expiresAt:new Date(Date.now()+600_000).toISOString()};
   preview.previewHash=hash(canonical({actor,preview,sourceFingerprint:source.fingerprint}));
-  const stored=row('BUSINESS_PREVIEW',id,{actor,preview,sourceFingerprint:source.fingerprint,files,reference,memberVersion:identity.member.version,allowedRecipients:selected.allowedRecipients,commercialVersion:source.commercial?.version,contentProof} satisfies PreviewRecord,{accountId:input.accountId});
-  await commit([put(stored),...(workflow?[check(workflow)]:[]),check(identity.member),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);
+  const stored=row('BUSINESS_PREVIEW',id,{...(proposalPreparationHash?{proposalPreparationHash}:{}),...(proposalState?{proposalDesignHash:hash(canonical(proposalState.design))}:{}),actor,preview,sourceFingerprint:source.fingerprint,files,reference,memberVersion:identity.member.version,allowedRecipients:selected.allowedRecipients,commercialVersion:source.commercial?.version,contentProof} satisfies PreviewRecord,{accountId:input.accountId});
+  await commit([put(stored),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,input.recordId,proposalState):[]),...deliveryWorkflowChecks(workflow,proposalState),check(identity.member),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);
   return preview;
 }
 async function freshPreview(input:PrepareBusinessDraftInput,actor:string) {
@@ -366,6 +387,19 @@ export async function prepareBusinessDraft(input:PrepareBusinessDraftInput,actor
   const requestHash=hash(canonical({...input,...recipients}));
   if(existing){if(existing.data.requestHash!==requestHash)throw new Error('This draft request ID was already used for different content or recipients');return attemptDto(existing.data);}
   const stored=await freshPreview(input,actor),p=stored.data.preview,source=await loadDeliverySource(p.selection),identity=await sender(actor),selected=await thread(input.accountId,p.conversationId);
+  const proposalState=p.selection.kind==='PACKAGE'?await readProposalDesign(input.accountId,p.selection.recordId):undefined;
+  if(proposalState && stored.data.proposalDesignHash!==hash(canonical(proposalState.design)))throw businessValidation('The proposal template, content or representative changed. Review a fresh preview.');
+  const preparationChecks:Write[]=[];
+  const preparation=proposalState?.design.customization.preparation;
+  if(preparation){
+    const mapped=await resolveProposalInformation(source,preparation,[p.selection.recordId]);
+    const optional=await loadOptionalProposalQuotes(source,preparation.optionalQuoteIds);
+    if(stored.data.proposalPreparationHash!==hash(canonical({information:mapped.information,optionalQuotes:optional.optionalQuotes})))throw businessValidation('Proposal information or optional coverage changed. Review a fresh preview.');
+    preparationChecks.push(...mapped.checks,...optional.checks);
+    preparationChecks.push(...await quotePropertyScheduleChecks(input.accountId,[...source.quotes,...optional.optionalQuotes],preparationChecks));
+  }else if(p.selection.kind==='PACKAGE'){
+    preparationChecks.push(...await quotePropertyScheduleChecks(input.accountId,source.quotes));
+  }
   const targetId=`business-target:${hash(canonical([input.accountId,p.selection.kind,p.selection.recordId]))}`,target=await get<TargetPointer>(targetId),prior=target?await get<AttemptRecord>(target.data.attemptId):undefined;
   if(target && (!prior || prior.accountId!==input.accountId || prior.data.kind!==p.selection.kind || prior.data.recordId!==p.selection.recordId))throw new Error('The previous draft attempt needs administrator review before preparing another');
   if(prior && ['PREPARING','UNKNOWN'].includes(prior.data.state))throw new Error('An earlier draft attempt for this item is still preparing or needs review. Check its history before creating another');
@@ -377,7 +411,7 @@ export async function prepareBusinessDraft(input:PrepareBusinessDraftInput,actor
   const data:AttemptRecord={id,requestId:input.requestId,accountId:input.accountId,kind:p.selection.kind,recordId:p.selection.recordId,state:'PREPARING',from:p.sender.senderEmail,to:recipients.to,cc:recipients.cc,conversationId:selected.id,preparedAt:new Date().toISOString(),actor,previewId:stored.id,previewHash:p.previewHash,requestHash,reference:stored.data.reference,facts:p.facts,files:stored.data.files,quoteTerms:source.quoteTerms,sender:p.sender,sourceFingerprint:source.fingerprint,contentProof:stored.data.contentProof};
   const intent=row('BUSINESS_DELIVERY',id,data,{accountId:input.accountId});
   const pointer=row('BUSINESS_TARGET',targetId,{accountId:input.accountId,kind:p.selection.kind,recordId:p.selection.recordId,attemptId:id} satisfies TargetPointer,{accountId:input.accountId,previous:target});
-  try{await commit([put(intent),put(pointer,target),...(prior?[check(prior)]:[]),put(row('BUSINESS_REFERENCE',`business-reference:${data.reference}`,{attemptId:id,accountId:input.accountId},{accountId:input.accountId})),check(stored),check(identity.member),...(workflow?[check(workflow)]:[]),...(selected.link?[check(selected.link)]:[]),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);}catch(error){
+  try{await commit([put(intent),...preparationChecks,...(proposalState?proposalDesignChecks(input.accountId,p.selection.recordId,proposalState):[]),put(pointer,target),...(prior?[check(prior)]:[]),put(row('BUSINESS_REFERENCE',`business-reference:${data.reference}`,{attemptId:id,accountId:input.accountId},{accountId:input.accountId})),check(stored),check(identity.member),...deliveryWorkflowChecks(workflow,proposalState),...(selected.link?[check(selected.link)]:[]),...deliverySourceChecks(source),absent(`deleted-account:${input.accountId}`),activeTeamUserCheck(actor)]);}catch(error){
     if(!conflict(error))throw error;existing=await get<AttemptRecord>(id);if(existing){if(existing.data.requestHash===requestHash)return attemptDto(existing.data);throw new Error('This request ID was claimed by another draft attempt. Check its status before changing it');}
     const claimed=await get<TargetPointer>(targetId);if(claimed?.data.attemptId!==target?.data.attemptId)throw new Error('Another draft attempt claimed this item. Check its history before creating another');
     throw businessValidation('The source changed while preparing the draft. Review it again');

@@ -1,0 +1,35 @@
+.paper-signing{border:1px solid var(--border);border-top:3px solid #d3ac5a;border-radius:12px;background:var(--panel,#fff);overflow:hidden;box-shadow:0 3px 16px #132a4a05}
+.paper-signing__header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;border-bottom:1px solid var(--border)}
+.paper-signing__header h3{margin:0;font-size:18px}.paper-signing__header p{margin:4px 0 0;color:var(--muted);font-size:12px}
+.workflow-tag{display:inline-flex;align-items:center;padding:5px 10px;border:1px solid #dce5ef;border-radius:20px;background:#f7f9fc;font-size:11px;color:var(--muted);white-space:nowrap}
+.paper-signing__layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,27%)}
+.paper-signing__main{padding:0 24px 22px;min-width:0}.paper-signing__main>.ui-tabs{margin:0 0 20px}.paper-signing__content{outline-offset:5px}
+.workflow-section-heading h4{margin:0 0 5px}.workflow-section-heading p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.paper-signing .form-grid.paper-signing__fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px;margin:20px 0;align-items:start}
+.paper-signing .field{display:flex;flex-direction:column;font-size:13px}.paper-signing .field small{font-size:11px;line-height:1.5;color:var(--muted)}
+.paper-signing .paper-signing__wide{grid-column:1/-1}.paper-signing__options{margin-top:24px}.paper-signing__options h4{margin:0}
+.workflow-optional{border:0;border-top:1px solid var(--border);padding:12px 0;margin:4px 0}
+.workflow-optional>summary{font-size:13px;font-weight:500;color:var(--navy)}.workflow-optional>summary span{font-weight:400;color:var(--muted);font-size:11px;margin-left:6px}.workflow-optional .field{margin:14px 0 0}
+.paper-signing__actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:18px;border-top:1px solid var(--border);margin-top:10px}.paper-signing__actions>span{font-size:12px;color:var(--muted)}
+.paper-signing__aside{padding:24px;background:#f7f9fc;border-left:1px solid var(--border);min-width:0}
+.paper-signing__steps{list-style:none;padding:0;margin:20px 0;counter-reset:paper-step;display:grid;gap:20px}.paper-signing__steps li{position:relative;padding-left:35px;counter-increment:paper-step}.paper-signing__steps li:before{content:counter(paper-step);position:absolute;left:0;top:0;border:1px solid #d7e1ed;border-radius:50%;width:23px;height:23px;display:grid;place-items:center;background:white;color:var(--navy);font-size:11px;font-weight:600}.paper-signing__steps strong{font-size:12px;display:block}.paper-signing__steps span{display:block;color:var(--muted);font-size:12px;line-height:1.5;margin-top:4px}
+.paper-signing__note{border-top:1px solid var(--border);padding-top:18px;margin-top:20px;font-size:12px;line-height:1.5}.paper-signing__note strong{font-weight:600;color:var(--navy)}.paper-signing__note p{color:var(--muted);margin:6px 0 0}
+.paper-signing__packets{list-style:none;padding:0;margin:14px 0;max-height:380px;overflow:auto}.paper-signing__packets li{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.paper-signing__packets strong{font-size:13px}.paper-signing__packets span,.paper-signing__packets small{font-size:12px;color:var(--muted)}.paper-signing__packets button{margin-top:2px}
+.paper-signing__source-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:24px}.paper-signing__source-heading h4,.paper-signing__group-title{margin:0}.paper-signing__group-title{padding-top:20px;border-top:1px solid var(--border)}
+.paper-signing__checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px;padding:14px 16px;border:1px solid var(--border);border-radius:8px;margin:20px 0;background:#fafbfd;min-width:0}.paper-signing__checks legend{padding:0 6px;font-size:12px;font-weight:600;color:var(--navy)}.paper-signing .paper-signing__checks .proposal-section-choice{padding:6px 0;font-size:12px}
+.paper-signing__download{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px;padding:14px 16px;background:#eef5fb;border:1px solid #cddff0;border-radius:8px}.paper-signing__download strong{display:block;font-size:13px}.paper-signing__download small{display:block;font-size:11px;color:var(--muted);margin-top:3px}.paper-signing__download a{font-size:13px;font-weight:600;white-space:nowrap}.paper-signing__notice{font-size:12px;color:var(--muted);margin:12px 0 0}
+.proposal-signing-editor>.paper-signing-disclosure{padding:0 18px;margin:16px 0}.paper-signing-disclosure>.paper-signing{border:0;border-radius:0;box-shadow:none;margin:0 -18px}.paper-signing-disclosure .paper-signing__header{padding-top:8px}
+@media(min-width:1600px){.paper-signing .paper-signing__identity{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1000px){.paper-signing__layout{grid-template-columns:1fr}.paper-signing__aside{border-left:0;border-top:1px solid var(--border)}.paper-signing__steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.paper-signing__packets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;max-height:240px}}
+@media(max-width:600px){.paper-signing__header{padding:16px;align-items:flex-start}.paper-signing__main{padding:0 16px 18px}.paper-signing__aside{padding:18px 16px}.paper-signing .form-grid.paper-signing__fields,.paper-signing__checks,.paper-signing__steps,.paper-signing__packets{grid-template-columns:1fr}.paper-signing__download,.paper-signing__source-heading{align-items:flex-start;flex-direction:column}.paper-signing__header .workflow-tag{white-space:normal;text-align:center}.paper-signing__checks{padding:10px 12px}}
+
+.paper-signing__confirmed {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-left: 3px solid #d3ac5a;
+  border-radius: 4px;
+  background: #f5f8fc;
+  overflow-wrap: anywhere;
+}
+.paper-signing__confirmed :is(h4, p) { margin: 0; }
+.paper-signing__confirmed > * + * { display: block; margin-top: 6px; }

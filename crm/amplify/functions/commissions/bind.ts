@@ -1,8 +1,11 @@
+import { newPolicyHandoff } from '../communications/policyHandoff';
+import { confirmedBindingChecks } from '../communications/bindingWorkflow';
 import { agencyDay } from '../../../../shared/agencyTime';
 import { getFee } from '../broker-fees/store';
 import { packageFeeBindingWrites } from '../broker-fees/packageFeeBinding';
 import { ipfsFinancedCents, usesIpfs, validateCollectionRoute } from '../../../../shared/ipfsCollection';
 import { brokerFeeCents } from '../../../../shared/brokerFees';
+import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { normalizeClientConditions, normalizePassThroughCharges } from '../../../../shared/passThroughCharges';
 import { brokerFeeBindWrites } from '../broker-fees/bindValidation';
 import { reconcileQuotePayments } from '../broker-fees/payments';
@@ -64,7 +67,7 @@ export async function bindPolicy(event: Event, input: Data) {
       throw new Error(
         'The quote account changed after binding. Review the original policy before continuing.',
       );
-    if (previous.ipfsCollectionRef && (input.ipfsConfirmed !== true || typeof input.ipfsAgreementRef !== 'string' || normalizedIpfsRef(input.ipfsAgreementRef) !== normalizedIpfsRef(previous.ipfsCollectionRef)))
+    if (previous.ipfsCollectionRef && (input.ipfsConfirmed !== true || typeof input.ipfsAgreementRef !== 'string' || normalizedIpfsRef(input.ipfsAgreementRef) !== normalizedIpfsRef(String(previous.ipfsCollectionRef))))
       throw new Error('This term is already bound. Review the original IPFS agreement reference.');
     if (!previous.ipfsCollectionRef && (input.ipfsAgreementRef != null || input.ipfsConfirmed != null))
       throw new Error('This policy was already bound without IPFS collection.');
@@ -78,6 +81,7 @@ export async function bindPolicy(event: Event, input: Data) {
     throw new Error('The quote changed. Refresh and confirm its exact terms.');
   if (quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote))
     throw new Error('Renew client authorization for the changed policy terms before binding.');
+  const verifiedBinding = issuedRenewal ? undefined : await confirmedBindingChecks(accountId, quoteId);
   const billType = input.billType;
   if (billType !== 'AGENCY' && billType !== 'DIRECT')
     throw new Error('Choose a bill type.');
@@ -158,7 +162,7 @@ export async function bindPolicy(event: Event, input: Data) {
     throw new Error('Choose an active original writer.');
   const commercialPlan = commercial?.data as CommercialPlan | undefined;
   const transaction = issuedRenewal || quote.renewalPolicyId ? 'RENEWAL' : 'NEW';
-  if (commercialPlan?.selectedOptionId && transaction === 'NEW') {
+  if (!verifiedBinding && commercialPlan?.selectedOptionId && transaction === 'NEW') {
     const selected = commercialPlan.options.find((o) => o.id === commercialPlan.selectedOptionId);
     if (
       !selected?.quoteIds.includes(quoteId) ||
@@ -177,18 +181,25 @@ export async function bindPolicy(event: Event, input: Data) {
     setupIssues.push('Configure the carrier commission payment terms.');
   }
   const at = new Date().toISOString(), today = agencyDay(at);
-  const selectedCarrierTerms = carrierTerms && selectCarrierPaymentTerms(carrierTerms, {
-    effectiveDate,
-    lines: quote.lines.filter((line): line is string => typeof line === 'string'),
-    billType: carrierBillType,
-    transaction,
-  });
-  if (
-    carrierTerms?.arrangements?.length &&
-    (input.carrierTermsVersion !== carrierTerms.version ||
-      input.carrierArrangementId !== selectedCarrierTerms?.payment?.id)
-  )
-    throw new Error('Carrier payment terms changed or were not confirmed. Review and confirm the current payment terms before binding.');
+  let selectedCarrierTerms: ReturnType<typeof selectCarrierPaymentTerms> | undefined;
+  if (carrierTerms) {
+    try {
+      selectedCarrierTerms = selectCarrierPaymentTerms(carrierTerms, {
+        effectiveDate,
+        lines: quote.lines.filter((line): line is string => typeof line === 'string'),
+        billType: carrierBillType, transaction,
+      });
+    } catch (error) {
+      if (!allowPending || !(error instanceof Error)) throw error;
+      setupIssues.push(error.message);
+    }
+    if (selectedCarrierTerms && carrierTerms.arrangements?.length &&
+        (input.carrierTermsVersion !== carrierTerms.version || input.carrierArrangementId !== selectedCarrierTerms.payment?.id)) {
+      if (!allowPending) throw new Error('Carrier payment terms changed or were not confirmed. Review and confirm the current payment terms before binding.');
+      setupIssues.push('Review the current carrier payment arrangement.');
+      selectedCarrierTerms = undefined;
+    }
+  }
   const { arrangements: _arrangements, ...carrierSnapshotTerms } = selectedCarrierTerms ?? {};
   if (quote.renewalPolicyId) {
     const prior = await access.requireRecord('Policy', String(quote.renewalPolicyId));
@@ -274,6 +285,7 @@ export async function bindPolicy(event: Event, input: Data) {
     ...(initialFee ?{brokerFeeReportingKey:"BROKER_FEE",brokerFeeCollected:initialFee.collectedCents/100,brokerFeeRefunded:initialFee.refundedCents/100}:{}),
     ...Object.fromEntries(fields.filter((f) => quote[f] != null).map((f) => [f, quote[f]])),
     passThroughCharges: normalizePassThroughCharges(quote.passThroughCharges),
+    ...(quote.coverageDetails != null ? { coverageDetails: normalizeCoverageDetails(quote.coverageDetails) } : {}),
     ...(quote.clientConditions != null ? { clientConditions: normalizeClientConditions(quote.clientConditions) } : {}),
     id: policyId,
     __typename: 'Policy',
@@ -327,8 +339,11 @@ export async function bindPolicy(event: Event, input: Data) {
   const accountCondition = 'updatedAt = :old' +
     (accountAccessCheck?.ConditionExpression ? ` AND (${accountAccessCheck.ConditionExpression})` : '');
   const billingGuard = bindBillingConditions(quote);
+  const handoff=await newPolicyHandoff(accountId,policyId,quoteId,servicingId,at,setupPending);
   const guards: Transaction = [
     ...(account.brokerFeeHistory ? await packageFeeBindingWrites(accountId,quoteId,at) : []),
+    ...handoff.writes,
+    ...(verifiedBinding?.checks.filter(g => !(g.ConditionCheck?.TableName === tableName('Quote') && g.ConditionCheck.Key?.id === quoteId)) ?? []),
     ...(agreement ? [agreement.write] : []),
     // Binding also updates/checks this Account. Fold the visibility-stage fence
     // into that operation below instead of targeting the same item twice.
@@ -388,7 +403,31 @@ export async function bindPolicy(event: Event, input: Data) {
     ...(writer ? [['eligibility:' + producerId, writer] as const] : []),
     [`workflow:${accountId}`, workflow],
     [`commercial:${accountId}`, commercial],
-  ] as const)
+  ] as const) {
+    // Persist the signed membership with the policy so conversion cannot hide remaining additions.
+    const selection = verifiedBinding?.selection;
+    if (id === 'commercial:' + accountId && selection && transaction === 'NEW') {
+      const option = commercialPlan?.options.find(o => o.id === selection.selectedOptionId);
+      const signedIds = Object.keys(selection.selectedTerms);
+      const expected = new Set([...(option?.quoteIds ?? []), ...selection.selectedOptionalQuoteIds]);
+      if (!row || !commercialPlan || commercialPlan.accountId !== accountId || !option ||
+          expected.size !== signedIds.length || signedIds.some(q => !expected.has(q)) ||
+          option.quoteIds.some(q => selection.selectedOptionalQuoteIds.includes(q))) {
+        throw new Error('Review the current package against the signed proposal before recording the policy.');
+      }
+      const version = Number(row.version) + 1;
+      const next = {...commercialPlan,...selection,version};
+      if (Buffer.byteLength(JSON.stringify(next),'utf8') > 300_000)
+        throw new Error('This account has too many package details. Remove unused options before saving.');
+      guards.push({Update:{
+        TableName: tableName('Communication'), Key:{id},
+        ConditionExpression:'#d = :old AND #v = :previous',
+        UpdateExpression:'SET #d = :next, #v = :version, updatedAt = :at',
+        ExpressionAttributeNames:{'#d':'data','#v':'version'},
+        ExpressionAttributeValues:{':old':row.data,':previous':row.version,':version':version,':next':next,':at':at},
+      }});
+      continue;
+    }
     guards.push({
       ConditionCheck: {
         TableName: tableName('Communication'),
@@ -402,6 +441,7 @@ export async function bindPolicy(event: Event, input: Data) {
           : {}),
       },
     });
+  }
   const updatedAccount =
     account.stage === 'LEAD'
       ? {

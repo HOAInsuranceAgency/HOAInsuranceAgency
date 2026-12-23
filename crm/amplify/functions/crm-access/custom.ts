@@ -5,8 +5,8 @@ import { AccountAccess } from "./access";
 import { AccessDenied, id, type RecordData } from "./policy";
 import { object } from '../api-input';
 import { retiredTaskOperation } from "../../../../shared/retiredTaskOperations";
-const adminCommunication = new Set(["dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "settings", "teamSettings", "salespersonAccessSettings", "saveSalespersonAccessSettings", "prepareLeadDeletion", "setResponsibilities", "saveEligibility", "saveSettings", "restartReconciliation", "restartConversationHistory", "validateConnection", "activate", "reviewOperation", "backfill"]);
-const accountOperations = new Set(["quoteExtractionSource", "quoteExtractionHistory", "quoteExtraction", "confirmQuoteExtraction", "carrierWork", "updateCarrierWork", "documentUploadLink", "renewDocumentUploadLink", "leadProgress", "saveLeadProgress", "context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
+const adminCommunication = new Set(["proposalTemplate", "publishProposalTemplate", "salesWorkflowSettings", "salesWorkflowReminderStatus", "saveSalesWorkflowSettings", "salespersonAccessSettings", "saveSalespersonAccessSettings", "dashboardOpenQuotesPage", "dashboardBoundPoliciesPage", "dashboardQuotesPage", "dashboardQuoteStates", "dashboardInvoiceAnchors", "dashboardAssignments", "dashboardInterestPage", "dashboardPolicyAnchors", "dashboardLeadPlansPage", "settings", "teamSettings", "prepareLeadDeletion", "setResponsibilities", "saveEligibility", "saveSettings", "restartReconciliation", "restartConversationHistory", "validateConnection", "activate", "reviewOperation", "backfill"]);
+const accountOperations = new Set(["packageProgress", "handoffResources", "paperProposalContext", "preparePaperProposal", "verifyPaperProposal", "policyHandoffs", "updatePolicyHandoff", "bindingWorkflow", "bindingEvidenceDocument", "recordBindingRequest", "recordCarrierConfirmation", "proposalAcceptance", "proposalAcceptanceHistory", "proposalAcceptanceDocument", "sendProposalInvitation", "publishProposalAcceptance", "revokeProposalAcceptance", "proposalDesign", "saveProposalDesign", "previewProposalPdf", "quoteExtractionSource", "quoteExtractionHistory", "quoteExtraction", "confirmQuoteExtraction", "carrierWork", "updateCarrierWork", "documentUploadLink", "renewDocumentUploadLink", "leadProgress", "saveLeadProgress", "context", "accountSummary", "saveCommercial", "saveLeadSnooze", "prepareBusinessDraft", "initializeLead", "reopenLead", "setLeadDisposition", "cancelAi", "linkConversation", "linkActivity", "archive", "addNote"]);
 const deliveryOperations = new Set(['businessDeliveryContext', 'previewBusinessDelivery', 'prepareBusinessDraft', 'historyBusinessDeliveries', 'reconcileBusinessDraft']);
 async function filterAccountItems(access: AccountAccess, input: unknown) {
   const items = Array.isArray(input) ? input : [];
@@ -49,9 +49,9 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
       for (const accountId of accounts) {
         await access.requireCapability(accountId,
           ['addNote','saveAttachment'].includes(op) ? 'collaborate' :
-          ['confirmQuoteExtraction','updateCarrierWork','renewDocumentUploadLink','saveLeadProgress','saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
-          ['previewBusinessDelivery','prepareBusinessDraft','reconcileBusinessDraft'].includes(op) ? 'send' :
-          op === 'authorizeBind' ? 'bind' : 'restricted');
+          ['saveProposalDesign','previewProposalPdf','confirmQuoteExtraction','updateCarrierWork','renewDocumentUploadLink','saveLeadProgress','saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
+          ['previewBusinessDelivery','prepareBusinessDraft','reconcileBusinessDraft','publishProposalAcceptance','revokeProposalAcceptance','sendProposalInvitation','preparePaperProposal'].includes(op) ? 'send' :
+          ['authorizeBind','recordBindingRequest','recordCarrierConfirmation'].includes(op) ? 'bind' : 'restricted');
         if (op === 'addNote' && input.publishToFront === true) await access.requireCapability(accountId,'send');
       }
     }
@@ -101,6 +101,10 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   if (field === 'communicationWrite' && op === 'duplicateReview') return;
   if ((field === 'communicationRead' && op === 'accountViews') || (field === 'communicationWrite' && op === 'saveAccountViews')) return; // Preferences use the verified caller identity and role.
   if (field === 'communicationRead' && op === 'accountPermissions') { await access.requireAccount(id(input.accountId)); return; }
+  if (op === 'proposalFormData') {
+    if (field !== 'communicationRead') throw new AccessDenied();
+    await access.requireAccount(id(input.accountId)); return;
+  }
   if (adminCommunication.has(op) || op === 'frontHandoffQueue') throw new AccessDenied();
   if (field === "communicationRead" && DIRECTORY_READS.has(op)) return;
   // Relationship handlers authorize again and bind mutations to current assignment.

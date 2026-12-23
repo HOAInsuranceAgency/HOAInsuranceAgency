@@ -95,11 +95,12 @@ export function permitted(event: Event) {
     role = activeRole(event.identity, event.request);
   if (!role) throw new Error('Sign in with an active CRM role.');
   const field = event.fieldName ?? event.info?.fieldName;
+  if (field === 'reviewPolicyNumber' && !['OWNER','ADMIN'].includes(role)) throw new Error('An authorized administrator must review policy numbers.');
   if (field === 'commissionAction' && role !== 'OWNER')
     throw new Error(
       'Only the active Owner role can reconcile commissions or change commission records.',
     );
-  if (!['commissionOverview', 'commissionAction', 'bindCommissionPolicy', 'carrierPaymentPreview'].includes(field ?? ''))
+  if (!['commissionOverview', 'commissionAction', 'bindCommissionPolicy', 'carrierPaymentPreview', 'reviewPolicyNumber'].includes(field ?? ''))
     throw new Error('Unknown commission request.');
   return { actor, role, field };
 }
@@ -111,6 +112,7 @@ export async function handler(event: Event) {
     await assertUserSession(event.identity);
     const args = event.arguments ?? {},
       input = object(args.input);
+    if (field === 'reviewPolicyNumber') return {ok:true,...await (await import('./policy-number')).reviewPolicyNumber(event,input)};
     if (field === 'carrierPaymentPreview')
       return { ok: true, ...(await previewCarrierPaymentTerms(event)) };
     if (field === 'bindCommissionPolicy') return { ok: true, ...(await bindPolicy(event, input)) };

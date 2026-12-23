@@ -66,6 +66,17 @@ export function installCommissions(backend: typeof Backend, communicationTable: 
     actions: ['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], resources: [modelArn('Carrier')],
   }));
   accessPolicy.addStatements(new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${modelArn('Policy')}/index/*`] }));
+  accessPolicy.addStatements(new PolicyStatement({actions:['dynamodb:PutItem'],resources:[communicationTable.tableArn],conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['handoff:*','policy-number:*']}}}));
+  fn.addEnvironment('QUOTE_TABLE', `Quote-${api.apiId}-NONE`);
+  const activityName = `Activity-${api.apiId}-NONE`;
+  fn.addEnvironment('ACTIVITY_TABLE', activityName);
+  accessPolicy.addStatements(
+    new PolicyStatement({actions:['dynamodb:UpdateItem'],resources:[communicationTable.tableArn],
+      conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['commercial:*']}}}),
+    new PolicyStatement({actions:['dynamodb:PutItem'],
+      resources:[Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:activityName})],
+      conditions:{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['communication:*']}}}),
+  );
   accessPolicy.addStatements(
     new PolicyStatement({
       actions: ['dynamodb:ConditionCheckItem'],

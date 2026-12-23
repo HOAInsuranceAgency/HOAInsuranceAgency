@@ -9,6 +9,8 @@
  * disagree about what a link is.
  */
 
+import { quoteReference } from "./quoteDisplay";
+
 export interface DocLink {
   policyId?: string | null;
   quoteId?: string | null;
@@ -59,11 +61,17 @@ export function policyLinkLabel(p: {
   return p.effectiveDate ? `${name} (${p.effectiveDate})` : name;
 }
 
-/** Quotes have no number, so the lines of business are the identity. */
+/** Alternatives frequently share the same lines and term on a single source document. */
 export function quoteLinkLabel(q: {
+  coverageDetails?: unknown;
+  premium?: number | null;
   lines?: (string | null)[] | null;
   effectiveDate?: string | null;
 }): string {
   const name = `Quote — ${(q.lines ?? []).filter(Boolean).join(", ") || "coverage"}`;
-  return q.effectiveDate ? `${name} (${q.effectiveDate})` : name;
+  const reference = quoteReference(q);
+  const premium = q.premium != null && Number.isFinite(q.premium)
+    ? q.premium.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(q.premium) ? 0 : 2 })
+    : "";
+  return [q.effectiveDate ? name + " (" + q.effectiveDate + ")" : name, reference, premium].filter(Boolean).join(" · ");
 }

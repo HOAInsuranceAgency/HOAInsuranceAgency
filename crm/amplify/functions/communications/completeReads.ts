@@ -11,7 +11,7 @@ const limits = {
 type ReadScope = keyof typeof limits;
 type Page<T> = { items: T[]; nextToken?: string | null };
 type ModelPage<T> = { data: T[]; nextToken?: string | null; errors?: readonly unknown[] };
-type ReadOptions = { budget?: ReadBudget; error?: (message: string) => Error };
+type ReadOptions = { budget?: ReadBudget; relationshipRoots?: number; error?: (message: string) => Error };
 export const createCompleteReadBudget = (): ReadBudget => ({ pages: 0, rows: 0, bytes: 0, deadline: Date.now() + 8_000 });
 
 /** Page-returning APIs and resumable workers keep their own contracts. */
@@ -23,7 +23,12 @@ export function readCompleteRows<T>(
     const page = await fetch(cursor);
     if (budget.deadline != null && Date.now() > budget.deadline) throw failure();
     return { items: page.items, next: page.nextToken };
-  }, { ...limits[scope], budget, error: failure });
+  }, {
+    ...limits[scope], budget, error: failure,
+    // Each parent contributes one initial query, separate from the shared
+    // allowance for pagination. Keep the same deadline, row and byte ceilings.
+    maxPages: limits[scope].maxPages + Math.min(options.relationshipRoots ?? 0, limits[scope].maxRows),
+  });
 }
 
 /** Amplify reports page errors as values; keep the caller's existing message. */

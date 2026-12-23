@@ -53,7 +53,7 @@ async function feeFreeDisclosureBindWrites(quote:Record<string,unknown>,policyId
 
 /** Bind and fee attribution share the policy/commission snapshot transaction. */
 export async function brokerFeeBindWrites(quote:Record<string,unknown>,policyId:string,billType:string,expectedFeeVersion?:number,ipfsAgreementRef?:string):Promise<Write[]> {
-  assertBrokerFeeAgencyBilling({brokerFee:quote.brokerFee as number|undefined,billType});
+  assertBrokerFeeAgencyBilling({clientBillingSelected:quote.clientBillingSelected===true,brokerFee:quote.brokerFee as number|undefined,billType});
   if(brokerFeeCents(quote.brokerFee as number|undefined)>0 && quote.billType!==billType) throw new Error("The premium billing method must match the signed fee quote.");
   const signed=await assertBrokerFeeSigned(quote);
   if(!signed)return feeFreeDisclosureBindWrites(quote,policyId);

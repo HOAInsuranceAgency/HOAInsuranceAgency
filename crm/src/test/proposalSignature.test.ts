@@ -1,0 +1,7 @@
+import {it,expect} from 'vitest';
+import {parseProposalSignature,compactSignatureStrokes} from '../../../shared/proposalSignature';
+it('requires typed full name without inventing a default signature',()=>{expect(()=>parseProposalSignature(null,'Jordan Ellis')).toThrow();expect(()=>parseProposalSignature({kind:'TYPED',text:'Other'},'Jordan Ellis')).toThrow();expect(parseProposalSignature({kind:'TYPED',text:' jordan  ellis '},'Jordan Ellis')).toEqual({kind:'TYPED',text:'jordan  ellis'});});
+it('rejects empty, tiny, malformed, oversized and out-of-bounds ink',()=>{for(const strokes of [[],[[{x:0,y:0},{x:1,y:1}]],[[{x:0,y:0},{x:Infinity,y:30}]],[[{x:0,y:0},{x:700,y:30}]],Array(41).fill([{x:0,y:0},{x:50,y:30}]),[Array(2501).fill({x:3,y:3})]])expect(()=>parseProposalSignature({kind:'DRAWN',strokes},'Jordan')).toThrow();});
+it('retains only bounded vector points and strips injected fields',()=>{expect(parseProposalSignature({kind:'DRAWN',url:'bad',strokes:[[{x:1,y:1,extra:'bad'},{x:70,y:20}]]},'Jordan')).toEqual({kind:'DRAWN',strokes:[[{x:1,y:1},{x:70,y:20}]]});});
+
+it('compacts long strokes while preserving endpoints and the server size bound',()=>{const strokes=Array.from({length:10},(_,s)=>Array.from({length:100},(_,i)=>({x:i*6,y:s*10})));const result=compactSignatureStrokes(strokes);expect(result.flat().length).toBeLessThanOrEqual(256);expect(result[0][0]).toEqual(strokes[0][0]);expect(result[9].at(-1)).toEqual(strokes[9].at(-1));expect(()=>parseProposalSignature({kind:'DRAWN',strokes:result},'Jordan')).not.toThrow();});

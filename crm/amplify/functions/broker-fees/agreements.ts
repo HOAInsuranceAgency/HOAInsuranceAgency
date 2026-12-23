@@ -28,7 +28,7 @@ export interface BrokerFeeJurisdictionRule {
   discloseCarrierCommission?: boolean;
   agencySigner?: { name: string; title: string; licenseNumber: string; authorized: true; authorizedBy?: string; authorizedAt?: string };
 }
-export function jurisdictionRule(raw: unknown, state: string, quotes: Pick<BrokerFeeQuote, 'lines' | 'brokerFee' | 'billType'>[], billType?: string): BrokerFeeJurisdictionRule {
+export function jurisdictionRule(raw: unknown, state: string, quotes: Pick<BrokerFeeQuote, 'lines' | 'brokerFee' | 'billType' | 'clientBillingSelected'>[], billType?: string): BrokerFeeJurisdictionRule {
   for(const quote of quotes)assertBrokerFeeAgencyBilling({...quote,billType:billType||quote.billType});
   let settings: unknown = raw;
   if (typeof settings === 'string') { try { settings = JSON.parse(settings); } catch { throw new Error('Broker fee jurisdiction settings need review.'); } }
@@ -154,7 +154,7 @@ async function paymentRows<T extends { id: string }>(tableName: string, ids: str
   return new Map(rows.map(row => [row.id, row]));
 }
 async function termsDto(agreement: BrokerFeeAgreement, currentQuotes: Model[]): Promise<BrokerFeePublicTerms> {
-  const dto: BrokerFeePublicTerms = { ok: true, state: agreement.signature ? 'signed' : 'open', accountName: agreement.accountName, agreementId: agreement.id, quotes: agreement.quotes.map(quote => ({ id: quote.id, carrierName: quote.carrierName, lines: quote.lines, premium: quote.premium, brokerFee: quote.brokerFee, billType: quote.billType, ...(usesIpfs(quote) ? { ipfsAmountFinanced: quote.ipfsAmountFinanced, ...(quote.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: quote.ipfsPriorBrokerFees } : {}) } : {}), effectiveDate: quote.effectiveDate, expirationDate: quote.expirationDate, ...(quote.agencyCommissionPct !== undefined ? { agencyCommissionPct: quote.agencyCommissionPct, agencyCommissionCents: quote.agencyCommissionCents } : {}) })), totalCents: agreement.totalCents, purpose: agreement.purpose, refundTerms: agreement.refundTerms, stateForms: agreement.stateForms };
+  const dto: BrokerFeePublicTerms = { ok: true, state: agreement.signature ? 'signed' : 'open', accountName: agreement.accountName, agreementId: agreement.id, quotes: agreement.quotes.map(quote => ({ id: quote.id, carrierName: quote.carrierName, lines: quote.lines, premium: quote.premium, brokerFee: quote.brokerFee, billType: quote.billType, ...(quote.clientBillingSelected ? {clientBillingSelected:true}:{}), ...(usesIpfs(quote) ? { ipfsAmountFinanced: quote.ipfsAmountFinanced, ...(quote.ipfsPriorBrokerFees != null ? { ipfsPriorBrokerFees: quote.ipfsPriorBrokerFees } : {}) } : {}), effectiveDate: quote.effectiveDate, expirationDate: quote.expirationDate, ...(quote.agencyCommissionPct !== undefined ? { agencyCommissionPct: quote.agencyCommissionPct, agencyCommissionCents: quote.agencyCommissionCents } : {}) })), totalCents: agreement.totalCents, purpose: agreement.purpose, refundTerms: agreement.refundTerms, stateForms: agreement.stateForms };
   if (agreement.agencySigner) dto.agencySigner = { name: agreement.agencySigner.name, title: agreement.agencySigner.title, licenseNumber: agreement.agencySigner.licenseNumber };
   if (!agreement.signature) return dto;
   dto.signedAt = agreement.signature.signedAt;

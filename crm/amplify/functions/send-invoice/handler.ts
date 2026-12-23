@@ -822,7 +822,7 @@ export const handler = async (event: {
       let feeSigned = !!existingFee?.signedAt && existingFee.terms === terms && existingFee.amountCents === expectedFeeCents;
       if (feeSigned) { try { await assertBrokerFeeSigned(sourceQuote); } catch { feeSigned = false; } }
       if (!feeSigned) {
-        const agreement = await prepareBrokerFeeAgreement(invoice.accountId, [{ id: sourceQuote.id, accountId: sourceQuote.accountId, carrierId: sourceQuote.carrierId, carrierName: carrier?.name ?? undefined, lines: sourceQuote.lines, premium: sourceQuote.premium, brokerFee: sourceQuote.brokerFee, billType: sourceQuote.billType, effectiveDate: sourceQuote.effectiveDate, expirationDate: sourceQuote.expirationDate, terms }], undefined, { reuseContainingAgreement: true });
+        const agreement = await prepareBrokerFeeAgreement(invoice.accountId, [{ id: sourceQuote.id, accountId: sourceQuote.accountId, carrierId: sourceQuote.carrierId, carrierName: carrier?.name ?? undefined, lines: sourceQuote.lines, premium: sourceQuote.premium, brokerFee: sourceQuote.brokerFee, billType: sourceQuote.billType, clientBillingSelected:sourceQuote.clientBillingSelected, effectiveDate: sourceQuote.effectiveDate, expirationDate: sourceQuote.expirationDate, terms }], undefined, { reuseContainingAgreement: true });
         disclosureUrl = agreement.url;
         paymentLabel = "Review and sign broker fee disclosure";
       }

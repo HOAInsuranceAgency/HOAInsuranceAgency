@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 146" fill="none">
+  <defs>
+    <g id="window">
+      <path d="M0 0h11v20H0zM5.5 0v20M0 8h11M-2 22h15"/>
+    </g>
+    <g id="tree">
+      <path d="M0 0v-43m0 31-9-10m9-5 6-7M0-9c-11 0-16-7-14-15-4-8-1-13 2-16-1-10 6-21 12-24 7 4 12 13 12 24 5 6 6 13 2 18 1 7-5 13-14 13Z"/>
+    </g>
+    <g id="gable">
+      <path d="M0 0v-78l42-38 42 38V0M-6-79l48-44 48 44-3 4-45-41-45 41ZM7-76V0m70 0v-76M0-43h84M20-79h44M40-99h4m-12 6h20m-26 6h32"/>
+      <use href="#window" x="15" y="-72"/><use href="#window" x="36" y="-72"/><use href="#window" x="57" y="-72"/>
+      <use href="#window" x="15" y="-34"/><use href="#window" x="57" y="-34"/>
+      <path d="M31 0v-32h22V0M36-5v-22h12v22zM26-32v-4h32v4zM26-5h32M23-1h38"/>
+    </g>
+    <g id="side">
+      <path d="M0 0v-79h58V0M0-84h58M0-43h58M0-39h58M0-7h58"/>
+      <use href="#window" x="13" y="-72"/><use href="#window" x="34" y="-72"/>
+      <use href="#window" x="13" y="-34"/><use href="#window" x="34" y="-34"/>
+    </g>
+  </defs>
+  <g stroke="#f4ce7e" stroke-width="1.3" transform="translate(116 66) scale(.77)" opacity=".82">
+    <path d="M-42 0a42 42 0 0 1 84 0h-84Z" fill="#f4ce7e" fill-opacity=".06"/>
+    <path d="M0-51v-21M-13-49l-4-15M-26-44l-10-18M-36-36l-11-11M-44-26l-18-10M-49-13l-15-4M13-49l4-15M26-44l10-18M36-36l11-11M44-26l18-10M49-13l15-4M-71 0H67M-58 6H57M-33 12H30"/>
+  </g>
+  <g stroke="#95bada" stroke-width="1.1" stroke-linejoin="round" opacity=".76">
+    <path d="M26 136h458M61 141h147m115 0h122M205 20h35m-11-5h35M388 30h28m-19-5h39M8 61h26m-19-5h28"/>
+    <g transform="translate(185 136)">
+      <use href="#gable"/><use href="#side" x="84"/><use href="#gable" x="142"/>
+      <path d="M42-123h142M42-116h7M68-99h89m-96-6h104m-110-6h117m-97 18h75M94-123v-11h14v11M91-134v-4h20v4Z"/>
+    </g>
+    <g transform="translate(478 136) scale(-.69 .69)"><use href="#gable"/><path d="M42-123h50M62-105h33M84-80h10M84-43h12"/></g>
+    <g transform="translate(98 136) scale(.49)"><use href="#gable"/><path d="M42-123h89l40 43M84-80h54M84-43h43"/><use href="#window" x="96" y="-72"/><use href="#window" x="96" y="-34"/></g>
+    <use href="#tree" x="169" y="136"/><use href="#tree" x="81" y="136"/>
+    <use href="#tree" transform="translate(53 136) scale(.6)"/><use href="#tree" transform="translate(424 136) scale(.75)"/>
+    <use href="#tree" transform="translate(479 136) scale(.8)"/>
+  </g>
+</svg>
