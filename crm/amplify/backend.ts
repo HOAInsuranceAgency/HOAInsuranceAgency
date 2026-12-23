@@ -1089,7 +1089,7 @@ installSalesWorkflowReminders(backend, communicationTable, commissionStorage.tab
 installTransactionalMail(backend, communicationAlerts);
 installProposalClient(backend, communicationTable);
 installMigrationPreview(backend);
-installCommunicationSettings(backend);
+installCommunicationSettings(backend.communications.resources.lambda);
 
 if (migrationDestination) backend.addOutput({ custom: { migration: {
   account: migrationTargets.account, appId: migrationTargets.crmApp,
