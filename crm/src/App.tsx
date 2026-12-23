@@ -1,4 +1,5 @@
 import { StagingDuplicates } from "./features/duplicates/StagingDuplicates";
+import { duplicateRecordsPath } from "./features/duplicates/settings";
 import { useDuplicates } from "./features/duplicates/integration";
 import Relationships from "./pages/Relationships";
 import RelationshipDetail from "./pages/RelationshipDetail";
@@ -381,7 +382,6 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
     { to: "/commissions", label: "Commissions", icon: <IconCoin /> },
     ...NAV_ITEMS.slice(1, 4),
     { to: "/relationships", label: "Relationships", icon: <IconUsers /> },
-    ...(duplicates && isOwner ? [{ to: "/duplicate-review", label: "Duplicate review", icon: <IconGrid /> }] : []),
     ...NAV_ITEMS.slice(4),
   ].filter((item) => item.to !== "/" || isAdmin);
 
@@ -432,7 +432,9 @@ function Shell({ profile, signOut, activeRole, roles, onRoleChange }: {
         {duplicates?.notice}
         <AccountsListDataProvider>
           <Routes>
-            {duplicates && isOwner && <Route path="/duplicate-review" element={duplicates.queue} />}
+            {duplicates && isOwner && (
+              <Route path="/duplicate-review" element={<Navigate replace to={duplicateRecordsPath} />} />
+            )}
             <Route
               path="/"
               element={isAdmin ? <Dashboard /> : <Navigate to="/leads" replace />}

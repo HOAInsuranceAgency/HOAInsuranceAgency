@@ -15,8 +15,9 @@ import Licensing from "../components/Licensing";
 import SignatureManager from "../components/SignatureManager";
 import { friendlyError, type UserProfile } from "../lib/client";
 import { Badge, flagBadge } from "../lib/badges";
-import { useIsAdmin } from "../lib/auth";
-import { useDuplicates } from "../features/duplicates/integration";
+import { useIsAdmin, useIsOwner } from "../lib/auth";
+import { duplicateView } from "../features/duplicates/settings";
+import { useDuplicates, type DuplicateIntegration } from "../features/duplicates/integration";
 import { useAsyncResource } from "../lib/useAsyncResource";
 import { SaveStatus, useSaveStatus } from "../components/SaveStatus";
 import { FeinInput } from "../components/inputs";
@@ -28,7 +29,7 @@ import {
 } from "../lib/agencySettings";
 
 type TemplateDef = AcordFormDef;
-type Tab = "templates" | "licensing" | "signature" | "agency" | "team" | "integrations" | "reports" | "duplicateAudit";
+type Tab = "templates" | "licensing" | "signature" | "agency" | "team" | "integrations" | "reports" | "duplicateRecords";
 
 /** New ACORD forms: add to ACORD_FORMS + a mapping in lib/acord.ts. */
 const TEMPLATES: TemplateDef[] = ACORD_FORMS;
@@ -39,7 +40,6 @@ export default function Settings({ profile }: { profile: UserProfile }) {
   const duplicates = useDuplicates();
 
   const TABS: [Tab, string][] = [
-    ...(duplicates && isAdmin ? [["duplicateAudit", "Duplicate audit"]] as [Tab, string][] : []),
     ["templates", "Form templates"],
     ["licensing", "Licensing"],
     // Everyone manages their own signature; the Team tab manages others'.
@@ -51,13 +51,14 @@ export default function Settings({ profile }: { profile: UserProfile }) {
           ["agency", "Agency"],
           ["team", "Team"],
           ["integrations", "Front and Dialpad"],
-          ["reports", "Marketing reports"],
+          ["reports", "Marketing Reports"],
         ] as [Tab, string][])
       : []),
   ];
+  if (duplicates && isAdmin) TABS.push(["duplicateRecords", "Duplicate Records"]);
 
-  const requested = searchParams.get("tab") as Tab | null;
-  const tab = requested && TABS.some(([t]) => t === requested) ? requested : "templates";
+  const requested = duplicateView(searchParams) ? "duplicateRecords" : searchParams.get("tab");
+  const tab = TABS.find(([value]) => value === requested)?.[0] ?? TABS[0][0];
 
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   useEffect(() => {
@@ -95,7 +96,9 @@ export default function Settings({ profile }: { profile: UserProfile }) {
         <TabPanel tabsId="settings" value={tab} className="crm-workspace-panel">
           {TABS.filter(([value]) => value === tab || visited.has(value)).map(([value]) => (
             <div key={value} hidden={tab !== value}>
-              {value === "duplicateAudit" && tab === value && isAdmin && duplicates?.audit}
+              {value === "duplicateRecords" && tab === value && isAdmin && duplicates && (
+                <DuplicateRecords duplicates={duplicates} />
+              )}
               {value === "templates" && <TemplatesPanel />}
               {value === "licensing" && <Licensing />}
               {value === "signature" && <MySignature profile={profile} />}
@@ -107,6 +110,37 @@ export default function Settings({ profile }: { profile: UserProfile }) {
           ))}
         </TabPanel>
       </div>
+    </>
+  );
+}
+
+function DuplicateRecords({ duplicates }: { duplicates: DuplicateIntegration }) {
+  const [params, setParams] = useSearchParams();
+  const owner = useIsOwner();
+  if (!owner) return <>{duplicates.audit}</>;
+
+  const section = duplicateView(params) ?? "review";
+  return (
+    <>
+      <Tabs
+        id="duplicate-sections"
+        label="Duplicate Records views"
+        items={[
+          { value: "review", label: "Owner review" },
+          { value: "audit", label: "Duplicate audit" },
+        ]}
+        value={section}
+        onChange={(value) => {
+          const next = new URLSearchParams(params);
+          next.set("tab", "duplicateRecords");
+          if (value === "audit") next.set("duplicateView", "audit");
+          else next.delete("duplicateView");
+          setParams(next, { replace: true });
+        }}
+      />
+      <TabPanel tabsId="duplicate-sections" value={section}>
+        {section === "review" ? duplicates.queue : duplicates.audit}
+      </TabPanel>
     </>
   );
 }

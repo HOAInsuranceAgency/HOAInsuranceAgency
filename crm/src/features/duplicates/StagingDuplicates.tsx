@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Amplify } from 'aws-amplify';
 import { useLocation } from 'react-router-dom';
 import { maskFein } from '../../../../shared/duplicateRules';
+import { useIsOwner } from '../../lib/auth';
+import { duplicateView } from './settings';
 import { client } from '../../lib/client';
 import { Button } from '../../components/ui/Button';
 import { DuplicateContext, type DuplicateIntegration } from './integration';
@@ -31,7 +33,10 @@ function Connected({ children }: { children: ReactNode }) {
   const [revision, refresh] = useState(0);
   const [loadedRevision, setLoadedRevision] = useState(0);
   useEffect(() => attachGate(setPending), []);
-  const active = /^\/(leads|clients|duplicate-review|accounts)(\/|$)/.test(location.pathname);
+  const owner = useIsOwner();
+  const queue = owner && /^\/settings\/?$/.test(location.pathname) &&
+    duplicateView(new URLSearchParams(location.search)) === 'review';
+  const active = queue || /^\/(leads|clients|accounts)(\/|$)/.test(location.pathname);
   useEffect(() => {
     if (!active) return;
     const update = () => refresh((n) => n + 1);
@@ -43,7 +48,11 @@ function Connected({ children }: { children: ReactNode }) {
     };
   }, [active]);
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setData(undefined);
+      setError('');
+      return;
+    }
     let current = true;
     call<Summary>({ op: 'summary' })
       .then((next) => {
@@ -102,7 +111,7 @@ function Connected({ children }: { children: ReactNode }) {
           <Button disabled={busy || !data} onClick={scan}>
             {busy ? 'Checking accounts…' : 'Scan staging accounts'}
           </Button>
-          <span className="du-muted">Staging only · Decisions are recorded. Merging is disabled.</span>
+          <span className="du-muted">Staging only · Review decisions appear in Duplicate audit.</span>
         </div>
         {data ? (
           <Queue items={data.reviews} call={call} done={setMessage} />

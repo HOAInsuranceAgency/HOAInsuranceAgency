@@ -1,3 +1,4 @@
+import { agencyDay } from '../../../../shared/agencyTime';
 import { coverageGroups, normalizeCoverageDetails } from '../../../../shared/coverageDetails';
 import { REPLACEMENT_COST_OPTIONS } from '../../../../shared/enums';
 import type { HandoffView } from '../../../../shared/policyHandoff';
@@ -89,7 +90,23 @@ export function propertyDefaults(master: Source, accountName: string, today: str
 
 export type PropertyFields = ReturnType<typeof propertyDefaults>;
 export type CoverageChoice = { selection: string; values: { each: string; aggregate: string } };
-export type LetterDraft = { property: PropertyFields; liability: CoverageChoice; directors: CoverageChoice };
+export type PolicyDetails = Pick<PropertyFields, 'company' | 'number' | 'effective' | 'expiration'>;
+export type LetterDraft = {
+  property: PropertyFields;
+  liability: CoverageChoice;
+  directors: CoverageChoice;
+  // Store only letter-specific answers, shared if the same policy supplies both lines.
+  details?: Record<string, Partial<PolicyDetails>>;
+};
+
+export function policyDetails(source: Source): PolicyDetails {
+  return {
+    company: source.company,
+    number: source.number,
+    effective: source.policy.effectiveDate ?? '',
+    expiration: source.policy.expirationDate ?? '',
+  };
+}
 
 export function choice(line: 'liability' | 'directors', source?: Source): CoverageChoice {
   const selection = source?.policy.id ?? '';
@@ -108,7 +125,13 @@ export function optionsFor(sources: Source[], line: Line, p: PropertyFields) {
     (!policy.effectiveDate || !p.expiration || policy.effectiveDate < p.expiration));
 }
 
-function limitRow(line: 'liability' | 'directors', draft: LetterDraft, sources: Source[], master: Source) {
+const invalidText = (v: string) => !v.trim() || /\[[^\]]+\]|[\x00-\x1f\x7f]/.test(v);
+
+function checkExpiration(expiration: string, today: string) {
+  if (expiration <= today) throw new Error('Expiration must be after today. Review the policy term.');
+}
+
+function limitRow(line: 'liability' | 'directors', draft: LetterDraft, sources: Source[], master: Source, today: string) {
   const { selection, values } = draft[line];
   if (selection === unavailable || selection === excluded) return { text: selection };
   const source = optionsFor(sources, line, draft.property).find(s => s.policy.id === selection);
@@ -117,15 +140,39 @@ function limitRow(line: 'liability' | 'directors', draft: LetterDraft, sources: 
   const aggregate = line === 'liability' ? 'general aggregate' : 'aggregate';
   const format = (value: string, name: string) => value === unavailable ? name + ' not provided' : value.trim() + ' ' + name;
   const amounts = format(values.each, each) + '; ' + format(values.aggregate, aggregate);
-  const { policy, company, number } = source;
-  const sameTerm = policy.effectiveDate === draft.property.effective && policy.expirationDate === draft.property.expiration;
-  const dates = sameTerm ? '' : [policy.effectiveDate, policy.expirationDate].filter(Boolean).join(' – ');
-  const reference = ['Separate policy', company, number, dates].filter(Boolean);
-  const prefix = policy.id === master.policy.id ? '' : reference.join(' · ') + ' — ';
-  return { text: prefix + amounts, source };
+  if (source.policy.id === master.policy.id) return { text: amounts, source };
+
+  const saved = policyDetails(source);
+  const entered = draft.details?.[selection];
+  const company = saved.company || entered?.company?.trim();
+  const number = saved.number || entered?.number?.trim();
+  const effective = saved.effective || entered?.effective;
+  const expiration = saved.expiration || entered?.expiration;
+  if (!company || !number || !effective || !expiration || invalidText(company) || invalidText(number)) {
+    throw new Error('Complete the separate policy details or mark each missing value as not provided.');
+  }
+  if (number !== unavailable && !carrierPolicyNumber(number, selection)) {
+    throw new Error('Use a carrier policy number for the separate policy or mark it unavailable.');
+  }
+  if (expiration !== unavailable) {
+    if (!validCalendarDate(expiration)) throw new Error('Check the separate policy expiration date.');
+    checkExpiration(expiration, today);
+  }
+  if ((effective !== unavailable && (!validCalendarDate(effective) || effective >= draft.property.expiration)) ||
+      (expiration !== unavailable && expiration <= draft.property.effective) ||
+      (effective !== unavailable && expiration !== unavailable && expiration <= effective)) {
+    throw new Error('Check that the separate policy dates are valid and overlap the property policy term.');
+  }
+  const term = effective === draft.property.effective && expiration === draft.property.expiration
+    ? 'Same term as property policy'
+    : [effective === unavailable ? 'Effective date not provided' : 'Effective ' + effective,
+       expiration === unavailable ? 'Expiration date not provided' : 'Expires ' + expiration].join(' · ');
+  const reference = ['Separate policy', company === unavailable ? 'Insurer not provided' : company,
+    number === unavailable ? 'Policy number not provided' : number, term].join(' · ');
+  return { text: reference + ' — ' + amounts, source, expiration: expiration === unavailable ? undefined : expiration };
 }
 
-export function prepareLetter(draft: LetterDraft, master: Source, sources: Source[]) {
+export function prepareLetter(draft: LetterDraft, master: Source, sources: Source[], today = agencyDay(new Date())) {
   if (!sources.includes(master) || !master.lines.includes('property') ||
       sources.some(s => s.policy.accountId !== master.policy.accountId)) {
     throw new Error('Choose a property policy and coverage from the same account.');
@@ -133,16 +180,17 @@ export function prepareLetter(draft: LetterDraft, master: Source, sources: Sourc
   const p = draft.property;
   const values = [...Object.values(p), ...[draft.liability, draft.directors].flatMap(c =>
     c.selection === unavailable || c.selection === excluded ? [] : Object.values(c.values))];
-  if (values.some(v => !v.trim() || /\[[^\]]+\]|[\x00-\x1f\x7f]/.test(v))) {
+  if (values.some(invalidText)) {
     throw new Error('Complete each field or mark it unavailable. Remove any template placeholders.');
   }
   if (!validCalendarDate(p.letterDate) || !validCalendarDate(p.effective) ||
       !validCalendarDate(p.expiration) || p.expiration <= p.effective) {
     throw new Error('Check the letter date and policy term. Expiration must follow the effective date.');
   }
+  checkExpiration(p.expiration, today);
   if (!carrierPolicyNumber(p.number, master.policy.id)) throw new Error('Use a carrier policy number or mark it unavailable.');
-  const gl = limitRow('liability', draft, sources, master);
-  const directors = limitRow('directors', draft, sources, master);
+  const gl = limitRow('liability', draft, sources, master, today);
+  const directors = limitRow('directors', draft, sources, master, today);
   const term = dateText(p.effective) + ' - ' + dateText(p.expiration);
   const building = [p.limit === unavailable ? 'Limit not provided' : p.limit,
     p.valuation === unavailable ? 'valuation not provided' : p.valuation,
@@ -156,6 +204,9 @@ export function prepareLetter(draft: LetterDraft, master: Source, sources: Sourc
   ] as const;
   const policyIds = new Set([master.policy.id, gl.source?.policy.id, directors.source?.policy.id]);
   return {
+    // A missing stored date can be supplied on the letter. Recheck it at filing, even after midnight.
+    expiresOn: [p.expiration, gl.expiration, directors.expiration].reduce<string>(
+      (earliest, date) => date && date < earliest ? date : earliest, p.expiration),
     letterDate: dateText(p.letterDate), association: p.association.trim(), term, rows,
     deductible: p.deductible === unavailable ? '' : p.deductible.trim(), contact: p.contact.trim(),
     policyIds: [...policyIds].filter((id): id is string => !!id),

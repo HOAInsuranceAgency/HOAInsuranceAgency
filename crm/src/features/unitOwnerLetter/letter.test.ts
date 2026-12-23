@@ -46,7 +46,7 @@ describe('bound policy projection', () => {
       buildings: 'Buildings A and B', valuation: 'Replacement Cost', deductible: '$12,500', basis: 'per occurrence' });
     expect(choice('directors', dO).values).toEqual({ each: '', aggregate: '' });
     expect(coverage(dO)?.terms.directors?.limit).toBe('$5,000,000');
-    const letter = prepareLetter(data, master, sources);
+    const letter = prepareLetter(data, master, sources, today);
     expect(letter.term).toBe('January 1, 2027 - January 1, 2028');
     expect(letter.rows[6][1]).toContain('Other Company · GL-112');
     expect(letter.rows[6][1]).toContain('$1,000,000 each occurrence; $2,000,000 general aggregate');
@@ -77,20 +77,58 @@ describe('bound policy projection', () => {
     expect(propertyDefaults(source, 'Park', today).backup).toBe('$5,000 limit, $500 deductible');
   });
 
+  it.each(['liability', 'directors'] as const)('requires separate %s details and prints explicit omissions', line => {
+    const original = line === 'liability' ? gl : dO;
+    const missing = { ...original, company: '', number: '', policy: {
+      ...original.policy, policyNumber: 'bound-internal', effectiveDate: null, expirationDate: null,
+    } };
+    const options = sources.map(s => s === original ? missing : s);
+    const data = draft();
+    expect(() => prepareLetter(data, master, options, today)).toThrow(/separate policy details/);
+    const answer = { company: 'Other Insurance', number: 'bound-temp', effective: unavailable, expiration: '2027-09-01' };
+    const withDetails = { ...data, details: { [missing.policy.id]: answer } };
+    expect(() => prepareLetter(withDetails, master, options, today)).toThrow(/carrier policy number/);
+    answer.number = unavailable;
+    const letter = prepareLetter(withDetails, master, options, today);
+    const text = letter.rows[line === 'liability' ? 6 : 7][1];
+    expect(text).toContain('Other Insurance · Policy number not provided');
+    expect(text).toContain('Effective date not provided · Expires 2027-09-01');
+    expect(letter.expiresOn).toBe('2027-09-01');
+    answer.effective = '2027-10-01';
+    expect(() => prepareLetter(withDetails, master, options, today)).toThrow(/overlap/);
+    answer.effective = '2026-01-01';
+    answer.expiration = '2026-12-20';
+    expect(() => prepareLetter(withDetails, master, options, today)).toThrow(/after today/);
+  });
+
+  it('rejects a manual property expiration on or before today even with a backdated letter', () => {
+    const legacy = { ...master, policy: { ...master.policy, effectiveDate: '2025-01-01', expirationDate: null } };
+    const data = draft();
+    data.property.letterDate = '2025-01-01';
+    data.property.effective = '2025-01-01';
+    data.liability.selection = data.directors.selection = excluded;
+    for (const expiration of ['2026-01-01', today]) {
+      data.property.expiration = expiration;
+      expect(() => prepareLetter(data, legacy, [legacy], today)).toThrow(/after today/);
+    }
+    data.property.expiration = '2027-01-01';
+    expect(prepareLetter(data, legacy, [legacy], today).expiresOn).toBe('2027-01-01');
+  });
+
   it('requires actual input or an explicit choice, and rejects wrong-line and stale selections', () => {
     const d = draft();
     d.property.backup = '  ';
-    expect(() => prepareLetter(d, master, sources)).toThrow(/Complete/);
+    expect(() => prepareLetter(d, master, sources, today)).toThrow(/Complete/);
     d.property.backup = unavailable;
     d.directors.selection = 'gl';
-    expect(() => prepareLetter(d, master, sources)).toThrow(/source/);
+    expect(() => prepareLetter(d, master, sources, today)).toThrow(/source/);
     d.directors.selection = excluded;
-    expect(() => prepareLetter(d, master, [master])).toThrow(/source/);
+    expect(() => prepareLetter(d, master, [master], today)).toThrow(/source/);
     d.liability.selection = unavailable;
     d.property.contact = genericContact;
-    expect(prepareLetter(d, master, sources).rows.slice(-2)).toEqual([['General liability', unavailable], ['Directors and officers', excluded]]);
+    expect(prepareLetter(d, master, sources, today).rows.slice(-2)).toEqual([['General liability', unavailable], ['Directors and officers', excluded]]);
     d.property.expiration = d.property.effective;
-    expect(() => prepareLetter(d, master, sources)).toThrow(/Expiration/);
+    expect(() => prepareLetter(d, master, sources, today)).toThrow(/Expiration/);
   });
 });
 
@@ -98,7 +136,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function pdfPages(data: ReturnType<typeof draft>) {
   const bytes = await readFile(new URL('./letterhead.png', import.meta.url));
   vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(bytes))));
-  const file = await renderLetter(prepareLetter(data, master, sources));
+  const file = await renderLetter(prepareLetter(data, master, sources, today));
   expect(file.type).toBe('application/pdf');
   expect(file.name).toContain('P-100');
   const pdf = await PDFDocument.load(await file.arrayBuffer());
@@ -124,6 +162,21 @@ it('renders the template, repeats the reviewed deductible and excludes placehold
   expect(pages[2]).toContain('Notify Lake Management');
   expect(pages[2]).toContain('This letter summarizes selected provisions');
   expect(pages.join(' ')).not.toMatch(/\[|\]|private broker note|77777|undefined/);
+});
+
+it('embeds the browser fonts when the association name uses characters outside WinAnsi', async () => {
+  const data = draft();
+  data.property.association = 'Łąka Condominium Association';
+  const fetchAsset = vi.fn(async (url: string) => {
+    const asset = url.startsWith('/fonts/') ? '../../../public' + url : './letterhead.png';
+    return new Response(new Uint8Array(await readFile(new URL(asset, import.meta.url))));
+  });
+  vi.stubGlobal('fetch', fetchAsset);
+  const file = await renderLetter(prepareLetter(data, master, sources, today));
+  const pdf = await PDFDocument.load(await file.arrayBuffer());
+  expect(pdf.getTitle()).toContain(data.property.association);
+  expect(fetchAsset).toHaveBeenCalledWith('/fonts/unit-owner-letter/NotoSans-Regular.ttf');
+  expect(fetchAsset).toHaveBeenCalledWith('/fonts/unit-owner-letter/NotoSans-Bold.ttf');
 });
 
 it('uses readable wording for explicitly unavailable amounts and a generic contact', async () => {

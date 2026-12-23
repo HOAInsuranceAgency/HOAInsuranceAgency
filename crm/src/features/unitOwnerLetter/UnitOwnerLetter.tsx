@@ -13,7 +13,7 @@ import { useLiveUpdateBlock } from '../../lib/useLiveUpdates';
 import { currentManager, saveLetter } from './documents';
 import {
   choice, coverage, excluded, genericContact, optionsFor, prepareLetter, propertyDefaults, sourceLabel, unavailable,
-  type CoverageChoice, type Letter, type LetterDraft, type PropertyFields, type Source,
+  policyDetails, type PolicyDetails, type CoverageChoice, type Letter, type LetterDraft, type PropertyFields, type Source,
 } from './letter';
 import './UnitOwnerLetter.css';
 
@@ -42,18 +42,25 @@ function LetterField({ label, value, onChange, hint, fallback, type = 'text', re
       onClick={() => onChange(marked ? '' : fallback)}>
       {marked ? 'Enter details' : fallback === genericContact ? 'Use generic contact wording' : 'Mark as not provided'}
     </Button>}>
-    {control => <Input {...control} type={type} required readOnly={readOnly || !!marked}
+    {control => <Input {...control} type={marked ? 'text' : type} required readOnly={readOnly || !!marked}
       maxLength={300} value={value} placeholder={hint} onChange={event => onChange(event.target.value)} />}
   </Field>;
 }
 
-function AdditionalCoverage({ line, master, options, value, onChange }: {
+const detailLabels: Record<keyof PolicyDetails, string> = {
+  company: 'insurer', number: 'policy number', effective: 'effective date', expiration: 'expiration date',
+};
+
+function AdditionalCoverage({ line, master, options, value, onChange, details, setDetail }: {
+  details: NonNullable<LetterDraft['details']>;
+  setDetail: (id: string, key: keyof PolicyDetails, text: string) => void;
   line: 'liability' | 'directors'; master: Source; options: Source[];
   value: CoverageChoice; onChange: (choice: CoverageChoice) => void;
 }) {
   const liability = line === 'liability';
   const label = liability ? 'General liability' : 'Directors and officers';
   const selected = options.find(s => s.policy.id === value.selection);
+  const separate = selected && selected.policy.id !== master.policy.id ? policyDetails(selected) : undefined;
   const reference = !liability && selected && coverage(selected)?.terms.directors?.limit;
   const update = (key: 'each' | 'aggregate', text: string) =>
     onChange({ ...value, values: { ...value.values, [key]: text } });
@@ -73,6 +80,14 @@ function AdditionalCoverage({ line, master, options, value, onChange }: {
       </Select>}
     </Field>
     {selected && <div className="uo-grid">
+      {separate && (Object.keys(separate) as (keyof PolicyDetails)[])
+        .filter(key => !separate[key])
+        .map(key => (
+          <LetterField key={key} label={label + ' ' + detailLabels[key]} fallback={unavailable}
+            type={key === 'effective' || key === 'expiration' ? 'date' : 'text'}
+            value={details[selected.policy.id]?.[key] ?? ''}
+            onChange={text => setDetail(selected.policy.id, key, text)} />
+        ))}
       <LetterField label={liability ? 'Each occurrence' : 'Each claim'} fallback={unavailable}
         value={value.values.each} onChange={text => update('each', text)} />
       <LetterField label={liability ? 'General aggregate' : 'D&O aggregate'} fallback={unavailable}
@@ -105,8 +120,12 @@ export default function UnitOwnerLetter(props: Props) {
   const lock = useRef(false);
   const [error, setError] = useState('');
   const body = useRef<HTMLDivElement>(null);
+  const savedLink = useRef<HTMLAnchorElement>(null);
   useLiveUpdateBlock(true);
-  useEffect(() => { body.current?.scrollIntoView?.({ block: 'start' }); }, [preview, saved]);
+  useEffect(() => {
+    body.current?.scrollIntoView?.({ block: 'start' });
+    if (saved) savedLink.current?.focus();
+  }, [preview, saved]);
 
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
@@ -151,19 +170,19 @@ export default function UnitOwnerLetter(props: Props) {
         <p>{saved.name}</p>
         <p className="small muted">Linked to the property policy. No email was sent.</p>
         <div className="uo-actions">
-          <Link to={accountPath(accountId, { tab: 'documents', link: 'policy:' + propertyId })}>View in Documents</Link>
+          <Link ref={savedLink} to={accountPath(accountId, { tab: 'documents', link: 'policy:' + propertyId })}>View in Documents</Link>
           <Button variant="primary" disabled={busy} onClick={() => void run(async () => {
             await downloadFile(saved.s3Key, { filename: saved.name });
           })}>{busy ? 'Downloading…' : 'Download PDF'}</Button>
         </div>
       </div> : null}
-      <div hidden={!!preview}>
+      {!saved && <div hidden={!!preview}>
         <p className="uo-intro">Check the details against the bound policies. Changes here apply only to this letter.</p>
         {selector}
         {master && (manager.loading ? <p role="status">Checking the management contact…</p> :
           <LetterForm key={propertyId} {...{ master, accountName, sources, today, busy, review }}
             contact={manager.data} managerError={!!manager.error} />)}
-      </div>
+      </div>}
       {preview && !saved && <>
         <Preview file={preview.file} />
         <div className="uo-actions">
@@ -183,12 +202,16 @@ function LetterForm({ master, accountName, sources, today, contact, managerError
   const [property, setProperty] = useState(() => ({ ...propertyDefaults(master, accountName, today), contact }));
   const [liability, setLiability] = useState(() => choice('liability', master.lines.includes('liability') ? master : undefined));
   const [directors, setDirectors] = useState(() => choice('directors', master.lines.includes('directors') ? master : undefined));
+  const [details, setDetails] = useState<NonNullable<LetterDraft['details']>>({});
+  function setDetail(id: string, key: keyof PolicyDetails, text: string) {
+    setDetails(previous => ({ ...previous, [id]: { ...previous[id], [key]: text } }));
+  }
   const policy = master.policy;
   function field(key: keyof PropertyFields, label: string, options: Partial<TextProps> = {}): ReactNode {
     return <LetterField label={label} fallback={unavailable} {...options} value={property[key]}
       onChange={value => setProperty(p => ({ ...p, [key]: value }))} />;
   }
-  return <form onSubmit={e => { e.preventDefault(); review({ property, liability, directors }); }}>
+  return <form onSubmit={e => { e.preventDefault(); review({ property, liability, directors, details }); }}>
     <fieldset disabled={busy}>
       <legend>Letter details</legend>
       <div className="uo-grid">
@@ -220,9 +243,9 @@ function LetterForm({ master, accountName, sources, today, contact, managerError
       <legend>Liability coverage</legend>
       <p className="small muted">Select a policy covering this term or indicate what to show in the letter.</p>
       <div className="uo-grid">
-        <AdditionalCoverage line="liability" master={master} options={optionsFor(sources, 'liability', property)}
+        <AdditionalCoverage details={details} setDetail={setDetail} line="liability" master={master} options={optionsFor(sources, 'liability', property)}
           value={liability} onChange={setLiability} />
-        <AdditionalCoverage line="directors" master={master} options={optionsFor(sources, 'directors', property)}
+        <AdditionalCoverage details={details} setDetail={setDetail} line="directors" master={master} options={optionsFor(sources, 'directors', property)}
           value={directors} onChange={setDirectors} />
       </div>
     </fieldset>

@@ -26,14 +26,14 @@ async function letterFonts(pdf: PDFDocument, text: string) {
     return [...characters].every(code => supported.has(code));
   };
   if (!supports(normal)) {
-    const [fontkit, regularUrl, boldUrl] = await Promise.all([
+    const [fontkit, regularBytes, boldBytes] = await Promise.all([
       import('@pdf-lib/fontkit'),
-      import('../../../amplify/functions/commissions/report-fonts/NotoSans-Regular.ttf?url'),
-      import('../../../amplify/functions/commissions/report-fonts/NotoSans-Bold.ttf?url'),
+      asset('/fonts/unit-owner-letter/NotoSans-Regular.ttf'),
+      asset('/fonts/unit-owner-letter/NotoSans-Bold.ttf'),
     ]);
     pdf.registerFontkit(fontkit.default);
-    [normal, bold] = await Promise.all([regularUrl, boldUrl].map(async font =>
-      pdf.embedFont(await asset(font.default), { subset: true })));
+    [normal, bold] = await Promise.all([regularBytes, boldBytes].map(bytes =>
+      pdf.embedFont(bytes, { subset: true })));
     if (!supports(normal) || !supports(bold)) {
       throw new Error('Some characters cannot be printed in this PDF. Check the names and coverage text for unsupported symbols.');
     }

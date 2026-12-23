@@ -243,7 +243,7 @@ export function Queue({
     <>
       <div className="du-title">
         <div>
-          <h1>Owner review</h1>
+          <h2>Owner review</h2>
           <p>
             {cases} open {cases === 1 ? 'case' : 'cases'} · {pending.length} pending pairs · {due.length}{' '}
             follow-ups due · {count(corrections)} need corrections · {count(ready)} ready. Merging is
@@ -602,7 +602,6 @@ export function DuplicateAuditLog({ call }: { call: Call }) {
     <>
       <div className="du-title">
         <div>
-          <h1>Admin settings</h1>
           <p>Read-only history of duplicate warnings, saves and Owner decisions.</p>
         </div>
         <Button onClick={exportAudit} disabled={exporting}>
