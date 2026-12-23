@@ -694,3 +694,20 @@ it('cannot record a policy without current client proof and carrier confirmation
   h.binding.mockRejectedValue(new Error('Missing confirmed authorization'));
   await expect(bindPolicy(event,input())).rejects.toThrow('Missing confirmed authorization');expect(h.commit).not.toHaveBeenCalled();
 });
+
+it('requires current verified binding even when the quote has a stale legacy approval', async () => {
+  h.rows.set('Quote:q', { ...quote, bindAuthorizedAt: '2025-01-01', bindAuthorizedTerms: 'old terms' });
+  h.binding.mockRejectedValueOnce(new Error('Current signature required'));
+  await expect(bindPolicy(event, input())).rejects.toThrow('Current signature required');
+  expect(h.commit).not.toHaveBeenCalled();
+  await bindPolicy(event, input());
+  expect(h.binding).toHaveBeenCalledWith('a', 'q');
+  expect(h.commit).toHaveBeenCalledOnce();
+});
+
+it('keeps the legacy terms check for issued renewals outside the proposal flow', async () => {
+  const evidence = issuedRenewalInput();
+  h.rows.set('Quote:q', { ...h.rows.get('Quote:q'), bindAuthorizedAt: '2025-01-01', bindAuthorizedTerms: 'old terms' });
+  await expect(bindPolicy(event, evidence)).rejects.toThrow(/Renew client authorization/);
+  expect(h.commit).not.toHaveBeenCalled();
+});

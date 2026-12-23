@@ -11,7 +11,7 @@ import { handoffResources, packageProgress } from '../../amplify/functions/commu
 beforeEach(() => {
   vi.clearAllMocks(); h.rows.clear(); h.ready.mockResolvedValue({}); h.confirmed.mockResolvedValue({}); h.account.mockResolvedValue({ id: 'a' });
   for (const name of ['Policy', 'Quote', 'Invoice', 'InvoiceLine']) h.models[name] = { list: vi.fn().mockResolvedValue({ data: [] }) };
-  h.models.Account = { get:vi.fn(async ({id})=>({data:{id,invoices:async (args:unknown)=>{
+  h.models.Account = { get:vi.fn(async ({id})=>({data:{id,quotes:h.models.Quote.list,policies:h.models.Policy.list,invoices:async (args:unknown)=>{
     const page=await h.models.Invoice.list(args);
     return {...page,data:page.data.map((invoice:any)=>({...invoice,lines:(options:unknown)=>h.models.InvoiceLine.list(invoice.id,options)}))};
   }}})) };
@@ -120,4 +120,19 @@ it('reads long invoice histories and a legacy shared charge on the final invoice
   const result=await handoffResources({accountId:'a'});
   expect(h.models.InvoiceLine.list).toHaveBeenCalledTimes(125);
   expect(result.policies[0].invoices).toMatchObject([{id:'i124'}]);
+});
+
+it('pages account connections for progress and handoff without scanning unrelated quotes or policies', async () => {
+  const quotes = vi.fn().mockResolvedValueOnce({ data: [], nextToken: 'q-page' })
+    .mockResolvedValue({ data: [{ id: 'q1', accountId: 'a', status: 'QUOTED' }] });
+  const policies = vi.fn().mockResolvedValueOnce({ data: [], nextToken: 'p-page' })
+    .mockResolvedValue({ data: [{ id: 'p1', accountId: 'a', quoteId: 'q1' }] });
+  h.models.Account.get.mockResolvedValue({ data: { id: 'a', policies, quotes, invoices: h.models.Invoice.list } });
+  const progress = await packageProgress({accountId:'a', optionId:'o'});
+  expect(progress.items[0].policyId).toBe('p1');
+  expect(quotes).toHaveBeenLastCalledWith({nextToken:'q-page',limit:100});
+  expect(policies).toHaveBeenLastCalledWith({nextToken:'p-page',limit:100});
+  expect((await handoffResources({accountId:'a'})).policies[0].policyId).toBe('p1');
+  expect(h.models.Quote.list).not.toHaveBeenCalled();
+  expect(h.models.Policy.list).not.toHaveBeenCalled();
 });

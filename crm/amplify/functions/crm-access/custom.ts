@@ -49,7 +49,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
       for (const accountId of accounts) {
         await access.requireCapability(accountId,
           ['addNote','saveAttachment'].includes(op) ? 'collaborate' :
-          ['saveProposalDesign','previewProposalPdf','confirmQuoteExtraction','updateCarrierWork','renewDocumentUploadLink','saveLeadProgress','saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
+          ['updatePolicyHandoff','saveProposalDesign','previewProposalPdf','confirmQuoteExtraction','updateCarrierWork','renewDocumentUploadLink','saveLeadProgress','saveCommercial','relationshipLink','relationshipEnd','relationshipChangeManagement'].includes(op) ? 'edit' :
           ['previewBusinessDelivery','prepareBusinessDraft','reconcileBusinessDraft','publishProposalAcceptance','revokeProposalAcceptance','sendProposalInvitation','preparePaperProposal'].includes(op) ? 'send' :
           ['authorizeBind','recordBindingRequest','recordCarrierConfirmation'].includes(op) ? 'bind' : 'restricted');
         if (op === 'addNote' && input.publishToFront === true) await access.requireCapability(accountId,'send');

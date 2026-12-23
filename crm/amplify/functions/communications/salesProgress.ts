@@ -1,3 +1,4 @@
+import { accountRelations } from './accountRelations';
 import { currentHandoff, invoicePolicyLinks, invoicesForPolicy } from '../../../../shared/handoffFacts';
 import { readHandoffBilling } from './handoffFacts';
 import type { CommercialPlan } from '../../../../shared/quotePackages';
@@ -21,8 +22,9 @@ export async function handoffResources(input: Record<string, unknown>): Promise<
   const accountId = deliveryId(input.accountId, 'account');
   await deliveryAccount(accountId);
   const client = await dataClient();
+  const related = await accountRelations(accountId);
   const [policies, documents, {invoices,lines}] = await Promise.all([
-    readCompleteModels(nextToken => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken }), 'relations', 'Could not load policies.'),
+    readCompleteModels(nextToken => related.policies({ nextToken, limit: 100 }), 'relations', 'Could not load policies.'),
     readCompleteModels(nextToken => client.models.Document.listDocumentByEntityId({ entityId: accountId }, { nextToken }), 'relations', 'Could not load linked documents.'),
     readHandoffBilling(accountId),
   ]);
@@ -51,9 +53,10 @@ export async function packageProgress(input: Record<string, unknown>): Promise<P
   const tracking=packageForTracking(saved.data,option);
   const ids = [...new Set([...tracking.quoteIds,...(decision?.elections.filter(e=>e.choice==='SELECT').flatMap(e=>proposal?.snapshot.options.find(o=>o.id===e.optionId)?.quoteId??[])??[])])];
   const client = await dataClient();
+  const related = await accountRelations(accountId);
   const [quotes, policies, handoffs] = await Promise.all([
-    readCompleteModels(nextToken => client.models.Quote.list({ filter: { accountId: { eq: accountId } }, nextToken }), 'relations', 'Could not load package quotes.'),
-    readCompleteModels(nextToken => client.models.Policy.list({ filter: { accountId: { eq: accountId } }, nextToken }), 'relations', 'Could not load bound policies.'),
+    readCompleteModels(nextToken => related.quotes({ nextToken, limit: 100 }), 'relations', 'Could not load package quotes.'),
+    readCompleteModels(nextToken => related.policies({ nextToken, limit: 100 }), 'relations', 'Could not load bound policies.'),
     accountRows<PolicyHandoff>(accountId, 'POLICY_HANDOFF'),
   ]);
   const billing=handoffs.length ? await readHandoffBilling(accountId) : {invoices:[],lines:[]};

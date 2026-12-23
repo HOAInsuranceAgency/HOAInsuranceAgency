@@ -757,6 +757,22 @@ describe('admin-controlled salesperson access', () => {
     await expect(user().path('documents/ACCOUNT/a/da/file.pdf', 'write')).resolves.toBeUndefined();
     await expect(admin().path('documents/ACCOUNT/b/db/file.pdf', 'write')).resolves.toBeUndefined();
   });
+  it('requires client edit access before task-specific handoff checks for other producers', async () => {
+    const update = (policyId = 'pb') => authorizeCustom(producer(), 'communicationWrite', {
+      operation: 'updatePolicyHandoff', input: { accountId: 'b', policyId, action: 'ACCEPT_OWNER' },
+    });
+    for (const level of ['READ', 'COLLABORATE', 'EDIT']) {
+      configure({ visibility: 'ALL', level });
+      records['Account:b'].stage = 'CLIENT';
+      if (level === 'EDIT') {
+        await expect(update()).resolves.toBeUndefined();
+        await expect(update('pa')).rejects.toThrow(AccessDenied);
+      } else await expect(update()).rejects.toThrow(AccessDenied);
+    }
+    configure({ visibility: 'LEADS', level: 'EDIT' });
+    records['Account:b'].stage = 'CLIENT';
+    await expect(update()).rejects.toThrow(AccessDenied);
+  });
   it('edit does not imply sending, invoicing, binding, deletion or reassignment', async () => {
     configure({level:'EDIT'});
     await expect(producer().write('Account','update',{id:'b',name:'Changed'})).resolves.toBeUndefined();

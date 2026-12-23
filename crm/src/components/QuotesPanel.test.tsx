@@ -355,6 +355,16 @@ describe("binding recovery", () => {
     else expect(screen.queryByText(/Policy bound, but|binding did not finish/)).toBeNull();
   });
 
+  it("lets current signed terms and carrier confirmation supersede a legacy quote approval", async () => {
+    h.quotes.mockResolvedValue({ data: [{ ...quote, bindAuthorizedAt: '2025-01-01', bindAuthorizedTerms: 'old terms' }] });
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Record policy' }));
+    fireEvent.change(screen.getByLabelText('Bill type (required)'), { target: { value: 'DIRECT' } });
+    fireEvent.click(screen.getByLabelText('I confirmed the exact premium and agency commission percentage.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm bind' })).toBeEnabled());
+    expect(h.bind).not.toHaveBeenCalled();
+  });
+
   it("requires explicit confirmation of exact premium and commission before binding", async () => {
     h.quotes.mockResolvedValue({ data: [quote] });
     render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);

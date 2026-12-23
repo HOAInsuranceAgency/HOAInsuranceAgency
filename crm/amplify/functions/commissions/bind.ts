@@ -79,7 +79,9 @@ export async function bindPolicy(event: Event, input: Data) {
     throw new Error('This quote is no longer open. Refresh before binding.');
   if (input.terms !== packageTerms(quote as unknown as PackageQuote))
     throw new Error('The quote changed. Refresh and confirm its exact terms.');
-  if (quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote))
+  // Issued renewals skip the proposal flow. For new binds the signed, current
+  // proposal and carrier confirmation below supersede any legacy approval.
+  if (issuedRenewal && quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote))
     throw new Error('Renew client authorization for the changed policy terms before binding.');
   const verifiedBinding = issuedRenewal ? undefined : await confirmedBindingChecks(accountId, quoteId);
   const billType = input.billType;

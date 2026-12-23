@@ -557,7 +557,7 @@ function BindForm({
   // A quote must carry real terms before it can become a policy.
   const blockers = [
     quote.coverageReviewRequired && "review of the retained terms from the revised quote",
-    quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote) && "renewed client authorization for the changed terms",
+    issuedRenewal && quote.bindAuthorizedAt && quote.bindAuthorizedTerms !== authorizedQuoteTerms(quote) && "renewed client authorization for the changed terms",
     !quote.carrierId && "a carrier",
     !(quote.premium && quote.premium > 0) && "a premium",
     !quote.effectiveDate && "an effective date",
