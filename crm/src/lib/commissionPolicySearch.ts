@@ -1,10 +1,8 @@
+import { carrierPolicyNumber } from '../../../shared/policyNumber';
 import { assertApiErrors } from '../../../shared/apiResponse';
 
 export type PolicySourceContext = { insured?: string; effectiveDate?: string };
-export const carrierPolicyNumber = (value?: string | null, id?: string) => {
-  const number = value?.trim();
-  return !number || /^bound-/i.test(number) || number === id ? '' : number;
-};
+export { carrierPolicyNumber };
 export const displayPolicyNumber = (value?: string | null, id?: string) =>
   carrierPolicyNumber(value,id) || "Policy number pending";
 

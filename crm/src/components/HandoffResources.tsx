@@ -14,6 +14,6 @@ export default function HandoffResources({ accountId, policyId, resource }: { ac
     <div><div className="handoff-resources__heading"><strong>Billing status</strong><a href={accountPath(accountId, { tab: 'invoices' })}>Open billing</a></div>
       {!invoices.length ? <p className="small muted">No CRM invoice linked to this policy.</p> : <ul>{invoices.map(i => <li key={i.id}><div><a href={accountPath(accountId, { tab: 'invoices', invoice: i.id })}>{i.number || 'Draft invoice'}</a>{i.shared && <small>Shared across policies</small>}</div><span className={`progress-state${i.status === 'PAID' ? ' progress-state--complete' : i.status === 'PAYMENT_FAILED' ? ' progress-state--attention' : ''}`}>{labels[i.status] || i.status}</span></li>)}</ul>}
     </div>
-    <p className="handoff-resources__note">Billing updates automatically when all linked invoices are paid. Verify document delivery before recording it.</p>
+    <p className="handoff-resources__note">Issued invoices move to payment tracking. Verify document delivery before recording it.</p>
   </section>;
 }

@@ -153,6 +153,20 @@ async function openBind() {
   await screen.findByText(/Legacy carrier terms: receipt timing is unconfirmed/);
 }
 describe("binding recovery", () => {
+  it("blocks a placeholder number while allowing binding with no number yet", async () => {
+    h.quotes.mockResolvedValue({ data: [quote] });
+    render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);
+    await openBind();
+    const number = screen.getByLabelText("Policy number (can be added later)");
+    const submit = screen.getByRole("button", { name: "Confirm bind" });
+    fireEvent.change(number, { target: { value: "Policy number pending" } });
+    expect(number).toHaveAccessibleDescription(/leave it blank until issued/);
+    expect(submit).toBeDisabled();
+    fireEvent.change(number, { target: { value: "" } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(h.bind).not.toHaveBeenCalled();
+  });
+
   it.each(['AGENCY', 'DIRECT'])('requires a billing choice before submitting an ordinary %s bind', async billType => {
     h.quotes.mockResolvedValue({ data: [quote] });
     render(<QuotesPanel account={account} onAccountChange={vi.fn()} />);

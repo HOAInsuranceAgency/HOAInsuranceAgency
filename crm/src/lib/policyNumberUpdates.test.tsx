@@ -26,3 +26,20 @@ it('coalesces number changes while away and refreshes once on return without sha
     expect(refresh).toHaveBeenCalledTimes(2);
   } finally { visibility.mockRestore(); storage.mockRestore(); }
 });
+
+it('refreshes only opted-in local views, even when storage is unavailable',()=>{
+  const table=vi.fn().mockResolvedValue(undefined), savingView=vi.fn().mockResolvedValue(undefined);
+  const {unmount}=renderHook(()=>{
+    usePolicyNumberRefresh(table,{includeCurrentTab:true});
+    usePolicyNumberRefresh(savingView);
+  });
+  const storage=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('Storage disabled')});
+  try {
+    notifyPolicyNumberChange();
+    expect(table).toHaveBeenCalledOnce();
+    expect(savingView).not.toHaveBeenCalled();
+    unmount();
+    notifyPolicyNumberChange();
+    expect(table).toHaveBeenCalledOnce();
+  } finally {storage.mockRestore();}
+});

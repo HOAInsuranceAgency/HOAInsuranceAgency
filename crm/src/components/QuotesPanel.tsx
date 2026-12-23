@@ -1,3 +1,4 @@
+import { carrierPolicyNumber } from '../../../shared/policyNumber';
 import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
 import { quoteReference, readStoredTerms } from '../lib/quoteDisplay';
 import {quoteDeletionReason} from '../../../shared/quoteDeletion';
@@ -502,6 +503,7 @@ function BindForm({
   const proofReady=clientProof.data?.binding?.state==='CONFIRMED'&&clientProof.data.proposals.some(p=>p.id===clientProof.data?.binding?.proposalId&&p.ready);
 
   const [policyNumber, setPolicyNumber] = useState("");
+  const invalidNumber = !!policyNumber.trim() && !carrierPolicyNumber(policyNumber);
   const [premium, setPremium] = useState(quote.premium == null ? "" : String(quote.premium));
   const [agencyRate, setAgencyRate] = useState(quote.commissionPct == null ? "" : String(quote.commissionPct));
   const [confirmed, setConfirmed] = useState(false);
@@ -567,7 +569,7 @@ function BindForm({
     hasBrokerFee && !separateFee && quote.billType !== "AGENCY" && "agency billing for the broker fee",
   ].filter(Boolean) as string[];
 
-  const bindReady = !!carrierBillType && (!hasBrokerFee || separateFee || collectionBillType === "AGENCY") &&
+  const bindReady = !invalidNumber && !!carrierBillType && (!hasBrokerFee || separateFee || collectionBillType === "AGENCY") &&
     renewalReady && (issuedRenewal || proofReady) && feeReady && confirmed && paymentReady && ipfsReady && !!premium &&
     (quote.commissionPct == null ? allowPendingSetup : !!agencyRate);
 
@@ -633,7 +635,7 @@ function BindForm({
         </>
       ) : (
         <>
-          {quote.commissionPct == null && <p className="warning-text">Commission percentage is missing. Coverage can proceed; HR will receive an internal setup follow-up. Payroll remains on hold for affected receipts.</p>}
+          {quote.commissionPct == null && <p className="warning-text">Commission percentage is missing. Coverage can proceed. Check the commission setup owner under Policies after binding. Payroll remains on hold for affected receipts.</p>}
           <p className="small muted">Confirm the exact commissionable premium and agency percentage from the accepted quote. To change either amount, edit the quote first. Producer earnings follow receipts and the agreement saved by the Owner. Broker fees use the same producer share, separately from carrier commission.</p>
           {separateFee && !feeReady && !feeStatus.loading && <p className="small warning-text">Open Invoices to check the separate HOA fee and disclosure before binding.</p>}
           {owner && <label><Input type="checkbox" checked={issuedRenewal} disabled={saving} onChange={e => {
@@ -689,11 +691,14 @@ function BindForm({
               </label>
               <Input
                 id="bind-policy-number"
+                aria-invalid={invalidNumber}
+                aria-describedby={invalidNumber ? 'bind-number-error' : undefined}
                 value={policyNumber}
                 maxLength={issuedRenewal ? 128 : undefined}
                 disabled={saving}
                 onChange={(e) => setPolicyNumber(e.target.value)}
               />
+              {invalidNumber && <small id="bind-number-error" role="alert" className="error-text">Enter the carrier policy number or leave it blank until issued.</small>}
             </div>
           </div>
           {ipfs && (

@@ -1,0 +1,15 @@
+.test-mast,.test-controls,.test-controls nav,.test-controls label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.test-mast{background:var(--navy);padding:14px 3%;gap:20px;color:white;border-bottom:3px solid #deb152}
+.test-mast img{width:154px;padding:4px 8px;background:white;border-radius:4px}
+.test-mast strong{font-size:16px}.test-mast span{display:block;margin-top:3px;color:#d9e5f4;font-size:12px}
+.test-mast button,.test-controls button{padding:9px 14px;font-size:13px;font-weight:600;border:1px solid var(--border);border-radius:6px;background:white;color:var(--navy);cursor:pointer}
+.test-mast button{margin-left:auto;color:white;background:transparent;border-color:#6b819f}
+.test-controls{margin-bottom:18px;font-size:13px}.test-controls nav{gap:6px;margin-right:auto}
+.test-controls button[aria-pressed=true]{background:var(--navy);color:white}
+.test-controls input[type=checkbox]{width:16px;height:16px;margin:0}
+.test-stage .handoff-resources__heading a { display:none; }
+.test-stage .handoff-resources li a {color:inherit;pointer-events:none;text-decoration:none;}
+.test-controls select{width:auto}
+.test-stage{padding:22px 3%;width:100%;max-width:none;margin:0}
+.test-stage [hidden]{display:none!important}
+@media(max-width:700px){.test-mast{gap:8px}.test-mast img{width:116px}.test-stage{padding:12px}.test-stage .card{padding:14px}.test-controls nav{flex-wrap:wrap}.test-controls button{padding:8px}.test-mast button{margin-left:0}}

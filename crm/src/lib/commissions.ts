@@ -46,5 +46,7 @@ export async function commissionWorkflowAction<T = { ok: true }>(operation: Comm
 
 /** Narrow administrator action; does not expose the commission workspace. */
 export async function reviewPolicyNumber(input:{accountId:string;policyId:string;version:number;requestId:string;decision:'APPROVE'|'REJECT';evidence:string}) {
- return commissionResponse<{version:number}>(await client.mutations.reviewPolicyNumber({input}).catch(privateApiError));
+ const result = commissionResponse<{version:number}>(await client.mutations.reviewPolicyNumber({input:JSON.stringify(input)}).catch(privateApiError));
+ if (input.decision === 'APPROVE') notifyPolicyNumberChange();
+ return result;
 }
