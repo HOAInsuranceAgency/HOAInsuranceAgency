@@ -3,14 +3,13 @@ import {currentMarket} from '../../../../shared/proposalProgram';
 import {agencyDay} from '../../../../shared/agencyTime';
 import {proposalSources} from './proposalSources';
 import { assembleProposalInformation, expiringPremiumCents } from '../../../../shared/proposalPreparation';
-import { expiringCandidates, buildingCandidates } from './proposalPreparation';
+import { expiringCandidates, buildingCandidates, proposalCarriers, proposalQuoteReady } from './proposalPreparation';
 import type { ProposalFormData } from '../../../../shared/proposalFormData';
 import { clientChargeBreakdown, clientChargeTotals } from '../../../../shared/clientCharges';
 import { quotePaymentInstructions } from '../../../../shared/quotePaymentInstructions';
 import { deliveryId, projectProposalQuote } from './businessDeliverySources';
 import { loadProposalComparison } from './proposalComparison';
 import { readProposalDesign } from './proposalDesign';
-import { dataClient } from './data';
 import { readCompleteModels } from './completeReads';
 
 /** Called only through the account-authorized communicationRead boundary. */
@@ -18,17 +17,24 @@ export async function proposalFormData(input: Record<string, unknown>): Promise<
   const accountId = deliveryId(input.accountId, 'account'), optionId = deliveryId(input.optionId, 'package');
   const { source, alternatives } = await loadProposalComparison(accountId, optionId, input.alternativeOptionIds);
   const { design } = await readProposalDesign(accountId, optionId);
-  const client = await dataClient();
   const related = await accountRelations(accountId);
   const [priors, buildings,sources] = await Promise.all([expiringCandidates(accountId, related),buildingCandidates(accountId, related),proposalSources(accountId)]);
   const quotes = await readCompleteModels(nextToken => related.quotes({ nextToken, limit: 100 }),'relations','Could not load optional quotes.');
   if(source.account.id!==accountId || quotes.some(q=>q.accountId!==accountId))throw new Error('Proposal information must belong to this account.');
-  const optionalCandidates = [];
-  for(const q of quotes.filter(q=>!source.quotes.some(base=>base.id===q.id)&&['QUOTED','PRESENTED'].includes(q.status)&&!q.ipfsRegisteredPolicyId)){
-    const carrier=q.carrierId?await client.models.Carrier.get({id:q.carrierId}):undefined;
-    if(!carrier?.data||carrier.errors?.length)throw new Error('Could not verify an optional carrier.');
-    optionalCandidates.push({currentMarket:currentMarket(q,agencyDay(new Date())),quote:projectProposalQuote(q,carrier.data.name),id:q.id,carrierName:carrier.data.name,lines:(q.lines??[]).filter((s):s is string=>!!s),premium:q.premium??null,effectiveDate:q.effectiveDate??null,expirationDate:q.expirationDate??null});
-  }
+  const additions = quotes.filter(q => !source.quotes.some(base=>base.id===q.id) &&
+    ['QUOTED','PRESENTED'].includes(q.status) && !q.ipfsRegisteredPolicyId);
+  const carriers = await proposalCarriers(additions.map(q=>q.carrierId));
+  const today = agencyDay(new Date());
+  const optionalCandidates = additions.map(q => {
+    const carrierName = carriers.get(q.carrierId ?? '')?.name ?? 'Carrier not recorded';
+    const ready = currentMarket(q,today) && proposalQuoteReady(q,accountId,today);
+    return {
+      id:q.id, carrierName, currentMarket:ready,
+      ...(ready ? {quote:projectProposalQuote(q,carrierName)} : {}),
+      lines:(q.lines??[]).filter((line):line is string=>!!line?.trim()), premium:q.premium??null,
+      effectiveDate:q.effectiveDate??null, expirationDate:q.expirationDate??null,
+    };
+  });
   const preparation=design.customization?.preparation;
   const account = source.account;
   let expiringTotal:number|null=null;

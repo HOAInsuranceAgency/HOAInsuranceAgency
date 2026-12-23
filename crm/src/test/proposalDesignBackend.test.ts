@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ get: vi.fn(), commit: vi.fn(), profiles: vi.fn() }));
 vi.mock('../../amplify/functions/communications/store', async original => ({ ...await original<typeof import('../../amplify/functions/communications/store')>(), get: h.get, commit: h.commit }));
-vi.mock('../../amplify/functions/communications/data', () => ({ dataClient: async () => ({ models: { UserProfile: { list: h.profiles } } }) }));
+vi.mock('../../amplify/functions/communications/data', () => ({ dataClient: async () => ({ models: { UserProfile: { listUserProfileByUserId: h.profiles } } }) }));
 vi.mock('../../amplify/functions/communications/businessDeliverySources', () => ({ deliveryId: (v: string) => v, deliveryAccount: async () => ({ id: 'a' }) }));
 import { readProposalDesign, proposalDesignOperation } from '../../amplify/functions/communications/proposalDesign';
 import { DEFAULT_PROPOSAL_TEMPLATE } from '../../../shared/proposalDesign';
@@ -93,4 +93,14 @@ it('uses the agency fallback for missing or ambiguous reps and never saves an ov
   const customization={...custom,contactOverride:{...custom.contactOverride,reason:' '}};
   await expect(proposalDesignOperation('saveProposalDesign',{accountId:'a',optionId:'option',version:2,templateVersion:3,customization},'rep')).rejects.toThrow();
   expect(h.commit).not.toHaveBeenCalled();
+});
+
+it('loads the assigned rep by user ID and checks later pages for duplicate profiles', async () => {
+  const profile = { id: 'first', firstName: 'Rep', email: 'rep@example.invalid' };
+  h.profiles.mockResolvedValueOnce({data:[profile],nextToken:'more'})
+    .mockResolvedValueOnce({data:[{...profile,id:'duplicate'}]});
+  const result = await readProposalDesign('a', 'option');
+  expect(h.profiles).toHaveBeenLastCalledWith({userId:'rep'}, {nextToken:'more',limit:100});
+  expect(result.design.defaultContact?.source).toBe('AGENCY');
+  expect(result.contactProfile).toBeUndefined();
 });

@@ -28,7 +28,7 @@ export async function newPolicyHandoff(accountId:string,policyId:string,quoteId:
   const ownerFor = (role:OwnerRole) => resolveWorkflowOwner(settings, role, repId, role==='servicing'?accountIds:globalIds).userId ?? '';
   const tasks:HandoffTask[]=definitions.map(([id,label,role])=>{
     const ownerId = ownerFor(role);
-    const backupIds = settings.owners[role].backupUserIds.filter(id => id!==ownerId && globalIds.has(id));
+    const backupIds = settings.owners[role].backupUserIds.filter(id => id!==ownerId && (role==='servicing'?accountIds:globalIds).has(id));
     const task:HandoffTask = {id,label,ownerId,backupIds,dueAt:'',provisional:false,status:'OPEN'};
     if(id==='binderDelivery')task.awaitingStart='BINDER_RECEIPT';
     else if(id==='invoicePreparation')task.awaitingStart='BILLING_INPUTS';
@@ -67,12 +67,15 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
   let directory:ReturnType<typeof workflowAccess>|undefined;
   async function enabledTeammate(value:unknown){
     const userId=deliveryId(value,'task owner');
-    const {accountIds,workflow,eligibility} = await (directory ??= workflowAccess(accountId,[
+    const {accountIds,workflow,eligibility,sharedChecks,globalIds} = await (directory ??= workflowAccess(accountId,[
       actor, String(input.userId??''), ...(Array.isArray(input.backupIds)?input.backupIds.slice(0,20).map(String):[])
     ]));
     const teammate=eligibility.get('eligibility:'+userId);
     if(!teammate?.data.enabled||teammate.data.userId!==userId||!accountIds.has(userId))
       throw new Error('Choose an enabled teammate with existing access to this account.');
+    if(sharedChecks && !globalIds.has(userId) && userId!==workflow?.data.salespersonId){
+      for (const guard of sharedChecks) if(!ownerChecks.includes(guard))ownerChecks.push(guard);
+    }
     if(workflow && !ownerChecks.some(w=>w.ConditionCheck?.Key?.id===workflow.id))ownerChecks.push(check(workflow));
     if(!ownerChecks.some(w=>w.ConditionCheck?.Key?.id===teammate.id))ownerChecks.push(check(teammate),activeTeamUserCheck(userId));
     return userId;

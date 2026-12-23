@@ -30,7 +30,7 @@ it('checks only global roles and the assigned rep, using both disable controls i
   expect([...result.accountIds].sort()).toEqual(['admin','owner','rep']);
   expect([...result.globalIds].sort()).toEqual(['admin','owner']);
   expect([...result.ownerIds]).toEqual(['owner']);
-  expect(h.read.mock.calls).toEqual([['workflow:a']]);
+  expect(h.read.mock.calls).toEqual([['workflow:a'],['settings:salesperson-access:v1']]);
   expect(h.groups.mock.calls.map(([command])=>command.input.GroupName).filter(Boolean).sort()).toEqual(['ADMIN','ADMIN','OWNER']);
   expect(h.batch).toHaveBeenCalledOnce();
   expect(h.batch.mock.calls[0][0].sort()).toEqual(['admin','missing','owner','rep','revoked'].map(id=>'eligibility:'+id));
@@ -47,4 +47,32 @@ it('rejects a stale assignment when the rep no longer holds a CRM role',async()=
   const fn=h.groups.getMockImplementation()!;
   h.groups.mockImplementation((command)=>command.input.Username?{Groups:[]}:fn(command));
   expect((await workflowAccess('a')).accountIds.has('rep')).toBe(false);
+});
+
+it('checks shared edit access for the owner picker, named transfers and changed permissions', async()=>{
+  vi.stubEnv('ACCESS_TABLES',JSON.stringify({Account:'Accounts'}));
+  vi.stubEnv('COMMUNICATION_TABLE','Communication');
+  const defaults=h.groups.getMockImplementation()!;
+  h.groups.mockImplementation(async command=>command.input.Filter
+    ? {Users:[user('other')]} : defaults(command));
+  const policy={visibility:'ALL',level:'EDIT',send:false,invoice:false,bind:false};
+  h.read.mockImplementation(async key=>key==='workflow:a'?{data:{salespersonId:'rep'}}:
+    key==='settings:salesperson-access:v1'?{version:3,data:{policy}}:undefined);
+  let disabled=false;
+  h.statuses.mockImplementation(async cmd=>cmd.input.TableName==='Accounts'
+    ? {Item:{id:'a',stage:'CLIENT'}}
+    : {Responses:{Access:disabled?[{userId:'other',disabled:true}]:[]}});
+  expect((await workflowAccess('a')).accountIds.has('other')).toBe(true);
+  h.groups.mockClear();
+  const named=await workflowAccess('a',['other']);
+  expect([...named.accountIds]).toEqual(['other']);
+  expect(named.globalIds.has('other')).toBe(false);
+  expect(named.sharedChecks?.map(w=>w.ConditionCheck?.TableName)).toEqual(['Communication','Accounts']);
+  expect(h.groups.mock.calls.some(([c])=>c.input.GroupName==='PRODUCER')).toBe(false);
+  disabled=true;
+  expect((await workflowAccess('a',['other'])).accountIds.size).toBe(0);
+  disabled=false; policy.level='COLLABORATE';
+  expect((await workflowAccess('a',['other'])).accountIds.size).toBe(0);
+  policy.level='EDIT';policy.visibility='LEADS';
+  expect((await workflowAccess('a',['other'])).accountIds.size).toBe(0);
 });

@@ -30,7 +30,7 @@ export async function readProposalDesign(accountId:string,optionId:string) {
   let contact=assignedProposalContact();
   if(workflow?.data.salespersonId){
     const client=await dataClient();
-    const profiles=await readCompleteModels(nextToken=>client.models.UserProfile.list({filter:{userId:{eq:workflow.data.salespersonId!}},nextToken}), 'team','Could not load the assigned representative');
+    const profiles=await readCompleteModels(nextToken=>client.models.UserProfile.listUserProfileByUserId({userId:workflow.data.salespersonId!},{nextToken,limit:100}), 'team','Could not load the assigned representative');
     if(profiles.length===1){
       contactProfile=profiles[0];
       contact=assignedProposalContact({name:[profiles[0].firstName,profiles[0].lastName].filter(Boolean).join(' '),email:profiles[0].email});
