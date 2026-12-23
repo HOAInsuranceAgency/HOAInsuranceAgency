@@ -1,8 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Stack, Stage, Token } from 'aws-cdk-lib';
-import { CfnFunction, Code, LayerVersion, type Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
-import type { backend as Backend } from './backend';
+import { CfnFunction, Code, LayerVersion, type Function as LambdaFunction, type IFunction } from 'aws-cdk-lib/aws-lambda';
 
 // Only deployment-time, non-secret literals belong in the layer. Leave credentials,
 // dynamic references, release controls and Amplify's own settings with Lambda.
@@ -29,8 +28,7 @@ export function staticSettings(variables: Record<string, unknown>) {
   return values;
 }
 
-export function installCommunicationSettings(backend: typeof Backend) {
-  const fn = backend.communications.resources.lambda as LambdaFunction;
+export function installCommunicationSettings(fn: IFunction) {
   const stack = Stack.of(fn);
   const resource = fn.node.defaultChild as CfnFunction;
   const { variables } = stack.resolve(resource.environment);
@@ -50,7 +48,7 @@ export function installCommunicationSettings(backend: typeof Backend) {
     description: 'Static CRM communications settings for this deployment',
     code: Code.fromAsset(path),
   });
-  fn.addLayers(layer);
+  (fn as LambdaFunction).addLayers(layer);
 
   // The layer, preload and variable removals travel together in one Lambda
   // configuration update. Both the previous and new code see the same keys

@@ -37,7 +37,7 @@ function build(index: string, options?: string) {
       HOA_MIGRATION_BUSINESS_HELD: 'true', ...(options && { NODE_OPTIONS: options }),
     } });
     const worker = new Lambda(stack, 'Worker', { ...handler, environment: { SITE_URL: 'https://worker.example.test' } });
-    installCommunicationSettings({ communications: { resources: { lambda: fn } } } as Parameters<typeof installCommunicationSettings>[0]);
+    installCommunicationSettings(fn);
     const resources = app.synth().getStackArtifact(stack.artifactId).template.Resources;
     const resource = fn.node.defaultChild as CfnFunction;
     const props = resources[stack.getLogicalId(resource)].Properties;
