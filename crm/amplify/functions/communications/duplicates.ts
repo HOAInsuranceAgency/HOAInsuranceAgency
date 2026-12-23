@@ -668,7 +668,11 @@ async function visibleFlags(ctx: Context, input: Fields) {
   ).filter(Boolean);
 }
 
-async function review(ctx: Context, input: Fields) {
+// An edit from Front already has a guarded account write, ownership check,
+// deletion check and link revision in its transaction. Use those together with
+// the same reviewed index and audit writes as the CRM editor.
+type FrontEdit = { updatedAt: string; writes: Write[] };
+async function review(ctx: Context, input: Fields, front?: FrontEdit) {
   const op = id(input.op);
   if (op === 'audit') return auditPage(ctx, input as AuditRequest);
   if (op === 'flags') return visibleFlags(ctx, input);
@@ -711,6 +715,7 @@ async function review(ctx: Context, input: Fields) {
       const base = tx.records.baseline.get(id(values.id));
       if (!base || !tx.records.allowed.has(base.id)) throw new AccessDenied();
       ensure(base.version === values.duplicateVersion, 'This record changed. Reopen it before saving.');
+      if (front) ensure(base.stage === 'LEAD' && base.updatedAt === front.updatedAt, 'This lead changed. Reopen it before saving.');
       const patch = editFields(values);
       await ctx.access.write('Account', 'update', { id: base.id, ...patch });
       const draft = { ...base, attributes: { ...base.attributes } };
@@ -728,8 +733,10 @@ async function review(ctx: Context, input: Fields) {
         if (Object.hasOwn(patch, 'fein')) patch.fein = normalizedFein(draft.fein) || null;
         saved = draft;
         previous = base;
-        guards = await editGuards(ctx, base);
-        update = updateWrite(base, patch, ctx.access.actor, tx.savedAt);
+        if (!front) {
+          guards = await editGuards(ctx, base);
+          update = updateWrite(base, patch, ctx.access.actor, tx.savedAt);
+        }
       }
       response = result;
     } else {
@@ -741,12 +748,24 @@ async function review(ctx: Context, input: Fields) {
       const old = await get(webKey(saved.id));
       writes.push(put(row('DUPLICATE_INTAKE', webKey(saved.id), { id: saved.id }, { previous: old }), old));
     }
+    if (saved && front) writes.push(...front.writes);
     if (update) writes.push(...guards, update);
     await commit(writes);
     return response;
   } finally {
     tx.store.close();
   }
+}
+
+export async function commitFrontEdit(
+  identity: Identity, request: RoleRequest | undefined, accountId: string, updatedAt: string,
+  fields: Fields, check: Fields, writes: Write[],
+) {
+  const result = await review(context(identity, request), {
+    op: 'edit', values: { ...fields, id: accountId, duplicateVersion: Date.parse(updatedAt) },
+    proof: id(check.proof), requestId: id(check.requestId) || crypto.randomUUID(),
+  }, { writes, updatedAt }) as Result;
+  if (result.blocked || !result.id) throw new InputError(result.message);
 }
 
 export async function duplicateOperation(

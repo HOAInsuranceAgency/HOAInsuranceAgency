@@ -1,5 +1,6 @@
 import type { AccountTab } from "../../../shared/crmRoutes";
 import { displayedLeadProgress } from "../../../shared/leadProgress";
+import { followUpDescription } from "../../../shared/leadSnooze";
 import type { WorkflowContext } from "../../../shared/leadWorkflow";
 export interface LeadRecommendation {
   title: string;
@@ -109,7 +110,7 @@ export function leadRecommendation(
           ? "Follow-up is overdue"
           : "Follow-up is due today",
       detail:
-        context.snooze.note ||
+        followUpDescription(context.snooze) ||
         "Review the last conversation, make contact and update the follow-up date.",
       action: "Review follow-up",
       tab: "activity",

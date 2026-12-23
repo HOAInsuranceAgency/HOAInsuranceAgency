@@ -35,7 +35,7 @@ import { OpportunityEstimate } from "../components/OpportunityEstimate";
 import { AccountSalespersonSelect } from "../components/AccountSalespersonSelect";
 import { ReportDownload } from "../components/ReportDownload";
 import { LeadSnoozeControl } from "../components/LeadSnoozeControl";
-import { leadSnoozeStatus } from "../../../shared/leadSnooze";
+import { followUpDescription, leadSnoozeStatus } from "../../../shared/leadSnooze";
 import { useAgencyDay } from "../lib/useAgencyDay";
 import { acquisitionLabel, websiteFormLabel } from "../../../shared/leadSource";
 import {
@@ -199,7 +199,7 @@ function AccountList({ stage, viewScope }: AccountsListProps) {
     entered: (a) => a.createdAt,
     renewal: (a) => renewalOf(a),
     followUp: (a) => (a.stage === "LEAD" ? snoozeOf(a)?.followUpOn : null),
-    followUpNote: (a) => (a.stage === "LEAD" ? snoozeOf(a)?.note : null),
+    followUpNote: (a) => (a.stage === "LEAD" ? followUpDescription(snoozeOf(a)) : null),
     status: (a) =>
       LEAD_PROGRESS_LABELS[
         displayedLeadProgress(

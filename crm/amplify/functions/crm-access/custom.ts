@@ -1,3 +1,5 @@
+import { communicationOperationMode } from '../../../../shared/apiOperations';
+import { isIndividualThread, sidebarLinkKey } from '../../../../shared/frontLead';
 import { DIRECTORY_READS } from '../../../../shared/relationships';
 import { AccountAccess } from "./access";
 import { AccessDenied, id, type RecordData } from "./policy";
@@ -20,7 +22,12 @@ async function communicationAccount(access: AccountAccess, key: string, expected
   return accountId;
 }
 export async function authorizeCustom(access: AccountAccess, field: string, args: RecordData) {
-  if (["communicationRead", "communicationWrite"].includes(field) && retiredTaskOperation(id(args.readOperation ?? args.operation), object(args.input))) throw new AccessDenied();
+  if (field === 'communicationRead' || field === 'communicationWrite') {
+    const operation = id(args.readOperation ?? args.operation);
+    const mode = communicationOperationMode(operation);
+    if (mode && mode !== (field === 'communicationRead' ? 'read' : 'write')) throw new AccessDenied();
+    if (retiredTaskOperation(operation, object(args.input))) throw new AccessDenied();
+  }
   // Write capability is independent of read visibility. Unknown cross-account
   // mutations remain denied, even when a future operation is added below.
   if (!access.admin) {
@@ -33,7 +40,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
         if (quote?.accountId) accounts.add(id(quote.accountId));
       }
       const communicationIds = [input.communicationId, ...(['reviewIssue','refreshSeen','recordCallOutcome','linkActivity'].includes(op) ? [input.id] : [])];
-      if (input.conversationId && input.conversationId !== 'NEW') communicationIds.push(`front-link:${id(input.conversationId)}`);
+      if (input.conversationId && input.conversationId !== 'NEW') communicationIds.push(sidebarLinkKey(access.actor, id(input.conversationId)));
       for (const key of communicationIds.filter(Boolean)) {
         const row = await access.get('Communication', id(key));
         const accountId = id(row?.accountId) || id(object(row?.data).accountId);
@@ -94,7 +101,7 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
   if (field === 'communicationWrite' && op === 'duplicateReview') return;
   if ((field === 'communicationRead' && op === 'accountViews') || (field === 'communicationWrite' && op === 'saveAccountViews')) return; // Preferences use the verified caller identity and role.
   if (field === 'communicationRead' && op === 'accountPermissions') { await access.requireAccount(id(input.accountId)); return; }
-  if (adminCommunication.has(op)) throw new AccessDenied();
+  if (adminCommunication.has(op) || op === 'frontHandoffQueue') throw new AccessDenied();
   if (field === "communicationRead" && DIRECTORY_READS.has(op)) return;
   // Relationship handlers authorize again and bind mutations to current assignment.
   if (field === "communicationRead" && op === "relationshipContext") { await access.requireAccount(id(input.accountId)); return; }
@@ -163,9 +170,32 @@ export async function authorizeCustom(access: AccountAccess, field: string, args
     return;
   }
   let accountId = id(input.accountId);
+  const threadId = id(input.conversationId);
+  const sidebarKey = sidebarLinkKey(access.actor, threadId);
+  if (isIndividualThread(threadId) && !['context', 'linkConversation', 'frontHandoff', 'updateFrontLead'].includes(op))
+    throw new AccessDenied();
+  if (op === 'updateFrontLead' || op === 'frontHandoff') {
+    if (op === 'frontHandoff' && !['REQUEST', 'CANCEL'].includes(id(input.decision))) throw new AccessDenied();
+    await access.requireAccount(accountId);
+    await communicationAccount(access, sidebarKey, accountId);
+    return;
+  }
   if (accountOperations.has(op) && accountId) await access.requireAccount(accountId);
-  if (input.conversationId) accountId ||= await communicationAccount(access, `front-link:${id(input.conversationId)}`);
-  if (input.conversationId) await communicationAccount(access, `front-link:${id(input.conversationId)}`, accountId);
+  // A permitted Front thread can be opened before its first CRM link. Never
+  // treat an existing, inaccessible link as an empty conversation. The handler
+  // verifies the inbox and rechecks the canonical link after any Front merge.
+  if ((op === 'context' && !accountId || op === 'linkConversation' && accountId)
+    && (/^cnv_[a-z0-9]+$/.test(threadId) || isIndividualThread(threadId))
+    && !await access.get('Communication', sidebarKey)) {
+    if (op === 'context') return;
+    // Keep the usual policy-parent check for a first renewal link.
+    if (input.policyId) {
+      const policy = await access.requireRecord('Policy', id(input.policyId));
+      if (policy.accountId !== accountId) throw new AccessDenied();
+    }
+    return;
+  }
+  if (input.conversationId) accountId = await communicationAccount(access, sidebarKey, accountId || undefined);
   if (op === "context" || op === "routeConversation") { if (!accountId) throw new AccessDenied(); return; }
   if (op === "reviewIssue") { await communicationAccount(access, id(input.id), accountId); return; }
   if (["activity", "refreshSeen", "recordCallOutcome", "linkActivity"].includes(op)) {
@@ -215,6 +245,7 @@ export async function filterCustom(access: AccountAccess, field: string, args: R
     const team = await Promise.all((Array.isArray(result.team) ? result.team : []).map(async value => {
       const member = object(value), userId = id(member.userId);
       return { ...member, salesperson: member.salesperson === true && allowed.has(userId),
+        ...(accountId && result.frontContext ? { handoffEligible: member.salesperson === true && member.enabled === true && member.available === true } : {}),
         ...(accountId ? { canAccessAccount: await new AccountAccess({ sub: userId }, (model, key) => access.get(model, key)).canAccount(accountId) } : {}) };
     }));
     return { ...result, actorId: access.actor, team };

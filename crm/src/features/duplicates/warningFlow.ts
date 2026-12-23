@@ -3,6 +3,7 @@ export type Pending = {
   draft: Account;
   check: Check;
   session: string;
+  signal?: AbortSignal;
   message?: string;
   resolve: (allow: boolean) => void;
 };
@@ -53,8 +54,10 @@ export function createWarningFlow(call: Call, producer?: (id?: string) => string
       gate = undefined;
     };
   }
-  async function prepare(draft: Account, session: string) {
+  async function prepare(draft: Account, session: string, signal?: AbortSignal) {
+    if (signal?.aborted) return null;
     const check = await call<Check>({ op: 'check', draft, session });
+    if (signal?.aborted) return null;
     if (check.recoveredId) return { draft, recoveredId: check.recoveredId };
     const collision = check.matches.find((m) => m.reason === 'fein');
     const warning = check.changed && check.matches.some((m) => m.priority !== 'info');
@@ -65,9 +68,10 @@ export function createWarningFlow(call: Call, producer?: (id?: string) => string
         check.invalid || collision
           ? await call<Result>({ op: 'report', draft, token: collision?.token ?? '' })
           : undefined;
+      if (signal?.aborted) return null;
       const show = gate;
       const allow = await new Promise<boolean>((resolve) =>
-        show({ draft, check, session, message: block?.message, resolve }),
+        show({ draft, check, session, signal, message: block?.message, resolve }),
       );
       if (!allow || block) return null;
     }

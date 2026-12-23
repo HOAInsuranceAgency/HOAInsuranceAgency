@@ -18,6 +18,7 @@ export const COMMUNICATION_OPERATION_MODES = {
   context: 'read',
   activity: 'read',
   accountSummary: 'read',
+  frontHandoffQueue: 'read',
   searchAccounts: 'read',
   work: 'read',
   businessDeliveryContext: 'read',
@@ -75,6 +76,8 @@ export const COMMUNICATION_OPERATION_MODES = {
   relationshipSaveAffiliation: 'write',
   duplicateReview: 'write',
   createLead: 'write',
+  updateFrontLead: 'write',
+  frontHandoff: 'write',
   prepareLeadDeletion: 'write',
 } as const;
 export type CommunicationOperationName = keyof typeof COMMUNICATION_OPERATION_MODES;

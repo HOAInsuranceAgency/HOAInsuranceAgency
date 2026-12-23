@@ -146,7 +146,8 @@ export async function accountRows<T>(accountId: string, kind: string): Promise<R
 export function expected(old: Row<unknown>, version: unknown) {
   if (old.version !== version) throw new Error("This record changed. Refresh before saving.");
 }
-export async function setResponsibilities(accountId: string, salespersonId: string, version: number, actor: string) {
+export async function setResponsibilities(accountId: string, salespersonId: string, version: number, actor: string,
+  handoffWrites: import('./store').Write[] = []) {
   const current = await get<LeadWorkflow>(`workflow:${accountId}`);
   if (!Number.isInteger(version) || version !== (current?.version ?? 0)) throw new Error("This record changed. Refresh before saving.");
   const old = current ? await ensureWorkflow(accountId) : undefined;
@@ -164,7 +165,8 @@ export async function setResponsibilities(accountId: string, salespersonId: stri
   }
   const next = row("WORKFLOW", `workflow:${accountId}`, { ...data, salespersonId, assignmentIssue: undefined, version: (old?.version ?? 0) + 1, updatedAt: new Date().toISOString() }, { accountId, previous: old });
   const job = row("ROLE_SYNC", `role-sync:${accountId}:${next.version}`, { phase: "LINK", accountId }, { accountId, dueAt: new Date().toISOString() });
-  await commit([put(next, old), activeTeamUserCheck(salespersonId), ...(!old ? [absent(`deleted-account:${accountId}`)] : []), put(job), audit(accountId, actor, "Salesperson changed", { salespersonId })]);
+  await commit([put(next, old), activeTeamUserCheck(salespersonId), absent(`deleted-account:${accountId}`),
+    put(job), audit(accountId, actor, "Salesperson changed", { salespersonId }), ...handoffWrites]);
   await syncResponsibilities(job).catch(() => {}); // Durable job retries a failed first page.
   return next.data;
 }

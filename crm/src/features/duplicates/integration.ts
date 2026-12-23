@@ -15,10 +15,16 @@ export interface DuplicateIntegration {
   ) => Promise<{ data: import('../../lib/client').Account | null; errors?: { message: string }[] }>;
   version: (account: object) => { duplicateVersion?: number };
   check: (id?: string, edits?: Record<string, unknown>, session?: string, salesperson?: string) => ReactNode;
+  beforeEdit?: (
+    values: Record<string, unknown> & { id: string },
+    requestId: string,
+    signal?: AbortSignal,
+  ) => Promise<{ proof?: string } | null>;
   beforeCreate: (
     values: Record<string, string>,
     salesperson: string,
     session: string,
+    signal?: AbortSignal,
   ) => Promise<{ draft: Account; proof?: string; recoveredId?: string } | null>;
 }
 export const DuplicateContext = createContext<DuplicateIntegration | null>(null);

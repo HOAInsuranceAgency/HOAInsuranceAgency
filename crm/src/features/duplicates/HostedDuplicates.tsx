@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { maskFein } from '../../../../shared/duplicateRules';
 import { useLiveRefresh, useLiveUpdateBlock } from '../../lib/useLiveUpdates';
@@ -101,11 +101,20 @@ function Connected({ children }: { children: ReactNode }) {
     setCursors([]);
     setSelected(undefined);
   }, [location.key]);
-  function finish(allow: boolean) {
+  const finish = useCallback((allow: boolean) => {
     pending?.resolve(allow);
     setPending(undefined);
+    setSelected(undefined);
     setMessage('');
-  }
+  }, [pending]);
+  useLayoutEffect(() => {
+    const signal = pending?.signal;
+    if (!signal) return;
+    const cancel = () => finish(false);
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel);
+    return () => signal.removeEventListener('abort', cancel);
+  }, [pending, finish]);
   async function scan() {
     setBusy(true);
     setCursors([]);
@@ -119,6 +128,16 @@ function Connected({ children }: { children: ReactNode }) {
     }
   }
   const accounts = data?.accounts ?? [];
+  const beforeEdit: NonNullable<DuplicateIntegration['beforeEdit']> = async (values, requestId, signal) => {
+    let base = accounts.find((a) => a.id === values.id);
+    if (!base || base.version !== values.duplicateVersion) {
+      const fresh = await call<Summary>({ op: 'summary', queue: false, focus: [values.id] });
+      base = fresh.accounts.find((a) => a.id === values.id);
+    }
+    if (!base || base.version !== values.duplicateVersion)
+      throw new Error('Refresh this account before saving changes.');
+    return prepare(buildDraft(base, values), requestId, signal);
+  };
   const duplicates: DuplicateIntegration = {
     notice: active && (
       <div className="crm-duplicates">
@@ -176,16 +195,10 @@ function Connected({ children }: { children: ReactNode }) {
     version: (account) => ({
       duplicateVersion: Date.parse(String((account as { updatedAt?: string }).updatedAt)) || 1,
     }),
+    beforeEdit,
     update: async (values) => {
-      let base = accounts.find((a) => a.id === values.id);
-      if (!base || base.version !== values.duplicateVersion) {
-        const fresh = await call<Summary>({ op: 'summary', queue: false, focus: [values.id] });
-        base = fresh.accounts.find((a) => a.id === values.id);
-      }
-      if (!base || base.version !== values.duplicateVersion)
-        throw new Error('Refresh this account before saving changes.');
       const requestId = crypto.randomUUID();
-      const prepared = await prepare(buildDraft(base, values), requestId);
+      const prepared = await beforeEdit(values, requestId);
       if (!prepared) throw new Error('Changes were not saved. Review the duplicate warning.');
       const result = await call<Result>({ op: 'edit', values, proof: prepared.proof, requestId });
       if (result.blocked || !result.id) throw new Error(result.message);
@@ -208,8 +221,8 @@ function Connected({ children }: { children: ReactNode }) {
         />
       );
     },
-    beforeCreate: (values, salesperson, session) =>
-      prepare(buildDraft(undefined, values, salesperson), session),
+    beforeCreate: (values, salesperson, session, signal) =>
+      prepare(buildDraft(undefined, values, salesperson), session, signal),
   };
   return (
     <ReviewData.Provider value={data}>
@@ -223,7 +236,7 @@ function Connected({ children }: { children: ReactNode }) {
               select={setSelected}
               finish={finish}
               message={message}
-              feedback={setMessage}
+              feedback={(value) => { if (!pending.signal?.aborted) setMessage(value); }}
             />
           )}
           {selected && selected.hit.record && (
@@ -251,6 +264,7 @@ function Connected({ children }: { children: ReactNode }) {
                   plan,
                   note,
                 });
+                if (pending?.signal?.aborted) return;
                 if (result.blocked) throw new Error(result.message);
                 setMessage(result.message);
                 setSelected(undefined);

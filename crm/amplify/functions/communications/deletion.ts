@@ -53,6 +53,7 @@ const phases = [
   'LINK',
   'COMMERCIAL_PLAN',
   'ROLE_SYNC',
+  'FRONT_BOOKMARK',
 ];
 export async function prepareLeadDeletion(
   accountId: string,
@@ -210,7 +211,7 @@ export async function retireAccountPage(
                 : 'SUPPRESSED',
               error: 'Lead deleted',
             }
-          : kind === 'LINK'
+          : kind === 'LINK' || kind === 'FRONT_BOOKMARK'
             ? { ...old.data, accountId: '', formerAccountId: accountId }
             : { ...old.data, resolved: true, resolution: 'Lead deleted' };
     if (kind === 'TASK' && old.data.status !== 'OPEN') continue;

@@ -6,12 +6,17 @@ export interface LeadSnooze {
   version: number;
   followUpOn: string | null;
   note: string;
+  action?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
 
 export function emptyLeadSnooze(accountId: string): LeadSnooze {
   return { accountId, version: 0, followUpOn: null, note: '' };
+}
+
+export function followUpDescription(snooze?: LeadSnooze) {
+  return snooze && [snooze.action, snooze.note].filter(Boolean).join(' · ');
 }
 
 export function leadSnoozeStatus(snooze: LeadSnooze | undefined, today: string): 'ACTIVE' | 'SNOOZED' | 'DUE' {
