@@ -137,6 +137,7 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
     editor?.replaces && !form.reason.trim() && "Add a replacement reason",
     !selected.length && "Select a policy",
     ready && missing.length > 0 && "Remove unavailable policies",
+    selected.some(p => p?.status === "CANCELLED") && "Remove cancelled policies",
     needsNumber && "Confirm pending numbers in policy handoff",
   ].filter(Boolean);
   let coverageError = "";
@@ -258,13 +259,14 @@ function CertificatesTabContent({ account, profile, sourceCommunicationId }: Pro
                     const lines = p.lines?.filter(Boolean).join(", ") || "Policy";
                     const issuer = p.issuingCompanyName || insurers.data.find(c => c.id === p.carrierId)?.name;
                     const number = finalPolicyNumber(p);
+                    const cancelled = p.status === "CANCELLED";
                     const checked = form.selectedPolicies.includes(p.id);
                     return <label className={`coi-policy${checked ? " selected" : ""}`} key={p.id}>
-                      <Input type="checkbox" checked={checked} disabled={!number && !checked}
+                      <Input type="checkbox" checked={checked} disabled={(!number || cancelled) && !checked}
                         aria-label={`${number || "Number pending"} — ${lines}`}
                         onChange={() => setF("selectedPolicies", ids => checked ? ids.filter(id => id !== p.id) : [...ids, p.id])} />
                       <span><strong>{lines}</strong><small>{issuer || "Check issuing company"}</small></span>
-                      <span>{number || "Number pending"}<small>{!number ? "Confirm in policy handoff" :
+                      <span>{number || "Number pending"}<small>{cancelled ? "Cancelled" : !number ? "Confirm in policy handoff" :
                         [p.effectiveDate, p.expirationDate].filter(Boolean).map(d => fmtDate(d!)).join(" – ")}</small></span>
                     </label>;
                   })}

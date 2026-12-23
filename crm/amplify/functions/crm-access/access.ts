@@ -1,4 +1,4 @@
-import { finalPolicyNumber } from "../../../../shared/certificatePolicy";
+import { requireCertificatePolicy } from "../../../../shared/certificatePolicy";
 import { needsCertificatePolicies } from "../../../../shared/certificateReservation";
 import { assertQuoteDeletion } from './quote-deletion';
 import { normalizeCoverageDetails } from '../../../../shared/coverageDetails';
@@ -197,7 +197,7 @@ export class AccountAccess {
     for (const policyId of policyIds) {
       const policy = await this.requireRecord("Policy", id(policyId));
       if (policy.accountId !== accountId) throw new AccessDenied();
-      if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+      requireCertificatePolicy(policy);
     }
   }
 
@@ -295,8 +295,10 @@ export class AccountAccess {
           const allowed = claim ? ["id", "lastWriteBy", "issuedBy", "issuedByUserId", "issuedByProfileId"] : ["id", "lastWriteBy", "s3Key"];
           if (supplyPolicies) allowed.push("policyIds");
           if (Object.keys(input).some(k => !allowed.includes(k))) throw new AccessDenied();
-          if (operation === "update" && !claim &&
-              (!prior.issuedByUserId || input.s3Key !== `certificates/${prior.accountId}/${prior.id}.pdf`)) throw new AccessDenied();
+          if (operation === "update" && !claim) {
+            if (!prior.issuedByUserId || input.s3Key !== `certificates/${prior.accountId}/${prior.id}.pdf`) throw new AccessDenied();
+            await this.checkCertificatePolicies(id(prior.accountId), prior.policyIds);
+          }
         }
       }
     }
@@ -555,6 +557,7 @@ export class AccountAccess {
         if ((operation === "write" || operation === "delete") && certificate.s3Key) {
           throw new Error("Issued certificate files cannot be replaced or deleted. Create a replacement certificate.");
         }
+        if (operation === "write") await this.checkCertificatePolicies(account, certificate.policyIds);
       }
       if (prefix === "property-photos") {
         if (!/^(coverPhotoKey|aerialPhotoKey|plotPlanKey)-.+$/.test(second)) throw new AccessDenied();

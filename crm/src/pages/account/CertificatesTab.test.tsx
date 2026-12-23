@@ -354,6 +354,22 @@ it("requires signed review, preserves matching remark text and links replacement
   expect(screen.getByText("C-0")).toBeVisible();
 });
 
+it("stops issuance when the policy was cancelled after review with unchanged dates and number", async () => {
+  const policy = { id: "p", accountId: "a1", policyNumber: "POL-1", lines: ["General Liability"],
+    issuingCompanyName: "Example", status: "ACTIVE", effectiveDate: "2026-07-01", expirationDate: "2027-07-01" };
+  api.models.Policy.list.mockResolvedValue({ data: [policy] });
+  api.models.Policy.get.mockResolvedValue({ data: policy });
+  await form();
+  await review();
+  api.models.Policy.get.mockResolvedValue({ data: { ...policy, status: "CANCELLED" } });
+  await userEvent.click(screen.getByRole("button", { name: "Issue reviewed certificate" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("cancelled");
+  expect(screen.queryByRole("button", { name: "Issue reviewed certificate" })).not.toBeInTheDocument();
+  expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
+  expect(api.models.Certificate.create).not.toHaveBeenCalled();
+  expect(api.upload).not.toHaveBeenCalled();
+});
+
 it("invalidates review if the underlying policy changed and blocks placeholder numbers", async () => {
   await form();
   await review();
@@ -373,11 +389,13 @@ it("keeps a handoff placeholder unavailable while other policies stay selectable
   api.models.Policy.list.mockResolvedValue({ data: [
     { id: "bound-123", accountId: "a1", policyNumber: " Policy  number   pending ", lines: ["Crime"] },
     { id: "bound-456", accountId: "a1", policyNumber: "GL-204", lines: ["General Liability"] },
+    { id: "cancelled", accountId: "a1", policyNumber: "GL-205", status: "CANCELLED", lines: ["General Liability"] },
   ] });
   render(<CertificatesTab account={account} profile={profile} />);
   await userEvent.click(await screen.findByRole("button", { name: /New certificate/ }));
   expect(await screen.findByRole("checkbox", { name: /Number pending.*Crime/ })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: /GL-204/ })).toBeEnabled();
+  expect(screen.getByRole("checkbox", { name: /GL-205/ })).toBeDisabled();
   expect(api.mutations.reserveCertificateNumber).not.toHaveBeenCalled();
 });
 

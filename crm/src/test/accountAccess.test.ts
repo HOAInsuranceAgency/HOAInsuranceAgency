@@ -904,6 +904,22 @@ describe("certificate history", () => {
     },
   );
 
+  it("blocks cancelled policies at creation, upload and attachment while keeping issued originals readable", async () => {
+    records["Account:a"].stage = "CLIENT";
+    records["Policy:pa"].status = "CANCELLED";
+    const path = "certificates/a/cert.pdf";
+    await expect(user().write("Certificate", "create", replacement)).rejects.toThrow("cancelled");
+    await expect(user().path(path, "read")).resolves.toBeUndefined();
+    const draft = records["Certificate:cert"];
+    delete draft.s3Key;
+    draft.policyIds = ["pa"];
+    draft.issuedByUserId = "alice";
+    await expect(user().path(path, "write")).rejects.toThrow("cancelled");
+    await expect(user().write("Certificate", "update", { id: "cert", s3Key: path })).rejects.toThrow("cancelled");
+    records["Policy:pa"].status = "ACTIVE";
+    await expect(user().write("Certificate", "update", { id: "cert", s3Key: path })).resolves.toBeUndefined();
+  });
+
   it("preserves delivery updates, but never edits the issued original", async () => {
     await expect(user().write("Certificate", "update", { id: "cert", deliveredAt: "2027-01-01" })).resolves.toBeUndefined();
     await expect(admin().write("Certificate", "update", { id: "cert", s3Key: null })).rejects.toThrow("unchanged");

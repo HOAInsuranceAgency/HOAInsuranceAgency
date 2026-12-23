@@ -1,7 +1,7 @@
 import { listAllPages } from "../../../shared/pagination";
 import { reserveCertificateNumber } from "./billingApi";
 import { assertGraphqlErrors } from "./apiResponse";
-import { finalPolicyNumber } from "../../../shared/certificatePolicy";
+import { requireCertificatePolicy } from "../../../shared/certificatePolicy";
 import { needsCertificatePolicies } from "../../../shared/certificateReservation";
 import { PDFDocument, PDFTextField } from "pdf-lib";
 import { aiFillGaps, fillAcord25, signatureFor, type AiFilledField } from "./acord";
@@ -48,7 +48,7 @@ async function source(accountId: string, profile: UserProfile, draft: Certificat
       const policy = result.data;
       if (!policy || policy.id !== id || policy.accountId !== accountId)
         throw new Error("A selected policy is no longer available. Refresh the policies and check your selection.");
-      if (!finalPolicyNumber(policy)) throw new Error("Confirm the final policy number in the policy handoff first.");
+      requireCertificatePolicy(policy);
       return policy;
     })),
     signatureFor(profile.id),
@@ -87,7 +87,7 @@ async function source(accountId: string, profile: UserProfile, draft: Certificat
     account, selected, carriers, signature, details, copy,
     numberFields: fields.certificateNumber.candidates,
     mark: JSON.stringify([profile.id, profile.userId, signature.key, signature.name, signature.fingerprint]),
-    mapped: JSON.stringify([details, fields]),
+    mapped: JSON.stringify([details, fields, selected.map(p => p.status)]),
   };
 }
 
