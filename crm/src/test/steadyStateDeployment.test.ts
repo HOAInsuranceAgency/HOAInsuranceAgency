@@ -131,6 +131,55 @@ describe("read-only existing backend admission", () => {
   });
 });
 
+describe('sales reminder scheduler rollout', () => {
+  it.each([contract, stagingContract])('checks the exact disabled main-only schedule on $backendBranch', source => {
+    const f = liveFixture('', source), { account, region, backendRoot } = f.c;
+    const childArn = `arn:aws:cloudformation:${region}:${account}:stack/reminders/sample`;
+    const name = 'sales-workflow-' + backendRoot.split('/')[1].replace(/[^A-Za-z0-9]/g, '').slice(-40);
+    const resource = (LogicalResourceId: string, ResourceType: string, PhysicalResourceId: string) =>
+      ({ LogicalResourceId, ResourceType, PhysicalResourceId, ResourceStatus: 'CREATE_COMPLETE' });
+    const root = [...f.resources, resource('salesworkflowremindersEF0D7B41', 'AWS::CloudFormation::Stack', childArn)];
+    const child = [
+      resource('salesworkflowreminderslambda5A1685CC', 'AWS::Lambda::Function', 'reminder-worker'),
+      resource('SchedulerRoleForTargetebaf8cC00E9220', 'AWS::IAM::Role', 'reminder-invoker'),
+      resource('WorkflowReminderFailures09F4F811', 'AWS::SQS::Queue', `https://sqs.${region}.amazonaws.com/${account}/failed-reminders`),
+    ];
+    const actual = {
+      Name: name, State: 'DISABLED', ScheduleExpression: 'cron(* * * * ? *)', ScheduleExpressionTimezone: 'America/New_York',
+      FlexibleTimeWindow: { Mode: 'OFF' }, Target: {
+        Arn: `arn:aws:lambda:${region}:${account}:function:reminder-worker`, RoleArn: `arn:aws:iam::${account}:role/reminder-invoker`,
+        DeadLetterConfig: { Arn: `arn:aws:sqs:${region}:${account}:failed-reminders` },
+        RetryPolicy: { MaximumEventAgeInSeconds: 3600, MaximumRetryAttempts: 2 },
+        Input: '{"trigger":"scheduled","scheduleArn":"<aws.scheduler.schedule-arn>","scheduledAt":"<aws.scheduler.scheduled-time>"}',
+      },
+    };
+    const verify = (overrides: object = {}) => verifySteadyState(f.namespace, f.c, (...args: string[]) => {
+      if (args[1] === 'list-stack-resources') return { StackResourceSummaries: args[3] === backendRoot ? root : child };
+      if (args[1] === 'get-schedule' && args[3] === name) return { ...actual, ...overrides };
+      return f.aws(...args);
+    });
+    if (source.backendBranch === 'staging') expect(verify).not.toThrow();
+    else expect(verify).toThrow('incomplete sales reminder scheduler stack');
+    const schedule = resource('SalesWorkflowReminderScheduleD198C89D', 'AWS::Scheduler::Schedule', name);
+    child.push(schedule);
+    if (source.backendBranch === 'staging') {
+      expect(verify).toThrow('unexpected scheduler inventory');
+      return;
+    }
+    expect(verify).not.toThrow();
+    for (const delta of [
+      { State: 'ENABLED' }, { StartDate: 1798779600 }, { EndDate: 1798779600 }, { ScheduleExpression: 'rate(1 minute)' },
+      { Target: { ...actual.Target, Arn: 'other' } }, { Target: { ...actual.Target, RoleArn: 'other' } },
+      { Target: { ...actual.Target, Input: '{}' } }, { Target: { ...actual.Target, DeadLetterConfig: { Arn: 'other' } } },
+    ]) expect(() => verify(delta)).toThrow('schedule timing/target/eligibility changed');
+    child.push(resource('Unexpected', 'AWS::Scheduler::Schedule', 'other'));
+    expect(verify).toThrow('unexpected scheduler inventory');
+    child.pop();
+    schedule.PhysicalResourceId += '-different';
+    expect(verify).toThrow('sales reminder scheduler name differs');
+  });
+});
+
 describe('commission payroll scheduler rollout', () => {
   it.each([contract, stagingContract])('pins the payroll release, date and worker on $backendBranch', source => {
     const f = liveFixture('', source), { account, region, backendRoot } = f.c;

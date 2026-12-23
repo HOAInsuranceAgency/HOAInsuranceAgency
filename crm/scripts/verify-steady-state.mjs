@@ -95,23 +95,24 @@ export function verifySteadyState(namespace, contract, aws) {
     r.ResourceType === "AWS::CloudFormation::Stack" && r.LogicalResourceId === "commissionpayrollC11FCD08");
   need(payrollStart === undefined || (payrollStack && contract.backendBranch === "main" && payrollStart === "2027-01-01T05:00:00Z"),
     "unexpected commission payroll release");
-  let payroll;
-  if (payrollStack) {
-    const resource = (type, logical) => {
-      const found = inventory.find(r => r.stack === payrollStack.PhysicalResourceId &&
-        r.ResourceType === type && r.LogicalResourceId === logical);
-      need(found?.PhysicalResourceId, "incomplete payroll scheduler stack");
+  // The payroll and sales reminder schedules use the same CDK target contract.
+  // Resolve each target only from resources in its own nested stack.
+  const scheduler = (stack, { label, prefix, logical, workerId, roleId, queueId, expression, state }) => {
+    const resource = (type, id) => {
+      const found = inventory.find(r => r.stack === stack.PhysicalResourceId &&
+        r.ResourceType === type && r.LogicalResourceId === id);
+      need(found?.PhysicalResourceId, `incomplete ${label} scheduler stack`);
       return found.PhysicalResourceId;
     };
-    const name = resource("AWS::Scheduler::Schedule", "CommissionPayrollScheduleFB5DD3E9");
+    const name = resource("AWS::Scheduler::Schedule", logical);
     const rootName = contract.backendRoot.split("/")[1].replace(/[^A-Za-z0-9]/g, "");
-    need(name === `commission-payroll-${rootName.slice(-40)}`, "payroll scheduler name differs");
-    const functionArn = `arn:aws:lambda:${contract.region}:${contract.account}:function:${resource("AWS::Lambda::Function", "commissionpayrollworkerlambda7964D062")}`;
-    const role = resource("AWS::IAM::Role", "SchedulerRoleForTarget8840c435C2EB1B");
-    const queue = resource("AWS::SQS::Queue", "PayrollScheduleFailures5C1240BA").split("/").at(-1);
-    payroll = {
-      logical: "CommissionPayrollScheduleFB5DD3E9", name, functionArn, state: payrollStart ? "ENABLED" : "DISABLED",
-      scheduleExpression: "cron(0 8-17 * * ? *)", scheduleExpressionTimezone: "America/New_York",
+    need(name === `${prefix}-${rootName.slice(-40)}`, `${label} scheduler name differs`);
+    const functionArn = `arn:aws:lambda:${contract.region}:${contract.account}:function:${resource("AWS::Lambda::Function", workerId)}`;
+    const role = resource("AWS::IAM::Role", roleId);
+    const queue = resource("AWS::SQS::Queue", queueId).split("/").at(-1);
+    return {
+      logical, name, functionArn, state,
+      scheduleExpression: expression, scheduleExpressionTimezone: "America/New_York",
       flexibleTimeWindow: { Mode: "OFF" }, target: {
         Arn: functionArn, RoleArn: `arn:aws:iam::${contract.account}:role/${role}`,
         DeadLetterConfig: { Arn: `arn:aws:sqs:${contract.region}:${contract.account}:${queue}` },
@@ -119,15 +120,35 @@ export function verifySteadyState(namespace, contract, aws) {
         Input: JSON.stringify({ trigger: "scheduled", scheduleArn: "<aws.scheduler.schedule-arn>", scheduledAt: "<aws.scheduler.scheduled-time>" }),
       },
     };
+  };
+  let payroll, reminders;
+  if (payrollStack) {
+    payroll = scheduler(payrollStack, {
+      label: "payroll", prefix: "commission-payroll", logical: "CommissionPayrollScheduleFB5DD3E9",
+      workerId: "commissionpayrollworkerlambda7964D062", roleId: "SchedulerRoleForTarget8840c435C2EB1B",
+      queueId: "PayrollScheduleFailures5C1240BA", expression: "cron(0 8-17 * * ? *)",
+      state: payrollStart ? "ENABLED" : "DISABLED",
+    });
     expectedSchedules.push(payroll);
+  }
+  const reminderStack = inventory.find(r => r.stack === contract.backendRoot &&
+    r.ResourceType === "AWS::CloudFormation::Stack" && r.LogicalResourceId === "salesworkflowremindersEF0D7B41");
+  if (contract.backendBranch === "main" && reminderStack) {
+    reminders = scheduler(reminderStack, {
+      label: "sales reminder", prefix: "sales-workflow", logical: "SalesWorkflowReminderScheduleD198C89D",
+      workerId: "salesworkflowreminderslambda5A1685CC", roleId: "SchedulerRoleForTargetebaf8cC00E9220",
+      queueId: "WorkflowReminderFailures09F4F811", expression: "cron(* * * * ? *)", state: "DISABLED",
+    });
+    expectedSchedules.push(reminders);
   }
   need(schedules.length === expectedSchedules.length, "unexpected scheduler inventory");
   for (const expected of expectedSchedules) {
     need(schedules.some(r => r.LogicalResourceId === expected.logical && r.PhysicalResourceId === expected.name), "schedule identity changed");
     const actual = aws("scheduler", "get-schedule", "--name", expected.name, "--group-name", "default");
-    const expectedState = expected === payroll || contract.backendBranch === "staging" ? expected.state : "ENABLED";
+    const expectedState = expected === payroll || expected === reminders || contract.backendBranch === "staging" ? expected.state : "ENABLED";
     need(["ENABLED", "DISABLED"].includes(expectedState)
       && actual.Name === expected.name && actual.State === expectedState && expected.state === expectedState
+      && (expected !== reminders || (actual.StartDate == null && actual.EndDate == null))
       && (expected !== payroll || (actual.EndDate == null && (payrollStart
         ? scheduleStartMillis(actual.StartDate) === Date.parse(payrollStart) : actual.StartDate == null)))
       && actual.Target?.Arn === expected.functionArn && canonical(actual.Target) === canonical(expected.target)
