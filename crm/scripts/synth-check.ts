@@ -49,6 +49,7 @@
  * below enforces that, because a note in a comment would not have.
  */
 import { communicationModels, modelVariable } from "../amplify/functions/communications/modelTables";
+import { verifyCommunicationLayer } from "./check-communications-layer";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -247,7 +248,11 @@ try {
   const receiptIndex = paymentIndexes.find(index => index.indexName === "dashboardPaymentsByDate");
   if (!receiptIndex || JSON.stringify(receiptIndex.keySchema) !== JSON.stringify([{ attributeName: "__typename", keyType: "HASH" }, { attributeName: "postedAt", keyType: "RANGE" }]) || receiptIndex.projection.projectionType !== "INCLUDE" || !["accountId", "interest"].every(field => receiptIndex.projection.nonKeyAttributes?.includes(field))) throw new Error("Dashboard receipts must have a projected date index");
   if (!paymentIndexes.some(index => index.indexName === "crmBy_loanId") || !paymentIndexes.some(index => index.indexName !== "crmBy_loanId" && index.keySchema.some(key => key.attributeName === "loanId"))) throw new Error("Dashboard index must preserve existing payment relation and access indexes");
-  const reportEnv = Stack.of(backend.communications.resources.lambda).resolve((backend.communications.resources.lambda.node.defaultChild as CfnFunction).environment);
+  const commResource = backend.communications.resources.lambda.node.defaultChild as CfnFunction;
+  const commStack = Stack.of(commResource);
+  const commTemplate = JSON.parse(readFileSync(join(outdir, commStack.templateFile), "utf8"));
+  verifyCommunicationLayer(commResource, commTemplate.Resources);
+  const reportEnv = commStack.resolve(commResource.environment);
   if (reportEnv.variables.DASHBOARD_PAYMENT_INDEX !== "dashboardPaymentsByDate" ||
       JSON.stringify(reportEnv.variables.ACCESS_API_ID) !== JSON.stringify(Stack.of(backend.communications.resources.lambda).resolve(backend.data.resources.graphqlApi.apiId))) throw new Error("Dashboard reads must use the configured payment index and canonical API model tables");
   if (!reportEnv.variables.SITE_URL) throw new Error("Missing client website for proposal links");

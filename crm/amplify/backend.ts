@@ -3,6 +3,7 @@ import { installSalesWorkflowReminders } from './sales-workflow-reminders';
 import { proposalClient } from './functions/proposal-client/resource';
 import { installProposalClient } from './proposal-client';
 import { configureSentry } from "./sentry";
+import { installCommunicationSettings } from './communication-settings';
 import { brokerFees } from './functions/broker-fees/resource';
 import { installBrokerFees } from './broker-fees';
 import { migrationProbeScopes } from "./migration-probe-scopes";
@@ -1088,6 +1089,7 @@ installSalesWorkflowReminders(backend, communicationTable, commissionStorage.tab
 installTransactionalMail(backend, communicationAlerts);
 installProposalClient(backend, communicationTable);
 installMigrationPreview(backend);
+installCommunicationSettings(backend);
 
 if (migrationDestination) backend.addOutput({ custom: { migration: {
   account: migrationTargets.account, appId: migrationTargets.crmApp,
