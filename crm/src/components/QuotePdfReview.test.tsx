@@ -23,8 +23,9 @@ it('prefills carrier identity and terms, requires review, and only saves selecte
  expect(h.request).toHaveBeenCalledWith('confirmQuoteExtraction',expect.objectContaining({extraIds:[extended.offers[0].extraCandidates![1].id],values:expect.objectContaining({carrierId:'carrier',replacementCostType:'GRC'}),confirmed:true}),true);
 });
 async function open(onReviewQuote=vi.fn(async()=>{})){
- const view=render(<QuotePdfReview accountId="a" carriers={[{id:'carrier',name:'Fictional carrier'}] as any} quotes={[{id:'prior',carrierId:'carrier',status:'QUOTED',premium:12000,blanketLimit:5000000,lines:['Commercial Property'],effectiveDate:'2027-01-01',expirationDate:'2028-01-01',updatedAt:'old'}] as any} onSaved={vi.fn()} onReviewQuote={onReviewQuote}/>);
- fireEvent.click(screen.getByRole('button',{name:'Import carrier PDF'}));await screen.findByRole('option',{name:'Fictional offers'});fireEvent.change(screen.getByLabelText('Carrier PDF'),{target:{value:'doc'}});fireEvent.click(screen.getByRole('button',{name:'Read quote PDF'}));await screen.findByLabelText('Offer to review');return {review:onReviewQuote,rerender:view.rerender};
+ const saved=vi.fn();
+ const view=render(<QuotePdfReview accountId="a" carriers={[{id:'carrier',name:'Fictional carrier'}] as any} quotes={[{id:'prior',carrierId:'carrier',status:'QUOTED',premium:12000,blanketLimit:5000000,lines:['Commercial Property'],effectiveDate:'2027-01-01',expirationDate:'2028-01-01',updatedAt:'old'}] as any} onSaved={saved} onReviewQuote={onReviewQuote}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Import carrier PDF'}));await screen.findByRole('option',{name:'Fictional offers'});fireEvent.change(screen.getByLabelText('Carrier PDF'),{target:{value:'doc'}});fireEvent.click(screen.getByRole('button',{name:'Read quote PDF'}));await screen.findByLabelText('Offer to review');return {review:onReviewQuote,saved,rerender:view.rerender};
 }
 it('shows cleared revision values and resets revision review when changing offers',async()=>{
  await open();fireEvent.change(screen.getByLabelText('Save as'),{target:{value:'prior'}});
@@ -171,8 +172,8 @@ it('shows the carrier total alongside only the amounts selected for the draft',a
  expect(screen.getByRole('checkbox',{name:/I reviewed this offer/})).not.toBeChecked();
 });
 
-it('requires a collector to save as quoted and keeps the unformatted reviewed amount',async()=>{
- await open();
+it('requires a collector, then saves the reviewed amount and closes the dialog without discarding',async()=>{
+ const {saved,review}=await open();
  expect(screen.getByLabelText('Premium')).toHaveValue('$15,000');
  fireEvent.change(screen.getByLabelText('Carrier',{exact:true}),{target:{value:'carrier'}});
  fireEvent.click(screen.getByRole('checkbox',{name:'Commercial Property'}));
@@ -185,8 +186,36 @@ it('requires a collector to save as quoted and keeps the unformatted reviewed am
  expect(h.request.mock.calls.some(([op])=>op==='confirmQuoteExtraction')).toBe(false);
  fireEvent.change(screen.getByLabelText('Client pays'),{target:{value:'AGENCY'}});
  fireEvent.click(screen.getByRole('button',{name:'Save as quoted'}));
- expect(await screen.findByText('Quote ready')).toBeVisible();
+ await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+ expect(saved).toHaveBeenCalledTimes(1);
+ expect(review).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Import carrier PDF'}));
+ expect(await screen.findByLabelText('Carrier PDF')).toHaveValue('');
+ expect(screen.queryByLabelText('Premium')).toBeNull();
  expect(h.request).toHaveBeenCalledWith('confirmQuoteExtraction',expect.objectContaining({markQuoted:true,paymentRoute:'AGENCY',values:expect.objectContaining({premium:'15000'})}),true);
+});
+
+it('keeps a rejected quoted save editable and closes only after a successful retry',async()=>{
+ const {saved}=await open();
+ fireEvent.change(screen.getByLabelText('Carrier',{exact:true}),{target:{value:'carrier'}});
+ fireEvent.click(screen.getByRole('checkbox',{name:'Commercial Property'}));
+ fireEvent.change(screen.getByLabelText('Client pays'),{target:{value:'DIRECT'}});
+ fireEvent.click(screen.getByRole('checkbox',{name:/I reviewed this offer/}));
+ let rejectSave!:(reason:Error)=>void;
+ h.request.mockImplementationOnce(()=>new Promise((_,reject)=>{rejectSave=reject;}));
+ const submit=screen.getByRole('button',{name:'Save as quoted'});
+ fireEvent.click(submit);
+ expect(submit).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Close'}));
+ expect(screen.getByRole('dialog',{name:'Review carrier PDF offers'})).toBeVisible();
+ rejectSave(new Error('This offer was already saved with different values.'));
+ expect(await screen.findByText(/Quote not saved.*already saved/)).toBeVisible();
+ expect(saved).not.toHaveBeenCalled();
+ expect(screen.getByLabelText('Premium')).toHaveValue('$15,000');
+ expect(screen.getByLabelText('Client pays')).toHaveValue('DIRECT');
+ fireEvent.click(submit);
+ await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+ expect(saved).toHaveBeenCalledTimes(1);
 });
 
 it('compares a prior import without cloning lazy Amplify relationships or reading broken terms',async()=>{
