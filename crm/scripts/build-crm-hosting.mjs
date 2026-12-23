@@ -12,6 +12,16 @@ const allowedFiles = new Set([
   "docs/SENTRY.md", "crm/src/components/UniversalSearch.tsx",
   "crm/src/components/UniversalSearch.test.tsx",
 ]);
+// This profile is limited to the imported-quote browser repair and its checks.
+// Every changed path must also have an explicit reviewed blob in the manifest.
+const quoteReaderFiles = new Set([
+  "crm/scripts/build-crm-hosting.mjs", "scripts/crm-hosting-release.test.mjs", "docs/SENTRY.md",
+  "shared/coverageDetails.ts", "shared/passThroughCharges.ts", "shared/quotePackages.ts",
+  "crm/src/lib/quoteDisplay.ts", "crm/src/lib/quoteDisplay.test.ts",
+  "crm/src/components/CoverageForm.tsx", "crm/src/components/QuoteEditWorkflow.test.tsx",
+  "crm/src/test/coverageDetails.test.ts", "crm/src/test/passThroughCharges.test.ts",
+  "crm/src/test/quotePackages.test.ts",
+]);
 const need = (ok, reason) => { if (!ok) throw new Error(`CRM hosting release: ${reason}`); };
 const hash = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 
@@ -31,10 +41,15 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
   }
   let pin;
   try { pin = JSON.parse(env[overrideKey]); } catch { throw new Error("CRM hosting release: invalid frontend-only manifest"); }
-  const keys = ["schema", "nativeCommit", "sourceCommit", "sourceTree", "baselineCommit", "expiresAt", "searchBlob", "testBlob"];
+  const quoteReaders = pin?.schema === 2;
+  const keys = ["schema", "nativeCommit", "sourceCommit", "sourceTree", "baselineCommit", "expiresAt",
+    ...(quoteReaders ? ["profile", "reviewedBlobs"] : ["searchBlob", "testBlob"])];
   need(pin && typeof pin === "object" && !Array.isArray(pin)
     && Object.keys(pin).length === keys.length && keys.every(key => Object.hasOwn(pin, key))
-    && pin.schema === 1 && keys.filter(key => key.endsWith("Commit") || key.endsWith("Tree") || key.endsWith("Blob")).every(key => hash(pin[key])), "invalid frontend-only pins");
+    && (quoteReaders || pin.schema === 1) && keys.filter(key => key.endsWith("Commit") || key.endsWith("Tree") || key.endsWith("Blob")).every(key => hash(pin[key])), "invalid frontend-only pins");
+  if (quoteReaders) need(pin.profile === "quote-readers" && pin.reviewedBlobs && typeof pin.reviewedBlobs === "object"
+    && !Array.isArray(pin.reviewedBlobs) && Object.keys(pin.reviewedBlobs).length > 0
+    && Object.entries(pin.reviewedBlobs).every(([path, blob]) => quoteReaderFiles.has(path) && hash(blob)), "invalid quote reader pins");
   const expiry = Date.parse(pin.expiresAt);
   need(Number.isFinite(expiry) && expiry > now() && expiry - now() <= 2 * 60 * 60_000, "expired or excessive release window");
   const namespace = { main: "main", "codex-hoa-staging-migration": "staging" }[env.AWS_BRANCH];
@@ -44,6 +59,7 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
     && env.VITE_HOA_MIGRATION_AUTH === "true" && env.VITE_HOA_MIGRATION_PREVIEW === "false"
     && env.HOA_PREVIEW_ADMIN_LOGIN === "false", "wrong retained hosting binding");
   const environment = namespace === "main" ? "production" : "staging";
+  if (quoteReaders) need(namespace === "main", "quote reader profile requires production native source");
   need(env.SENTRY_ENVIRONMENT === environment && env.VITE_SENTRY_ENVIRONMENT === environment
     && env.SENTRY_ORG === "master-planning" && env.SENTRY_PROJECT === "hoainsuranceagency-crm", "wrong monitoring binding");
   const git = (...args) => String(run("git", args, true)).trim();
@@ -63,8 +79,12 @@ export function buildCrmHosting({ env = process.env, run = (command, args, captu
   need(git("rev-parse", `${pin.sourceCommit}^{tree}`) === pin.sourceTree, "source tree differs");
   need(git("rev-list", "--parents", "-n", "1", pin.sourceCommit) === `${pin.sourceCommit} ${pin.baselineCommit}`, "source must have the approved sole parent");
   const changed = git("diff", "--name-only", pin.baselineCommit, pin.sourceCommit).split("\n").filter(Boolean);
-  need(changed.length > 0 && changed.every(path => allowedFiles.has(path)), "unrelated source would be released");
-  for (const [path, expected] of [["crm/src/components/UniversalSearch.tsx", pin.searchBlob], ["crm/src/components/UniversalSearch.test.tsx", pin.testBlob]]) {
+  need(changed.length > 0 && changed.every(path => (quoteReaders ? quoteReaderFiles : allowedFiles).has(path)), "unrelated source would be released");
+  if (quoteReaders) need(Object.keys(pin.reviewedBlobs).length === changed.length
+    && changed.every(path => Object.hasOwn(pin.reviewedBlobs, path)), "reviewed blob set differs from changed source");
+  const blobs = quoteReaders ? Object.entries(pin.reviewedBlobs)
+    : [["crm/src/components/UniversalSearch.tsx", pin.searchBlob], ["crm/src/components/UniversalSearch.test.tsx", pin.testBlob]];
+  for (const [path, expected] of blobs) {
     need(git("rev-parse", `${pin.sourceCommit}:${path}`) === expected, "reviewed UI blob differs");
   }
   // assert-migration-destination does read-only retained identity/cursor/schedule

@@ -246,6 +246,13 @@ describe('complete package commissions', () => {
       label: 'Selected package needs review',
     });
   });
+  it.each([{ coverageDetails: 'unreadable' }, { passThroughCharges: JSON.stringify([{ id: 'tax', kind: 'TAX', description: 'Tax', amountCents: -1 }]) }])('withholds a selected package estimate when saved terms are unreadable %j', patch => {
+    const p = plan();
+    p.selectedOptionId = 'option0';
+    p.selectedTerms = p.options[0].reviewed!.terms;
+    const updated = quotes.map(q => q.id === 'bundle' ? { ...q, ...patch } : q);
+    expect(pendingCommission(p, updated, today)).toMatchObject({ cents: null, label: 'Selected package needs review' });
+  });
   it('requires renewed client selection after reviewed terms change', () => {
     const p = plan();
     p.selectedOptionId = 'option1';
