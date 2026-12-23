@@ -43,7 +43,7 @@ const profile = (r: RecordData) =>
       'category',
       'email',
       'phone',
-      'website',
+      'website', 'mailingStreet', 'mailingCity', 'mailingState', 'mailingZip',
       'ownerId',
       'notes',
       'archived',

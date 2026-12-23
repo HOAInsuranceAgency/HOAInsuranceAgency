@@ -1,5 +1,7 @@
 import { decodeAwsJson } from './apiResponse';
 
+import { carrierFeeOnly } from './carrierFeeOnly';
+
 /** Broker fees are agency revenue, separate from premium and carrier commission. */
 export const BROKER_FEE_PURPOSE = 'Insurance placement and policy servicing';
 export const IPFS_DISCLOSURE_VERSION = 'ipfs-v1';
@@ -13,7 +15,7 @@ export interface BrokerFeeInvoiceSendClaim {
 export interface BrokerFeeSignature { name: string; email: string; role: string; signedAt: string; consent: true; ip?: string; ipfsDisclosureVersion?: string; }
 export interface BrokerFeeQuote {
   id: string; accountId: string; carrierId?: string | null; carrierName?: string | null; lines?: (string | null)[] | null;
-  premium?: number | null; brokerFee?: number | null; billType?: string | null; effectiveDate?: string | null; expirationDate?: string | null;
+  premium?: number | null; brokerFee?: number | null; billType?: string | null; clientBillingSelected?: boolean | null; effectiveDate?: string | null; expirationDate?: string | null;
   ipfsQuoteRef?: string | null;
   ipfsAmountFinanced?: number | null;
   ipfsPriorBrokerFees?: number | null;
@@ -50,8 +52,8 @@ export function brokerFeeCents(value: number | null | undefined): number {
   if (!Number.isFinite(value) || value < 0 || value > 10_000_000 || Math.abs(value * 100 - Math.round(value * 100)) > 0.00001) throw new Error('Enter a broker fee of $0 or more with at most two decimal places.');
   return Math.round(value * 100);
 }
-export function assertBrokerFeeAgencyBilling(source: { brokerFee?: number | null; billType?: string | null }): void {
-  if (brokerFeeCents(source.brokerFee) > 0 && source.billType !== 'AGENCY') throw new Error('Broker fees require agency billing.');
+export function assertBrokerFeeAgencyBilling(source: { brokerFee?: number | null; billType?: string | null; clientBillingSelected?: boolean | null }): void {
+  if (brokerFeeCents(source.brokerFee) > 0 && source.billType !== 'AGENCY' && !carrierFeeOnly(source)) throw new Error('Broker fees require agency billing.');
 }
 export function feeAllocations(value: unknown): BrokerFeeAllocation[] {
   const parsed = decodeAwsJson(value);

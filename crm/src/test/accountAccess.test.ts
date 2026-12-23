@@ -757,6 +757,22 @@ describe('admin-controlled salesperson access', () => {
     await expect(user().path('documents/ACCOUNT/a/da/file.pdf', 'write')).resolves.toBeUndefined();
     await expect(admin().path('documents/ACCOUNT/b/db/file.pdf', 'write')).resolves.toBeUndefined();
   });
+  it('requires client edit access before task-specific handoff checks for other producers', async () => {
+    const update = (policyId = 'pb') => authorizeCustom(producer(), 'communicationWrite', {
+      operation: 'updatePolicyHandoff', input: { accountId: 'b', policyId, action: 'ACCEPT_OWNER' },
+    });
+    for (const level of ['READ', 'COLLABORATE', 'EDIT']) {
+      configure({ visibility: 'ALL', level });
+      records['Account:b'].stage = 'CLIENT';
+      if (level === 'EDIT') {
+        await expect(update()).resolves.toBeUndefined();
+        await expect(update('pa')).rejects.toThrow(AccessDenied);
+      } else await expect(update()).rejects.toThrow(AccessDenied);
+    }
+    configure({ visibility: 'LEADS', level: 'EDIT' });
+    records['Account:b'].stage = 'CLIENT';
+    await expect(update()).rejects.toThrow(AccessDenied);
+  });
   it('edit does not imply sending, invoicing, binding, deletion or reassignment', async () => {
     configure({level:'EDIT'});
     await expect(producer().write('Account','update',{id:'b',name:'Changed'})).resolves.toBeUndefined();
@@ -846,11 +862,76 @@ it('freezes the historical bound quote and refuses quote-only HOA invoicing even
   await expect(admin().write('Invoice','create',{accountId:'a',quoteId:'qa',status:'DRAFT',sourcePricingVersion:1})).rejects.toThrow(/IPFS/);
 });
 
+describe('sales workflow additions', () => {
+  it('keeps lead progress scoped to the currently accessible account', async () => {
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'leadProgress', input: { accountId: 'a' } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'leadProgress', input: { accountId: 'b' } })).rejects.toThrow();
+    await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'saveLeadProgress', input: { accountId: 'a', leadProgress: 'CONTACTED', version: 3 } })).resolves.toBeUndefined();
+    await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'saveLeadProgress', input: { accountId: 'b', leadProgress: 'CONTACTED', version: 3 } })).rejects.toThrow();
+  });
+  it('reserves workflow settings for administrators', async () => {
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'salesWorkflowSettings', input: {} })).rejects.toThrow();
+    await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'saveSalesWorkflowSettings', input: {} })).rejects.toThrow();
+    await expect(authorizeCustom(admin(), 'communicationRead', { readOperation: 'salesWorkflowSettings', input: {} })).resolves.toBeUndefined();
+  });
+});
+
+
+it('scopes document-link reads and renewal to the accessible account', async () => {
+  await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+  await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'documentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+  await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'a' } })).resolves.toBeUndefined();
+  await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'renewDocumentUploadLink', input: { accountId: 'b' } })).rejects.toThrow();
+});
+
+
+it.each(['packageProgress','handoffResources','quoteExtraction','quoteExtractionHistory','proposalDesign','carrierWork'])('scopes %s reads to permitted accounts',async op=>{
+  await expect(authorizeCustom(user(),'communicationRead',{readOperation:op,input:{accountId:'a'}})).resolves.toBeUndefined();
+  await expect(authorizeCustom(user(),'communicationRead',{readOperation:op,input:{accountId:'b'}})).rejects.toThrow();
+});
+it('reserves proposal template publication for administrators',async()=>{
+  await expect(authorizeCustom(user(),'communicationWrite',{operation:'publishProposalTemplate',input:{}})).rejects.toThrow();
+  await expect(authorizeCustom(admin(),'communicationWrite',{operation:'publishProposalTemplate',input:{}})).resolves.toBeUndefined();
+});
+
+it('requires the handoff review for a bound policy number even while commission setup is pending',async()=>{
+ records['Policy:pending']={id:'pending',accountId:'a',policyNumber:'BINDER'};
+ records['Communication:handoff:pending']={id:'handoff:pending',accountId:'a',data:{policyId:'pending'}};
+ await expect(admin().write('Policy','update',{id:'pending',policyNumber:'FINAL'})).rejects.toThrow('handoff');
+});
+
+it.each(['paperProposalContext','quoteExtractionSource','bindingEvidenceDocument'])('scopes %s evidence reads to an accessible account',async operation=>{
+ await expect(authorizeCustom(user(),'communicationRead',{operation,input:{accountId:'a',proposalId:'p',quoteId:'qa',reviewId:'review'}})).resolves.toBeUndefined();
+ await expect(authorizeCustom(user(),'communicationRead',{operation,input:{accountId:'b',proposalId:'p',quoteId:'qa',reviewId:'review'}})).rejects.toThrow(AccessDenied);
+});
+
+it.each(['QUOTED', 'PRESENTED'])('requires a payment route before moving a draft to %s', async status => {
+  await expect(user().write('Quote', 'update', { id: 'qa', status: 'DRAFT' })).resolves.toBeUndefined();
+  await expect(user().write('Quote', 'update', { id: 'qa', status })).rejects.toThrow('who the client pays');
+  records['Quote:qa'] = { ...records['Quote:qa'], billType:'DIRECT', clientBillingSelected:true };
+  await expect(user().write('Quote', 'update', { id: 'qa', status })).resolves.toBeUndefined();
+  records['Quote:qa'].status = status;
+  await expect(user().write('Quote', 'update', { id:'qa', billType:null })).rejects.toThrow('who the client pays');
+});
+
+it('rejects foreign, stale or unreviewed carrier building mappings on quote writes',async()=>{
+  records['Quote:qa'].billType = 'AGENCY';
+ const details={propertySchedule:{reviewed:true,source:'source',page:1,blankets:[],buildings:[{buildingId:'building',buildingVersion:'v1',label:'Building A',address:'1 Maple Drive',blanketId:'',limit:'$1,000,000',deductible:'$5,000 per occurrence',windHail:''}]}};
+ records['Building:building']={id:'building',accountId:'b',updatedAt:'v1',label:'Building A',streetAddress:'1 Maple Drive'};
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageDetails:JSON.stringify(details)})).rejects.toThrow('this account');
+ records['Building:building'].accountId='a';
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageDetails:JSON.stringify(details)})).resolves.toBeUndefined();
+ details.propertySchedule.reviewed=false;
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageDetails:JSON.stringify(details)})).rejects.toThrow('Confirm');
+ records['Building:building'].updatedAt='v2';
+ await expect(user().write('Quote','update',{id:'qa',status:'DRAFT',coverageDetails:JSON.stringify(details)})).rejects.toThrow('changed');
+});
+
 it('keeps extracted revision review requirements on server-side status edits',async()=>{
  records['Quote:qa']={id:'qa',accountId:'a',status:'DRAFT',coverageReviewRequired:true};
  await expect(user().write('Quote','update',{id:'qa',status:'QUOTED'})).rejects.toThrow('retained terms');
  await expect(user().write('Quote','update',{id:'qa',status:'PRESENTED'})).rejects.toThrow('retained terms');
- await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',coverageReviewRequired:false})).resolves.toBeUndefined();
+ await expect(user().write('Quote','update',{id:'qa',status:'QUOTED',billType:'AGENCY',clientBillingSelected:true,coverageReviewRequired:false})).resolves.toBeUndefined();
 });
 it('scopes quote extraction and retained sources to the assigned account',async()=>{
  for(const readOperation of ['quoteExtraction','quoteExtractionHistory','quoteExtractionSource']){

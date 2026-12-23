@@ -1,3 +1,4 @@
+import { proposalClient } from '../functions/proposal-client/resource';
 import { brokerFees } from '../functions/broker-fees/resource';
 import { commissions } from '../functions/commissions/resource';
 import { ownerProfitability } from "../functions/owner-profitability/resource";
@@ -443,6 +444,10 @@ const schema = a
       email: a.email(),
       phone: a.string(),
       website: a.string(),
+      mailingStreet: a.string(),
+      mailingCity: a.string(),
+      mailingState: a.string(),
+      mailingZip: a.string(),
       ownerId: a.string().required(),
       notes: a.string(),
       archived: a.boolean(),
@@ -934,6 +939,7 @@ const schema = a
        * existed, turning a missing answer into an unopenable record.
        */
       billType: a.ref("BillType"),
+      clientBillingSelected: a.boolean(),
       /** Original carrier billing when HOA collects a direct-billed premium. */
       carrierBillType: a.ref("BillType"),
       carrierBillToAgency: a.boolean(),
@@ -2208,6 +2214,10 @@ const schema = a
       .authorization((allow) => [allow.publicApiKey()])
       .handler(a.handler.function(uploadPortal)),
 
+    proposalClientAction: a.mutation()
+      .arguments({input:a.json().required()}).returns(a.json())
+      .authorization(allow=>[allow.publicApiKey()]).handler(a.handler.function(proposalClient)),
+
     brokerFeeDisclosure: a.query()
       .arguments({ token: a.string().required(), ipfsDisclosureVersion: a.string() }).returns(a.json())
       .authorization(allow => [allow.publicApiKey()])
@@ -2228,6 +2238,10 @@ const schema = a
       .arguments({ quoteId: a.string().required(), billType: a.string().required(), issuedRenewal: a.boolean() })
       .returns(a.json())
       .authorization(allow => [allow.authenticated()])
+      .handler(a.handler.function(commissions)),
+    reviewPolicyNumber: a.mutation()
+      .arguments({ input: a.json().required() }).returns(a.json())
+      .authorization(allow => [allow.groups(["OWNER", "ADMIN"])])
       .handler(a.handler.function(commissions)),
     commissionAction: a.mutation()
       .arguments({ operation: a.string().required(), input: a.json().required() }).returns(a.json())

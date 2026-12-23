@@ -4,6 +4,19 @@ import { packageTerms } from '../../../shared/quotePackages';
 import { commissionAccount, commissionPolicy } from './commissionFixtures';
 import { assertTransactionEnvelope } from '../../amplify/functions/storage/transactions';
 
+// Exercise real bind guards with the other service's verification already satisfied.
+vi.mock('../../amplify/functions/communications/bindingWorkflow', () => ({
+  confirmedBindingChecks: async () => ({ checks: [
+    { ConditionCheck: { TableName: 'Quote', Key: {id: 'q'}, ConditionExpression: 'attribute_exists(id)' } },
+    { ConditionCheck: { TableName: 'Communication', Key: {id: 'binding:q'}, ConditionExpression: 'attribute_exists(id)' } },
+  ] }),
+}));
+vi.mock('../../amplify/functions/communications/salesWorkflowSettings', async () => ({
+  readWorkflowSettings: async () => ({
+    settings: (await import('../../../shared/salesWorkflowSettings')).DEFAULT_SALES_WORKFLOW_SETTINGS,
+  }),
+}));
+
 type Row = Record<string, any>;
 const h = vi.hoisted(() => ({ rows: new Map<string, Row>(), transactions: [] as any[][], agreements: [] as Row[],
   beforeCommit: undefined as (() => void) | undefined, committed: 0 }));
@@ -87,6 +100,7 @@ beforeEach(() => {
   vi.stubEnv('BROKER_FEE_TABLE', 'Fees');
   vi.stubEnv('ACCESS_INDEXES', JSON.stringify({ 'Document.entityId': 'document-entity' }));
   vi.stubEnv('COMMISSION_POLICY_ACCOUNT_INDEX', 'by-account');
+  h.rows.set('Communication:binding:q', {id:'binding:q'});
   h.rows.set('Quote:q', { id: 'q', accountId: 'a', carrierId: 'c', status: 'QUOTED', premium: 100000,
     commissionPct: 12, effectiveDate: '2026-01-01', expirationDate: '2027-01-01', lines: ['Property'], updatedAt: '2026-01-01T00:00:00Z' });
   h.rows.set('Account:a', { id: 'a', name: 'Cedar HOA', stage: 'LEAD', updatedAt: '2026-01-01T00:00:00Z' });
@@ -109,6 +123,8 @@ it.each(['LEAD', 'CLIENT'])('binds a permitted shared %s without duplicate Accou
   expect(snapshot).toMatchObject({ producerId: 'producer', producerName: 'Avery', producerBps: 1600 });
   const targets = h.transactions[0].filter(guard => (guard.Update ?? guard.ConditionCheck)?.TableName === 'Account');
   expect(targets).toHaveLength(1);
+  expect(h.transactions[0].filter(g => g.ConditionCheck?.Key?.id === 'binding:q')).toHaveLength(1);
+  expect(h.transactions[0].find(g => g.Put?.Item?.kind === 'POLICY_HANDOFF')?.Put.Item.data.ownerId).toBe('producer');
   const accountGuard = targets[0].Update ?? targets[0].ConditionCheck;
   expect(accountGuard.ConditionExpression).toContain('#stage = :stage');
   expect(h.transactions[0].filter(guard => guard.ConditionCheck?.TableName === 'users').map(guard => guard.ConditionCheck.Key.userId).sort()).toEqual(['alice', 'producer']);

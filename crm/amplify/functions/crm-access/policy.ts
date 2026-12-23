@@ -3,9 +3,9 @@ export const ACCOUNT_MODELS = ["Account", "AccountRelationship", "Contact", "Pri
 /** Storage remains for history; no signed-in browser can use the retired feature. */
 export const RETIRED_MODELS: readonly string[] = ["MarketingTask"];
 export const SHARED_MODELS = ["Party", "PartyAffiliation", "Carrier", "AppetiteGuide", "PfCounselOpinion", "UserProfile", "ProducerLicense", "License", "AgencySettings", "LicenseReminder"] as const;
-export const PUBLIC_OPERATIONS = ["brokerFeeDisclosure", "signBrokerFeeDisclosure", "webLeadEstimate", "leadIntakeReady", "submitWebLead", "requestLeadUpload", "closeLeadUploadWindow", "uploadPortalStatus", "requestPortalUpload"];
+export const PUBLIC_OPERATIONS = ["proposalClientAction", "brokerFeeDisclosure", "signBrokerFeeDisclosure", "webLeadEstimate", "leadIntakeReady", "submitWebLead", "requestLeadUpload", "closeLeadUploadWindow", "uploadPortalStatus", "requestPortalUpload"];
 export const OWNER_OPERATIONS = ["commissionAction", "restoreGroupedInvoice", "ownerProfitability", "saveEmployeeCompensation", "setTeamUserEnabled", "updateTeamUserEmail"];
-export const ADMIN_OPERATIONS = ["inviteUser", "updateUserRoles", "listTeamUsers", "marketingReportSettings", "marketingReportAction"];
+export const ADMIN_OPERATIONS = ["reviewPolicyNumber", "inviteUser", "updateUserRoles", "listTeamUsers", "marketingReportSettings", "marketingReportAction"];
 /** Native group authorization still sees every assigned Cognito group. These
  * ADMIN-only model actions also require the ADMIN view to be selected. */
 export const ADMIN_MODEL_OPERATIONS: Record<string, readonly string[]> = {

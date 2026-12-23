@@ -20,7 +20,7 @@ vi.mock('../../amplify/functions/communications/store', async original => ({
     return value && structuredClone(value);
   },
 }));
-import { deliverySourceChecks, loadDeliverySource } from '../../amplify/functions/communications/businessDeliverySources';
+import { deliveryDocumentCheck, deliverySourceChecks, loadDeliverySource } from '../../amplify/functions/communications/businessDeliverySources';
 import { row } from '../../amplify/functions/communications/store';
 
 const NOW = '2026-11-04T16:00:00.000Z';
@@ -202,4 +202,17 @@ describe('bounded package source reads', () => {
     await expect(load()).rejects.toThrow('reviewed package option');
     expect(h.quote).not.toHaveBeenCalled();
   });
+});
+
+it('guards a carrier source that is attached to the draft exactly once and rejects conflicting reads', async () => {
+  const source = await load();
+  vi.stubEnv('DOCUMENT_TABLE', 'Document');
+  source.versions.push({model:'DOCUMENT', id:'application', updatedAt:NOW});
+  const doc = deliveryDocumentCheck('application', NOW, 'a1');
+  const checks = deliverySourceChecks(source,[doc,deliveryDocumentCheck('another',NOW,'a1')]);
+  expect(checks.filter(c=>c.ConditionCheck?.TableName==='Document')).toHaveLength(2);
+  expect(checks).toContainEqual({ConditionCheck:{TableName:'Document',Key:{id:'application'},
+    ConditionExpression:'updatedAt = :v AND entityId = :account',ExpressionAttributeValues:{':v':NOW,':account':'a1'}}});
+  expect(()=>deliverySourceChecks(source,[deliveryDocumentCheck('application','stale','a1')])).toThrow(/document changed/);
+  expect(()=>deliverySourceChecks(source,[deliveryDocumentCheck('application',NOW,'elsewhere')])).toThrow(/document changed/);
 });

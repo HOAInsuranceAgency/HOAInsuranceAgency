@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { AssetStaging, Stack } from 'aws-cdk-lib';
 import type { CfnFunction } from 'aws-cdk-lib/aws-lambda';
-import { preload, staticSettings } from '../amplify/communication-settings';
+import { communicationTableAliases, preload, staticSettings } from '../amplify/communication-settings';
 import { checkCommunicationsEnvironment } from './check-communications-environment';
 
 export function checkCommunicationReserve(variables: Record<string, unknown>) {
@@ -27,6 +27,10 @@ export function verifyCommunicationLayer(resource: CfnFunction, resources: Recor
   const variables = props.Environment?.Variables;
   const declared = stack.resolve(resource.environment).variables;
   const expected = staticSettings(declared);
+  const aliases = communicationTableAliases(declared);
+  if (Object.keys(aliases).length && !variables?.ACCESS_API_ID)
+    throw new Error('Missing API ID for communications table aliases');
+  for (const [key, model] of Object.entries(aliases)) expected[key] = model + '-fixture-NONE';
   if (!variables || variables.NODE_OPTIONS !== [preload, declared.NODE_OPTIONS].filter(Boolean).join(' ') ||
       !expected.DASHBOARD_PAYMENT_INDEX || Object.keys(expected).some(key => key in variables))
     throw new Error('Missing or conflicting communications layer configuration');
@@ -40,7 +44,7 @@ export function verifyCommunicationLayer(resource: CfnFunction, resources: Recor
     const expected = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
     if (Object.entries(expected).some(([k,v]) => process.env[k] !== v)) process.exit(1);
   `], {
-    env: { NODE_OPTIONS: variables.NODE_OPTIONS.replace('/opt/hoa.cjs', '"' + file + '"') },
+    env: { ACCESS_API_ID: 'fixture', NODE_OPTIONS: variables.NODE_OPTIONS.replace('/opt/hoa.cjs', '"' + file + '"') },
     input: JSON.stringify(expected), windowsHide: true, timeout: 10000,
   });
   if (test.status !== 0) throw new Error('Communications layer did not restore all static settings at startup');

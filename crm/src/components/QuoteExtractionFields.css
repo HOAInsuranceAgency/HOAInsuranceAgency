@@ -11,21 +11,67 @@
 .quote-import-errors ul{margin:8px 0 0;padding-left:20px}
 
 /* Quote review uses the same compact, navy/gold form language as quote entry. */
-.quote-review-modal:not(:has(.quote-pdf-review)) { height: auto; max-height: 92vh; }
-.quote-review-modal.quote-review-confirmation { width: min(560px, 94vw); height: auto; max-height: 92vh; }
+/* Only the active form needs a full-height workspace. The hidden form stays
+   mounted during discard confirmation so Keep reviewing preserves edits. */
+.preview-modal.quote-review-modal {
+  width: min(800px, calc(100vw - 32px));
+  height: auto;
+  max-height: calc(100dvh - 32px);
+}
+.preview-modal.quote-review-modal:has(.quote-pdf-review):not(.quote-review-confirmation) {
+  width: min(1620px, calc(100vw - 32px));
+  height: min(1100px, calc(100dvh - 32px));
+}
+.preview-modal.quote-review-modal.quote-review-confirmation {
+  width: min(440px, calc(100vw - 32px));
+}
+.preview-modal.quote-review-confirmation > .preview-body {
+  display: block; min-height: 0;
+  background: var(--card);
+  flex: 0 1 auto;
+  padding: 16px;
+}
+.quote-review-confirmation .quote-review-discard p { margin: 0; font-size: 14px; line-height: 1.5; }
+.quote-review-discard .form-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 0; margin: 18px 0 0; border: 0; flex-wrap: wrap; }
+.quote-review-modal .preview-head { flex: none; padding: 8px 16px; }
+.quote-review-modal .preview-head .preview-title { white-space: normal; line-height: 1.3; }
 .quote-review-modal .preview-head {
   border-top: 3px solid #d3ac5a;
   background: var(--card);
 }
 .quote-review-modal .preview-title { color: var(--navy); font-size: 16px; font-weight: 650; }
-.quote-review-modal .preview-body { background: var(--bg); padding: 20px; }
+/* Scroll the form from the top, leaving room for the sticky save controls. */
+.preview-modal.quote-review-modal:not(.quote-review-confirmation) > .preview-body {
+  display: block;
+  overflow: auto;
+  flex: 1 1 auto;
+  background: var(--bg);
+  padding: 14px 16px;
+  scroll-padding-block: 12px 175px;
+}
+.quote-review-modal .quote-import-intro { margin-bottom: 10px; display: flex; align-items:center; justify-content:space-between; gap:8px 18px; flex-wrap:wrap }
+.quote-review-modal .quote-import-intro :is(.quote-import-steps,p) { margin: 0 }
+.quote-review-modal .quote-import-workspace > .quote-import-source { padding: 10px 12px; margin: 0 0 12px; gap: 10px; flex-wrap: wrap }
+.quote-review-modal .quote-import-workspace > .quote-import-source > .field { min-width:min(240px,100%); max-width:none }
+.quote-review-modal .quote-review-form > .quote-review-section,
+.quote-review-modal .quote-review-fields > .quote-review-section { padding: 12px 14px; margin-bottom: 12px; }
+.quote-review-modal .quote-review-form .quote-component-choice { padding: 7px 10px; margin-top: 5px }
+.quote-review-modal .quote-review-save .quote-review-save-actions { margin-top:6px; padding-top:6px; gap:8px }
+.quote-review-modal .quote-review-save .quote-review-attestation { margin: 0 }
+.quote-review-modal .quote-review-source .quote-review-source-heading { flex-direction:row; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:3px 12px; padding:9px 12px }
+@media(max-width:700px) {
+  .preview-modal.quote-review-modal:not(.quote-review-confirmation) > .preview-body { padding:10px; scroll-padding-bottom:12px }
+  .quote-review-modal .quote-import-workspace > .quote-import-source > .field { flex-basis:100% }
+}
+@media(max-height:540px) {
+  .quote-review-modal .quote-review-form .quote-review-save { position:static }
+}
 .quote-review-modal .quote-import-workspace { padding: 0; margin: 0; border: 0; min-width: 0; }
 .quote-review-modal .quote-import-workspace,
 .quote-review-modal .quote-import-workspace fieldset { font-size: 13px; line-height: 1.5; min-width: 0; }
 .quote-review-modal .field { font-size: 13px; font-weight: 600; color: var(--navy); margin: 0; }
 .quote-review-modal .field>label,
 .quote-review-modal .field>span { font-size: 13px; font-weight: 600; color: var(--navy); }
-
 .quote-review-modal .small,
 .quote-review-modal .extraction-comparison { font-size: 12px; line-height: 1.5; font-weight: 400; }
 .quote-review-modal p { margin: 6px 0 0; }
@@ -35,11 +81,9 @@
 .quote-import-steps li[aria-current="step"] { color: var(--navy); }
 .quote-import-steps li[aria-current="step"]>span { background: var(--navy); border-color: var(--navy); color: white; }
 .quote-import-steps li[data-complete="true"]>span { background: var(--green-bg); color: var(--green); border-color: var(--green-bg); }
-.quote-review-modal .quote-import-intro { margin-bottom: 16px; }
-.quote-review-modal .quote-import-intro>p { margin-top: 10px; }
 .quote-review-modal .quote-import-source { padding: 16px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); flex-wrap: wrap; }
 .quote-review-modal .quote-import-source>.field { max-width: none; }
-.quote-review-modal .quote-pdf-review { grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 20px; }
+.quote-review-modal .quote-pdf-review { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; }
 .quote-review-form { min-width: 0; }
 .quote-review-modal .quote-review-section { min-width: 0; margin: 0 0 16px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .quote-review-modal .quote-review-section>h3 { margin: 0 0 14px; font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--navy); }
@@ -52,17 +96,26 @@
 .quote-review-modal .quote-component-choice { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; margin: 8px 0 0; font-size: 13px; line-height: 1.5; align-items: flex-start; }
 .quote-review-modal label.quote-component-choice { padding: 10px 12px; }
 .quote-review-modal .quote-component-choice:has(input:checked) { background: var(--blue-bg); border-color: var(--accent); }
-.quote-review-modal input[type="checkbox"] { accent-color: var(--accent); flex: 0 0 auto; width: 16px;  margin: 2px 0 0; }
+.quote-review-modal input[type="checkbox"] { flex: 0 0 auto; margin: 2px 0 0; }
 .quote-review-modal .quote-review-coverages { border: 0; border-top: 1px solid var(--border); border-radius: 0; margin: 16px 0 0; padding: 10px 0 0; }
 .quote-review-modal .quote-review-coverages>legend { padding: 0 8px 0 0; color: var(--navy); }
 .quote-review-modal .quote-review-lines { gap: 8px; margin: 0; }
 .quote-review-modal .quote-review-lines label { padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--card); font-size: 12px; cursor: pointer; }
 .quote-review-modal .quote-review-lines label:has(input:checked) { background: var(--blue-bg); border-color: var(--accent); }
-.quote-review-modal .quote-extraction-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.quote-review-modal .quote-extraction-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  align-items: start;
+  gap: 12px 16px;
+}
+.quote-review-modal .extraction-field:has(textarea) { grid-column: 1 / -1; }
+.quote-review-modal .extraction-field :is(.field, input, select),
+.quote-review-modal .quote-review-form .field { min-width: 0; }
+.quote-review-modal .quote-component-choice { display: flex; align-items: baseline; gap: 8px; }
+.quote-review-modal .quote-review-lines label { align-items: center; }
+.quote-review-modal .quote-review-lines input[type="checkbox"] { margin: 0; }
 .quote-review-modal .extraction-field { padding: 0; border: 0; border-radius: 0; }
 .quote-review-modal .extraction-field.changed { border-left: 3px solid #d3ac5a; padding: 8px 10px; border-radius: 4px; background: #fffdf7; }
 .quote-review-modal .extraction-evidence>summary { color: var(--accent-dark); font-size: 12px; padding: 6px 0 0; }
-
 .quote-review-modal .extraction-evidence.single-source { display: inline-block; margin-left: 12px; vertical-align: baseline; }
 .quote-review-modal .extraction-evidence.single-source[open] { display: block; margin-left: 0; }
 .quote-review-modal .quote-source-evidence { font-size: 12px; margin-top: 8px; }
@@ -70,14 +123,24 @@
 .quote-review-modal .extraction-other { margin: 0 0 16px; padding: 0 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .quote-review-modal .extraction-other>summary { padding: 14px 0; color: var(--navy); font-weight: 600; font-size: 13px; }
 .quote-review-modal .extraction-other>.quote-extraction-fields { padding-bottom: 16px; }
-.quote-review-modal .quote-review-source { min-height: 0; top: 0; background: var(--card); }
+.quote-review-modal .quote-review-source {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: min(992px, calc(100dvh - 130px));
+  overflow: auto;
+  background: var(--card);
+}
+.quote-review-modal .pdf-preview-toolbar { flex-wrap: wrap; }
+.quote-review-modal .quote-review-source .pdf-preview-page canvas { height:auto; }
+.quote-review-modal .pdf-preview-text summary { cursor: pointer; }
 .quote-review-source-heading { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .quote-review-source-heading strong { color: var(--navy); font-size: 14px; font-weight: 650; }
 .quote-review-source-heading span { color: var(--muted); font-size: 12px; }
 .quote-review-modal .pdf-preview-page { max-height: 62vh; min-height: 240px; }
 .quote-review-modal .pdf-preview-text { padding: 10px 14px; font-size: 12px; }
 .quote-review-modal .pdf-preview-text p { max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
-.quote-review-modal .quote-review-save { position: sticky; bottom: -20px; z-index: 2; padding: 14px 16px; margin-top: 16px; background: var(--card); border: 1px solid var(--border); border-top: 2px solid #d3ac5a; border-radius: var(--radius); box-shadow: 0 -4px 16px #142a4c08; }
+.quote-review-modal .quote-review-save { position: sticky; bottom: -14px; z-index: 2; padding: 9px 12px; margin-top: 10px; background: var(--card); border: 1px solid var(--border); border-top: 2px solid #d3ac5a; border-radius: var(--radius); box-shadow: 0 -4px 16px #142a4c08; }
 .quote-review-modal .quote-review-attestation { margin: 0; align-items: flex-start; font-size: 13px; line-height: 1.5; }
 .quote-review-save-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .quote-review-saved-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -87,7 +150,6 @@
 .quote-review-modal .quote-review-save-guidance p { margin: 0; font-size: 12px; line-height: 1.5; }
 .quote-review-modal .error-text,
 .quote-review-modal p.error-text { color: var(--red); }
-
 .quote-review-modal .quote-import-saved { border-radius: var(--radius); padding: 16px; background: var(--green-bg); border-left-color: var(--green); }
 .quote-review-modal .quote-import-saved>.small { display: block; margin-top: 8px; }
 .quote-review-modal .quote-import-errors { font-size: 13px; line-height: 1.5; }
@@ -96,7 +158,7 @@
 .quote-review-modal .coverage-entry-section>summary { color: var(--navy); font-size: 13px; }
 @media(max-width:1000px) {
   .quote-review-modal .quote-pdf-review { grid-template-columns: minmax(0, 1fr); }
-  .quote-review-modal .quote-review-source { position: static; }
+  .quote-review-modal .quote-review-source { position: static; max-height: none; }
   .quote-review-modal .quote-review-save { position: static; }
 }
 @media(max-width:600px) {
@@ -107,4 +169,31 @@
   .quote-import-steps li { font-size: 12px; }
   .quote-review-modal .quote-import-source>.field { min-width: 0; flex-basis: 100%; }
   .quote-review-modal .quote-review-section { padding: 12px; }
+}
+
+.quote-extracted-extras { display:grid; gap:8px; }
+.quote-extracted-extra { display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:1px solid var(--border); padding:10px 0; }
+.quote-extracted-extra label { display:flex; align-items:flex-start; gap:10px; min-width:0; cursor:pointer; }
+.quote-extracted-extra label>span { display:grid; gap:4px; overflow-wrap:anywhere; }
+.quote-extracted-extra strong { font-size:13px; font-weight:600; color:var(--navy); }
+
+.quote-review-modal .quote-payment-route { max-width: 380px; display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 14px; align-items:center; margin-bottom:8px; }
+.quote-review-modal .quote-payment-route > span:first-child { font-weight:600; }
+.quote-review-modal .quote-payment-route .error-text { grid-column:1/-1; }
+.quote-review-modal .quote-review-save .quote-review-save-guidance { flex:1 1 126px; min-width:120px; }
+.quote-review-modal .quote-review-save .quote-review-save-actions .ui-button { white-space:normal; }
+@media (min-width: 1260px) {
+  .quote-review-modal .quote-review-save:has(.quote-payment-route) {
+    display: grid;
+    grid-template-columns: minmax(185px, 35%) 1fr;
+    align-items: center;
+    column-gap: 16px;
+  }
+  .quote-review-modal .quote-review-save .quote-payment-route { grid-template-columns: 1fr; gap: 2px; margin: 0; }
+  .quote-review-modal .quote-review-save-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .quote-review-modal .quote-review-save-actions > .quote-review-save-guidance { flex-basis: 100%; }
+  .quote-review-modal .quote-payment-route { grid-template-columns: 1fr; }
+  .quote-review-modal .quote-import-source button { flex: 1 1 auto; }
 }

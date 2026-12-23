@@ -1,6 +1,16 @@
 import { packageAssessment, parseEstimate } from '../../../shared/quotePackages';
 import { createCommercialScenario, reviewedCommercialOption } from '../../fixtures/commercial';
 export * from '../../fixtures/presentation';
+
+// Keep phone inputs available in the offline preview without initializing the CRM client.
+export function normalizePhone(v: string): string {
+  const s = v.trim();
+  if (s.startsWith("+") || /[A-Za-z]/.test(s)) return s;
+  const digits = s.replace(/\D/g, "");
+  if (digits.length !== 10) return s;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
 export const { accounts, quotes, carriers, contacts, policies, plans, team } = createCommercialScenario();
 const option = (id: string, quoteIds: string[]) => reviewedCommercialOption(id, quoteIds, quotes);
 export const client = { models: {

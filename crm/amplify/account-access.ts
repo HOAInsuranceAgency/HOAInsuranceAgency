@@ -66,6 +66,22 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
   backend.commissions.addEnvironment("COMMISSION_POLICY_ACCOUNT_INDEX", indexes[modelIndexKey("Policy", "accountId")]!);
   const bindIndexes = ['Invoice.accountId', 'PfLoan.accountId', 'Document.entityId'] as const;
   backend.commissions.addEnvironment('ACCESS_INDEXES', JSON.stringify(Object.fromEntries(([...bindIndexes, 'InvoiceLine.invoiceId'] as const).map(key => [key, indexes[key]]))));
+  // Read only the records needed to suppress already completed handoff reminders.
+  const reminders=backend.salesWorkflowReminders;
+  const policyArn=Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables.Policy});
+  reminders.addEnvironment('HANDOFF_POLICY_TABLE',tables.Policy);
+  const reminderIndexes=([['INVOICE','Invoice','Invoice.accountId'],['LINE','InvoiceLine','InvoiceLine.invoiceId']] as const).map(([name,model,key])=>{
+    const index=indexes[key];
+    if(!index)throw new Error('Missing reminder relation index '+key);
+    reminders.addEnvironment('HANDOFF_'+name+'_INDEX',index);
+    reminders.addEnvironment('HANDOFF_'+name+'_TABLE',tables[model]);
+    return Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables[model]})+'/index/'+index;
+  });
+  const reminderReads=new Policy(backend.createStack('HandoffReminderPermissions'),'HandoffReminderReads',{statements:[
+    new PolicyStatement({actions:['dynamodb:GetItem'],resources:[policyArn]}),
+    new PolicyStatement({actions:['dynamodb:Query'],resources:reminderIndexes}),
+  ]});
+  reminderReads.attachToRole(reminders.resources.lambda.role!);
   const lineArn = Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables.InvoiceLine});
   const lineResources = [lineArn, `${lineArn}/index/${indexes['InvoiceLine.invoiceId']}`];
   const lineStatements = [

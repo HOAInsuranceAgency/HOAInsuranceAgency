@@ -1,3 +1,5 @@
+import ProposalTemplateSettings from "../components/ProposalTemplateSettings";
+import SalesWorkflowSettings from "../components/SalesWorkflowSettings";
 import "../components/RecordWorkspace.css";
 import { Button } from "../components/ui/Button";
 import { Table } from "../components/ui/Table";
@@ -115,6 +117,8 @@ export default function Settings({ profile }: { profile: UserProfile }) {
 function AgencyWorkspace({ profile }: { profile: UserProfile }) {
   const [params, setParams] = useSearchParams();
   const sections = [
+    { value: "workflow", label: "Sales workflow & handoff" },
+    { value: "proposals", label: "Proposal controls" },
     { value: "identifiers", label: "Agency details" },
     { value: "billing", label: "Broker fees" },
   ] as const;
@@ -135,6 +139,8 @@ function AgencyWorkspace({ profile }: { profile: UserProfile }) {
         }}
       />
       <TabPanel tabsId="agency-sections" value={section}>
+        {section==="workflow" && <SalesWorkflowSettings />}
+        {section==="proposals" && <ProposalTemplateSettings initiallyOpen />}
         <div hidden={section !== "identifiers"}>
           <AgencyPanel profile={profile} />
         </div>

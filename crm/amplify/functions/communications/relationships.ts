@@ -208,6 +208,8 @@ export async function relationshipOperation(
       email,
       phone: directoryText(input.phone, 80),
       website,
+      ...Object.fromEntries((['mailingStreet','mailingCity','mailingState','mailingZip'] as const).map((k,i)=>
+        [k, directoryText(Object.hasOwn(input,k)?input[k]:old?.[k], [300,100,80,20][i])])),
       notes: directoryText(input.notes, 5000),
       ownerId,
       archived: input.archived === true,

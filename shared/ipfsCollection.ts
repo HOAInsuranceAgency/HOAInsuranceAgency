@@ -41,6 +41,20 @@ export function ipfsFeeSplit(source: IpfsCollectionSource) {
   return { feeCents, financedFeeCents, downPaymentFeeCents: feeCents - financedFeeCents };
 }
 
+/** Preserve existing reviewed routes, including those recorded before the explicit selection flag. */
+export function hasQuoteCollector(source: {billType?: unknown; clientBillingSelected?: unknown}) {
+  return (source.billType === 'AGENCY' || source.billType === 'DIRECT') && source.clientBillingSelected !== false;
+}
+
+export function requireQuoteCollector(next: {status?: unknown; billType?: unknown; clientBillingSelected?: unknown},
+  changes: object, creating: boolean) {
+  // Don't block unrelated edits to historical records.
+  if (!creating && !['status', 'clientBillingSelected', 'billType'].some(key => Object.hasOwn(changes, key))) return;
+  if ((next.status === 'QUOTED' || next.status === 'PRESENTED') && !hasQuoteCollector(next)) {
+    throw new Error('Choose who the client pays before saving a quoted or presented offer.');
+  }
+}
+
 export function validateCollectionRoute(source: IpfsCollectionSource) {
   if (source.clientBillingSelected === true && source.billType !== 'AGENCY' && source.billType !== 'DIRECT') throw new Error('Select who collects the payment.');
   if (source.ipfsQuoteRef != null && (!usesIpfs(source) || typeof source.ipfsQuoteRef !== 'string' || !source.ipfsQuoteRef.trim() || source.ipfsQuoteRef.length > 200)) throw new Error('Enter a valid IPFS reference for this agreement.');
