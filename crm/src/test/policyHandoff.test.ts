@@ -4,6 +4,7 @@ const h=vi.hoisted(()=>({rows:new Map<string,any>(),commit:vi.fn(),policy:vi.fn(
 vi.mock('../../amplify/functions/communications/store',async original=>({...await original<typeof import('../../amplify/functions/communications/store')>(),get:async(id:string)=>h.rows.get(id),commit:h.commit}));
 vi.mock('../../amplify/functions/communications/data',()=>({dataClient:async()=>({models:{Account:{get:async({id}:{id:string})=>({data:{id,invoices:async()=>({data:[]})}})},Policy:{get:h.policy,list:async()=>({data:[(await h.policy()).data]})},Invoice:{list:async()=>({data:[]})},InvoiceLine:{list:async()=>({data:[]})}}})}));
 vi.mock('../../amplify/functions/communications/workflow',()=>({accountRows:async()=>[...h.rows.values()].filter(r=>r.kind==='POLICY_HANDOFF')}));
+vi.mock('../../amplify/functions/communications/workflowAccess',()=>({workflowAccess:async()=>({accountIds:new Set(['rep'])})}));
 import {newPolicyHandoff,policyHandoffOperation} from '../../amplify/functions/communications/policyHandoff';
 import {DEFAULT_SALES_WORKFLOW_SETTINGS,SALES_WORKFLOW_SETTINGS_KEY} from '../../../shared/salesWorkflowSettings';
 import {row} from '../../amplify/functions/communications/store';
@@ -22,6 +23,18 @@ it('does not escalate tasks whose prerequisites are still outstanding',async()=>
   const result=await policyHandoffOperation('policyHandoffs',{accountId:'a'},'rep',false) as any;
   expect(result.handoffs[0].escalations.policyReview).toBe('NONE');expect(result.handoffs[0].escalations.policyDelivery).toBe('NONE');
   expect(result.handoffs[0].escalations.policyCollection).not.toBe('NONE');
+});
+
+it.each([' Policy  number pending ', ' Pending ', 'tBd', 'BOUND-1234', 'p'])('refuses a display value or internal key (%s) as a final number',async policyNumber=>{
+  const row=await seed();
+  await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'PROPOSE_POLICY_NUMBER',policyNumber,evidence:'Page 1'},'rep',false)).rejects.toThrow('final policy number');
+  h.policy.mockResolvedValue({data:{id:'p',accountId:'a',updatedAt:'original',policyNumber}});
+  row.data.tasks.find((t:any)=>t.id==='policyCollection').status='DONE';
+  const view=await policyHandoffOperation('policyHandoffs',{accountId:'a'},'rep',false);
+  expect(view).toMatchObject({handoffs:[{missingPolicyNumber:true}]});
+  expect(row.data).not.toHaveProperty('missingPolicyNumber');
+  await expect(policyHandoffOperation('updatePolicyHandoff',{accountId:'a',policyId:'p',version:1,action:'TASK',taskId:'policyReview',status:'DONE'},'rep',false)).rejects.toThrow('final policy number');
+  expect(h.commit).not.toHaveBeenCalled();
 });
 it('reopens downstream review and delivery when the policy collection is reopened',async()=>{
   const handoff=await seed();for(const t of handoff.data.tasks.filter((t:any)=>['policyCollection','policyReview','policyDelivery'].includes(t.id))){t.status='DONE';t.completedAt='2027-01-15T15:00:00Z';t.evidence='Original reference';}

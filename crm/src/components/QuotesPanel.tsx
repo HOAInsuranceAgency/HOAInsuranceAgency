@@ -1,3 +1,4 @@
+import { carrierPolicyNumber } from '../../../shared/policyNumber';
 import { carrierFeeOnly } from '../../../shared/carrierFeeOnly';
 import { quoteReference, readStoredTerms } from '../lib/quoteDisplay';
 import {quoteDeletionReason} from '../../../shared/quoteDeletion';
@@ -485,6 +486,7 @@ function BindForm({
   const proofReady=clientProof.data?.binding?.state==='CONFIRMED'&&clientProof.data.proposals.some(p=>p.id===clientProof.data?.binding?.proposalId&&p.ready);
 
   const [policyNumber, setPolicyNumber] = useState("");
+  const invalidNumber = !!policyNumber.trim() && !carrierPolicyNumber(policyNumber);
   const [premium, setPremium] = useState(quote.premium == null ? "" : String(quote.premium));
   const [agencyRate, setAgencyRate] = useState(quote.commissionPct == null ? "" : String(quote.commissionPct));
   const [confirmed, setConfirmed] = useState(false);
@@ -557,7 +559,7 @@ function BindForm({
   async function bind() {
     // Belt and braces: the button is disabled without one, but `bind` is the
     // thing that writes the row and an unset bill type must never reach it.
-    if (!billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
+    if (!billType || invalidNumber || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || bindLock.current) return;
     bindLock.current = true;
     let policyCreated = false;
     setSaving(true);
@@ -681,7 +683,7 @@ function BindForm({
         </>
       ) : (
         <>
-          {quote.commissionPct == null && <p className="warning-text">Commission percentage is missing. Coverage can proceed; HR will receive an internal setup follow-up. Payroll remains on hold for affected receipts.</p>}
+          {quote.commissionPct == null && <p className="warning-text">Commission percentage is missing. Coverage can proceed. Check the commission setup owner under Policies after binding. Payroll remains on hold for affected receipts.</p>}
           <p className="small muted">Confirm the exact commissionable premium and agency percentage from the accepted quote. To change either amount, edit the quote first. Producer earnings follow receipts and the agreement saved by the Owner. Broker fees use the same producer share, separately from carrier commission.</p>
           {separateFee && !feeReady && !feeStatus.loading && <p className="small warning-text">Open Invoices to check the separate HOA fee and disclosure before binding.</p>}
           {(quote.brokerFee ?? 0) > 0 && <div className="small" role="status"><strong>Broker fee: {fmtMoney(quote.brokerFee)}</strong><p>{feeStatus.loading ? (ipfs ? "Checking signed disclosure…" : "Checking signed disclosure and payment…") : feeStatus.error || (!currentFeeSigned ? "Client signature is needed on the current broker fee disclosure." : ipfs ? "Disclosure signed." : feeStatus.data!.collectedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment received." : feeStatus.data!.submittedCents >= feeStatus.data!.amountCents ? "Disclosure signed · payment submitted and clearing." : "Disclosure signed · fee payment is still needed.")}</p>{feeStatus.error && <Button variant="link" disabled={feeStatus.loading || saving} onClick={() => void feeStatus.refetch()}>Retry fee status</Button>}</div>}
@@ -711,11 +713,14 @@ function BindForm({
               </label>
               <Input
                 id="bind-policy-number"
+                aria-invalid={invalidNumber}
+                aria-describedby={invalidNumber ? 'bind-number-error' : undefined}
                 value={policyNumber}
                 maxLength={128}
                 disabled={saving}
                 onChange={(e) => setPolicyNumber(e.target.value)}
               />
+              {invalidNumber && <small id="bind-number-error" role="alert" className="error-text">Enter the carrier policy number or leave it blank until issued.</small>}
             </div>
           </div>
           {ipfs && (
@@ -782,7 +787,7 @@ function BindForm({
           <div className="form-actions quote-flow-actions">
             <Button variant="primary"
 
-              disabled={saving || !billType || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || (quote.commissionPct != null && !agencyRate)}
+              disabled={saving || !billType || invalidNumber || !proofReady || !feeReady || (hasBrokerFee && !separateFee && billType !== "AGENCY") || !confirmed || !paymentReady || !ipfsReady || !premium || (quote.commissionPct != null && !agencyRate)}
               onClick={bind}
             >
               {saving ? "Binding…" : "Confirm bind"}

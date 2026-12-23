@@ -1,4 +1,6 @@
+import {workflowAccess} from './workflowAccess';
 import {activityReference,automaticTask,currentHandoff} from '../../../../shared/handoffFacts';
+import {carrierPolicyNumber} from '../../../../shared/policyNumber';
 import {readHandoffBilling} from './handoffFacts';
 import {readCompleteModels} from './completeReads';
 import {randomUUID} from 'node:crypto';
@@ -26,12 +28,17 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
     const entries=await accountRows<PolicyHandoff>(accountId,'POLICY_HANDOFF');
     if(!entries.length)return {handoffs:[],actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
     const client=await dataClient();
-    const [policies,{invoices,lines}]=await Promise.all([
+    const [policies,{invoices,lines},{accountIds}]=await Promise.all([
       readCompleteModels(nextToken=>client.models.Policy.list({filter:{accountId:{eq:accountId}},nextToken}),'relations','Could not verify policy setup.'),
-      readHandoffBilling(accountId)
+      readHandoffBilling(accountId),
+      workflowAccess(accountId)
     ]);
-    const handoffs:HandoffView[]=entries.map(r=>handoffView(currentHandoff(r.data,policies.find(p=>p.id===r.data.policyId),invoices,lines),r.version,now,settings));
-    return {handoffs,actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
+    const handoffs:HandoffView[]=entries.map(r=>{
+      const policy=policies.find(p=>p.id===r.data.policyId);
+      const view=handoffView(currentHandoff(r.data,policy,invoices,lines),r.version,now,settings);
+      return {...view, missingPolicyNumber: !carrierPolicyNumber(policy?.policyNumber,r.data.policyId)};
+    });
+    return {handoffs,accountEligibleIds:[...accountIds],actorId:actor,administrator:admin,canApprovePolicyNumber:owner||admin&&settings.policyNumberApproverIds.includes(actor)};
   }
   const policyId=deliveryId(input.policyId,'policy'),previous=await get<PolicyHandoff>(`handoff:${policyId}`);
   if(!previous||previous.data.accountId!==accountId||input.version!==previous.version)throw new Error('Refresh the policy handoff before saving.');
@@ -55,11 +62,11 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
     if(!admin&&actor!==p.ownerId&&actor!==review?.ownerId&&!review?.backupIds.includes(actor))throw new Error('Only the servicing owner, reviewer or administrator can propose a policy number.');
     if(p.policyNumberChange?.status==='PENDING')throw new Error('Review the pending number change before proposing another.');
     if(input.missingNumberVersion!==undefined && (input.missingNumberVersion!==policy.updatedAt ||
-      (policy.policyNumber && policy.policyNumber!==policyId && !/^bound-|^policy number pending$/i.test(policy.policyNumber))))
+      carrierPolicyNumber(policy.policyNumber,policyId)))
       throw new Error('This policy changed. Check the latest number before suggesting one from a statement.');
     const proposedNumber=typeof input.policyNumber==='string'?input.policyNumber.trim():'';
     const evidence=typeof input.evidence==='string'?input.evidence.trim():'';
-    if(!proposedNumber||proposedNumber.length>128||/[\x00-\x1f]/.test(proposedNumber))throw new Error('Enter the carrier’s final policy number (up to 128 characters).');
+    if(!carrierPolicyNumber(proposedNumber,policyId)||proposedNumber.length>128||/[\x00-\x1f]/.test(proposedNumber))throw new Error('Enter the carrier’s final policy number (up to 128 characters).');
     if(proposedNumber===(policy.policyNumber??''))throw new Error('This is already the recorded policy number.');
     if(!evidence||evidence.length>2000)throw new Error('Record the issued policy or carrier confirmation reference.');
     data.policyNumberChange={id:randomUUID(),previousNumber:policy.policyNumber??'',proposedNumber,policyVersion:policy.updatedAt,evidence,requestedBy:actor,requestedAt:at,status:'PENDING'};
@@ -118,7 +125,7 @@ export async function policyHandoffOperation(operation:string,input:Record<strin
         const review=data.tasks.find(t=>t.id==='policyReview');if(review)Object.assign(review,internalDeadline(at,settings.deadlines.policyReview,settings));
       }
       if(['policyReview','policyDelivery'].includes(task.id)&&data.policyNumberChange?.status==='PENDING')throw new Error('Review the pending final policy number before completing policy review or delivery.');
-      if(task.id==='policyReview'&&(!policy.policyNumber||data.tasks.find(t=>t.id==='policyCollection')?.status!=='DONE'))throw new Error('Obtain the issued policy and record its final policy number before completing review.');
+      if(task.id==='policyReview'&&(!carrierPolicyNumber(policy.policyNumber,policyId)||data.tasks.find(t=>t.id==='policyCollection')?.status!=='DONE'))throw new Error('Obtain the issued policy and record its final policy number before completing review.');
       if(task.id==='policyDelivery'&&data.tasks.find(t=>t.id==='policyReview')?.status!=='DONE')throw new Error('Complete policy review before delivery.');
       task.completedAt=at;task.completedBy=actor;delete task.nextFollowUpAt;
     }else {delete task.completedAt;delete task.completedBy;}

@@ -6,6 +6,7 @@ import {AccountAccess,tableName} from '../crm-access/access';
 import {activeRole} from '../crm-access/active-role';
 import {collectCompletePages} from '../storage/pages';
 import {required} from '../../../../shared/commissions';
+import {carrierPolicyNumber} from '../../../../shared/policyNumber';
 import type {PolicyHandoff} from '../../../../shared/policyHandoff';
 import {SALES_WORKFLOW_SETTINGS_KEY} from '../../../../shared/salesWorkflowSettings';
 import {readWorkflowSettings} from '../communications/salesWorkflowSettings';
@@ -29,6 +30,7 @@ export async function reviewPolicyNumber(event:Event,input:Data){
  data.policyNumberChange={...request,status:input.decision==='APPROVE'?'APPLIED':'REJECTED',reviewedBy:actor,reviewedAt:at,reviewEvidence};
  const changes:Parameters<typeof commit>[0]=[];
  if(input.decision==='APPROVE'){
+  if(!carrierPolicyNumber(request.proposedNumber,policyId))throw new Error('Return this proposal for correction. Enter the final carrier policy number.');
   if(policy.updatedAt!==request.policyVersion||(policy.policyNumber??'')!==request.previousNumber)throw new Error('The policy changed after this proposal. Return it and review a fresh correction.');
   extras.push(await policyNumberClaim(policy,accountId,policyId,request.proposedNumber));
   const snapshot=await get<Data & {id:string;version:number}>('POLICY',policyId),pending=await get<Data & {id:string;version:number}>('PENDING_SETUP',policyId);

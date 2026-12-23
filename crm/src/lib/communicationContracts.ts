@@ -72,7 +72,7 @@ export interface CommunicationReadContracts {
   packageProgress: Operation<{accountId:string;optionId:string},import('../../../shared/salesProgress').PackageProgress>;
   handoffResources: Operation<{accountId:string},import('../../../shared/salesProgress').HandoffResources>;
   paperProposalContext: Operation<{accountId:string;proposalId:string},import('../../../shared/proposalClient').PaperProposalContext>;
-  policyHandoffs: Operation<{accountId:string},{handoffs:import('../../../shared/policyHandoff').HandoffView[];actorId?:string;administrator?:boolean;canApprovePolicyNumber?:boolean}>;
+  policyHandoffs: Operation<{accountId:string},{handoffs:import('../../../shared/policyHandoff').HandoffView[];actorId?:string;accountEligibleIds?:string[];administrator?:boolean;canApprovePolicyNumber?:boolean}>;
   bindingEvidenceDocument: Operation<{accountId:string;quoteId:string;historyVersion?:number;proposalId?:string;intent:'REQUEST'|'CONFIRMATION'|'APPLICATION'},{url:string}>;
   bindingWorkflow: Operation<{accountId:string;quoteId:string},import('../../../shared/bindingWorkflow').BindingContext>;
   proposalAcceptanceHistory: Operation<{accountId:string;optionId:string},{proposals:NonNullable<import('../../../shared/proposalClient').ProposalAcceptanceContext['proposal']>[]}>;
