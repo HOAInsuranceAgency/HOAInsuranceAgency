@@ -1,15 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { HostedDuplicates } from '../features/duplicates/HostedDuplicates';
+import { blank } from '../features/duplicates/model';
 import { emptyLeadSnooze } from '../../../shared/leadSnooze';
 import { addCalendarDays } from '../../../shared/renewalPolicy';
 import { agencyDay } from '../../../shared/agencyTime';
 
 const h = vi.hoisted(() => ({
-  beforeCreate: vi.fn(), request: vi.fn(), check: vi.fn(), accounts: vi.fn(), contacts: vi.fn(), account: vi.fn(), carriers: vi.fn(),
+  request: vi.fn(), check: vi.fn(), accounts: vi.fn(), contacts: vi.fn(), account: vi.fn(), carriers: vi.fn(),
   select: undefined as undefined | ((event: unknown) => void),
-}));
-vi.mock('../features/duplicates/integration', () => ({
-  useDuplicates: () => ({ beforeCreate: h.beforeCreate }),
 }));
 vi.mock('../lib/communications', () => ({ communicationRequest: h.request }));
 vi.mock('../lib/client', async original => ({
@@ -32,14 +32,16 @@ const change = (label: string, value: string) => fireEvent.change(screen.getByLa
 beforeEach(() => {
   vi.resetAllMocks();
   linked = false;
-  h.beforeCreate.mockResolvedValue({ draft: {}, proof: 'approved-check' });
-  h.check.mockResolvedValue({ matches: [], invalid: false });
+  h.check.mockResolvedValue({ matches: [], invalid: false, proof: 'approved-check' });
   h.accounts.mockResolvedValue({ data: [] });
   h.contacts.mockResolvedValue({ data: [] });
   h.carriers.mockResolvedValue({ data: [] });
   h.account.mockResolvedValue({ data: lead });
   h.request.mockImplementation(async (op, input) => {
     if (op === 'duplicateReview' && input.op === 'check') return { result: await h.check(input) };
+    if (op === 'duplicateReview' && input.op === 'summary') return {
+      result: { accounts: [{ ...blank(), id: lead.id, name: lead.name, version: Date.parse(lead.updatedAt) }] },
+    };
     if (op === 'context') return {
       workflow: linked ? { accountId: 'a1', name: lead.name, disposition: 'ACTIVE', salespersonId: 'rep', version: 1 } : null,
       snooze: linked ? emptyLeadSnooze('a1') : undefined, communications: [], issues: [], tasks: [],
@@ -51,7 +53,9 @@ beforeEach(() => {
     if (op === 'work') return { items: [] };
     return {};
   });
-  render(<FrontSidebar />);
+  render(<MemoryRouter initialEntries={['/front-sidebar/']}>
+    <HostedDuplicates><FrontSidebar /></HostedDuplicates>
+  </MemoryRouter>);
 });
 
 // The read-only duplicate index uses the communicationWrite transport.
@@ -89,23 +93,63 @@ it('links an indexed match and checks additional contacts only on request withou
   expect(h.request.mock.calls.some(([op]) => op === 'createLead')).toBe(false);
 });
 
-it('waits for the CRM duplicate decision and never creates a lead after a cancel or conversation switch', async () => {
+const warning = {
+  changed: true, invalid: false, proof: 'reviewed',
+  matches: [{ reason: 'name', token: 'restricted', priority: 'possible', basis: 'Similar name' }],
+};
+
+it('cancels an open duplicate warning on switch and lets the next conversation start its own review', async () => {
+  h.check.mockResolvedValue(warning);
   select('cnv_first');
   await click('Create lead');
   await click('Check for duplicates');
-  h.beforeCreate.mockResolvedValueOnce(null);
   await click('Create and link lead');
-  await waitFor(() => expect(h.beforeCreate).toHaveBeenCalledTimes(1));
-  expect(h.request.mock.calls.some(([op]) => op === 'createLead')).toBe(false);
-  let approve!: () => void;
-  h.beforeCreate.mockImplementationOnce(() => new Promise(resolve => {
-    approve = () => resolve({ draft: {}, proof: 'approved' });
+  await screen.findByRole('button', { name: 'Flag for Owner' });
+  select('cnv_second');
+  await screen.findByRole('button', { name: 'Create lead' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(hasWrites()).toBe(false);
+
+  await click('Create lead');
+  change('Association or client', 'Willow HOA');
+  await click('Check for duplicates');
+  await click('Create and link lead');
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Willow HOA');
+  await click('Return to editing');
+  expect(hasWrites()).toBe(false);
+});
+
+it.each([true, false])('ignores late duplicate decisions after switching conversations (warning %s)', async warn => {
+  select('cnv_first');
+  await click('Create lead');
+  await click('Check for duplicates');
+  await screen.findByRole('button', { name: 'Create and link lead' });
+  let finish!: () => void;
+  h.check.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(warn ? warning : { matches: [], proof: 'approved' });
   }));
   await click('Create and link lead');
-  await waitFor(() => expect(h.beforeCreate).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(finish).toBeDefined());
   select('cnv_second');
-  await act(async () => approve());
-  expect(h.request.mock.calls.some(([op]) => op === 'createLead')).toBe(false);
+  await act(async () => finish());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(hasWrites()).toBe(false);
+});
+
+it('closes an edit comparison when leaving the Front conversation', async () => {
+  linked = true;
+  h.check.mockResolvedValue({ ...warning, matches: [{ ...warning.matches[0],
+    record: { ...blank(), id: 'other', name: 'Willow Association' } }] });
+  select('cnv_first');
+  await click('Edit lead details');
+  await screen.findByDisplayValue(lead.name);
+  change('Association or client', 'Willow HOA');
+  await click('Save changes');
+  await click('Compare');
+  await screen.findByRole('button', { name: 'Submit for Owner review' });
+  select('cnv_second');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(h.request.mock.calls.some(([op, input]) => op === 'updateFrontLead' || input.op === 'propose')).toBe(false);
 });
 
 it('prefills labeled association fields and reviews them before creating a lead from an unmatched thread', async () => {
@@ -217,6 +261,7 @@ it('edits only the chosen contact and coverage and updates the address, count an
   await screen.findByText('Lead details saved.');
   expect(h.request).toHaveBeenCalledWith('updateFrontLead', {
     accountId: 'a1', conversationId: 'cnv_5', updatedAt: lead.updatedAt,
+    duplicateCheck: { proof: 'approved-check', requestId: expect.any(String) },
     fields: { address: '100 Example Street', unitCount: 45, currentPolicyExpiration: '2028-09-30' },
     contact: { id: 'c2', updatedAt: lead.updatedAt, name: 'Lee', email: 'lee@example.test' },
     carrier: { id: 'p2', updatedAt: lead.updatedAt, carrierName: 'New Mutual' },

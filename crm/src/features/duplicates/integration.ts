@@ -18,11 +18,13 @@ export interface DuplicateIntegration {
   beforeEdit?: (
     values: Record<string, unknown> & { id: string },
     requestId: string,
+    signal?: AbortSignal,
   ) => Promise<{ proof?: string } | null>;
   beforeCreate: (
     values: Record<string, string>,
     salesperson: string,
     session: string,
+    signal?: AbortSignal,
   ) => Promise<{ draft: Account; proof?: string; recoveredId?: string } | null>;
 }
 export const DuplicateContext = createContext<DuplicateIntegration | null>(null);

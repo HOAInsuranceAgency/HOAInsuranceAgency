@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ACCOUNT_TYPE_OPTIONS, type AccountType } from '../../../shared/enums';
 import { acquisitionLabel, LEAD_SOURCES, LEAD_SOURCE_LABELS } from '../../../shared/leadSource';
 import { US_STATES } from '../../../shared/usStates';
@@ -49,6 +49,13 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestId = useRef(crypto.randomUUID());
+  // The duplicate dialog lives above the conversation-keyed workflow panel.
+  const duplicateReview = useRef<AbortController>();
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    duplicateReview.current = controller;
+    return () => controller.abort();
+  }, []);
   const lock = useRef(false);
   const mounted = useMounted();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -78,14 +85,15 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
 
   function submit() {
     void perform(async () => {
+      const signal = duplicateReview.current?.signal;
       if (accountId && saved) {
         const changes = leadUpdate(draft, saved, accountId, conversationId, contactId, carrierId);
         if (changesFrontIdentity(changes.fields) && duplicates?.beforeEdit) {
           const session = crypto.randomUUID();
           const prepared = await duplicates.beforeEdit({
             id: accountId, ...changes.fields, duplicateVersion: Date.parse(changes.updatedAt),
-          }, session);
-          if (!mounted.current || !prepared) return;
+          }, session, signal);
+          if (signal?.aborted || !prepared) return;
           changes.duplicateCheck = { proof: prepared.proof, requestId: session };
         }
         await communicationRequest('updateFrontLead', changes, true);
@@ -97,8 +105,8 @@ function LeadForm({ conversationId, seed, accountId, salespersonId, saved, onCan
         if (mounted.current) setReview(found);
         return;
       }
-      const duplicateCheck = await duplicates?.beforeCreate(draft, salespersonId ?? '', requestId.current);
-      if (!mounted.current || duplicates && !duplicateCheck) return;
+      const duplicateCheck = await duplicates?.beforeCreate(draft, salespersonId ?? '', requestId.current, signal);
+      if (signal?.aborted || duplicates && !duplicateCheck) return;
       // The server checks the original request fingerprint on retries. A
       // different CRM create receipt cannot stand in for a Front link.
       const created = await communicationRequest('createLead', {
