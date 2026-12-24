@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
+import { pdfStandardFonts } from "./scripts/pdfStandardFonts";
 import react from "@vitejs/plugin-react";
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 
@@ -8,7 +9,7 @@ const uploadSentryMaps = Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SE
 const sentryRelease = process.env.VITE_SENTRY_RELEASE || process.env.SENTRY_RELEASE || process.env.AWS_COMMIT_ID;
 
 export default defineConfig({
-  plugins: [react(), ...(uploadSentryMaps ? [sentryVitePlugin({
+  plugins: [react(), pdfStandardFonts(), ...(uploadSentryMaps ? [sentryVitePlugin({
     org: process.env.SENTRY_ORG,
     project: process.env.SENTRY_PROJECT,
     authToken: process.env.SENTRY_AUTH_TOKEN,

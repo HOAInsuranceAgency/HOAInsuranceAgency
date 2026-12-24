@@ -89,5 +89,6 @@ export async function communicationRequest(operation:string,input:Row={}) {
 export const getUrl=unavailable;
 export const uploadData=()=>({result:unavailable()});
 export const downloadData=()=>({result:unavailable()});
+export const certificateUploadExists=unavailable;
 export const remove=unavailable;
 export const list=async()=>({items:[]});
