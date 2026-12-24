@@ -109,3 +109,31 @@ it('keeps a started draft target separate from a payment alert and removes only 
   const finishedDraft=currentHandoff(current,policy,[invoice,{...draft,status:'PAID'}],[]);
   expect(workflowReminderPlan(at,s,[finishedDraft],[]).items[0].key).toBe(alert.key);
 });
+
+it.each(['SENT','PARTIALLY_PAID','PROCESSING'])('keeps a %s payment deadline when another invoice is a draft',status=>{
+  const h=handoff(),s=settings(),now='2027-01-07T16:00:00Z';
+  Object.assign(h.tasks[0],{id:'invoicePreparation',label:'Prepare invoices',awaitingStart:'BILLING_INPUTS',dueAt:''});
+  const policy={id:'p',accountId:'a'};
+  const invoice={id:'i',accountId:'a',policyId:'p',status,dueAt:'2027-01-04'};
+  const draft={...invoice,id:'draft',status:'DRAFT',dueAt:'2026-12-15'};
+  const issued=currentHandoff(h,policy,[invoice],[]);
+  const mixed=currentHandoff(h,policy,[draft,invoice],[]);
+  const plan=workflowReminderPlan(now,s,[mixed],[]);
+  expect(plan.items).toEqual(workflowReminderPlan(now,s,[issued],[]).items);
+  expect(plan.items[0]).toMatchObject({label:expect.stringContaining('Track invoice payment'),urgency:'ROUTINE',dueAt:'2027-01-05T04:59:00.000Z'});
+  expect(mixed.tasks[0]).toMatchObject({awaitingStart:'BILLING_INPUTS',concurrentPaymentIssue:{dueOn:invoice.dueAt,needsAttention:false}});
+  expect(handoffView(mixed,1,now,s).escalations.invoicePreparation).toBe(handoffView(issued,1,now,s).escalations.invoicePreparation);
+  const paid=currentHandoff(h,policy,[draft,{...invoice,status:'PAID'}],[]);
+  expect(workflowReminderPlan(now,s,[paid],[]).items).toEqual([]);
+});
+
+it('keeps separate reminders when draft preparation and payment fall at the same instant',()=>{
+  const h=handoff(),s=settings(),now='2027-01-04T15:00:00Z';
+  const invoice={id:'issued',accountId:'a',policyId:'p',status:'SENT',sentAt:now};
+  const draft={id:'draft',accountId:'a',policyId:'p',status:'DRAFT'};
+  Object.assign(h.tasks[0],{id:'invoicePreparation',label:'Prepare invoices',startedAt:now,dueAt:now});
+  const current=currentHandoff(h,{id:'p',accountId:'a'},[invoice,draft],[]);
+  const {items}=workflowReminderPlan(now,s,[current],[]);
+  expect(items.map(i=>i.label)).toEqual(['Prepare invoices','Track invoice payment']);
+  expect(new Set(items.map(i=>i.key)).size).toBe(2);
+});

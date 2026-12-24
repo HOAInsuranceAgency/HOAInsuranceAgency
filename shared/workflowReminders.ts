@@ -26,7 +26,8 @@ export function workflowReminderPlan(now:string, settings:SalesWorkflowSettings,
   if(actionAt&&Date.parse(actionAt)>Date.parse(horizon)&&!urgent)continue;
   // An unrelated draft opening or closing must not reset the alert or
   // consume its identity in a routine preparation reminder.
-  const deadlineKey=task.payment?.needsAttention?'payment-issue:'+(actionAt??'upon-receipt'):actionAt;
+  const deadlineKey=task.payment?.needsAttention ? 'payment-issue:'+(actionAt??'upon-receipt')
+    : task.payment ? 'payment:'+actionAt : actionAt;
   const base=`handoff:${handoff.policyId}:${task.id}:${deadlineKey}`;
   items.push({key:base,kind:'TASK',candidates,level,primary:task.ownerId,externalAt:task.carrierPromisedAt,accountId:handoff.accountId,label:level==='OWNER'?'Overdue · '+task.label:task.label,dueAt,path:`/accounts/${encodeURIComponent(handoff.accountId)}?tab=policies`,urgency:urgent?'URGENT':'ROUTINE'});
   if(level==='MANAGER'||level==='ADMINISTRATOR'){

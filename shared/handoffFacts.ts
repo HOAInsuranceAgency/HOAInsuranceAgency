@@ -78,18 +78,20 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
       return {...t,awaitingStart:'BINDER_RECEIPT'};
     if (!automaticTask(t.id)) return t;
     const {payment: _payment, concurrentPaymentIssue: _issue, ...original} = t;
-    if (t.id === 'invoicePreparation' && active.length && !settled && (!financed || externalConfirmed) &&
-        active.every(i => ['PAID','SENT','PROCESSING','PAYMENT_FAILED','PARTIALLY_PAID','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i)))) {
-      const open = active.filter(i => invoiceDisplayStatus(i) !== 'PAID');
-      const payment=paymentFollowUp(open);
-      return {...original, label: payment.needsAttention ? 'Review payment issue' : 'Track invoice payment', status:'OPEN',
+    const billing=t.id==='invoicePreparation';
+    // Drafts keep their own preparation clock. Only issued invoices supply payment terms.
+    const issued=billing ? active.filter(i =>
+      ['PAID','SENT','PROCESSING','PAYMENT_FAILED','PARTIALLY_PAID','REFUNDED','REVERSED'].includes(invoiceDisplayStatus(i))) : [];
+    const prepared=issued.length===active.length && (!financed || externalConfirmed);
+    const trackIssued=prepared || active.some(i=>i.status==='DRAFT');
+    const open=issued.filter(i => trackIssued ? invoiceDisplayStatus(i)!=='PAID' : paymentIssue(i));
+    const payment=open.length ? paymentFollowUp(open) : undefined;
+    const paymentLabel=payment?.needsAttention ? 'Review payment issue' : 'Track invoice payment';
+    if (payment && prepared) {
+      return {...original, label:paymentLabel, status:'OPEN',
         payment, awaitingStart:undefined, nextFollowUpAt:undefined, completedAt:undefined, completedBy:undefined,
         evidence:'Preparation complete · ' + paymentEvidence(open)};
     }
-    const billing=t.id==='invoicePreparation';
-    // Keep preparation editable while an already-issued charge needs attention.
-    // An unrelated draft must neither supply payment terms nor suppress the alert.
-    const exceptions=billing?active.filter(paymentIssue):[];
     const complete=billing?billingComplete:setup;
     const evidence=billing
       ? financed ? !externalConfirmed ? 'Waiting for IPFS agreement and down payment confirmation.'
@@ -98,9 +100,9 @@ export function currentHandoff<T extends PolicyHandoff>(handoff:T, policy:Policy
         : active.some(i=>i.status==='DRAFT') ? 'Finish and issue the remaining draft invoices.' : active.length ? 'Waiting for payment on all linked invoices.' : 'Waiting for a linked invoice.'
       : setup ? 'Reviewed commission setup linked to this policy.' : 'Waiting for HR to finish commission setup.';
     return {...original, awaitingStart:billing && !complete && !t.startedAt ? 'BILLING_INPUTS' : undefined,
-      ...(exceptions.length ? {concurrentPaymentIssue:paymentFollowUp(exceptions)} : {}),
+      ...(payment ? {concurrentPaymentIssue:payment} : {}),
       label:billing && t.payment ? 'Review billing and invoice needs' : t.label,status:complete?'DONE':'OPEN',
-      evidence:exceptions.length?'Review payment issue · '+paymentEvidence(exceptions)+'. '+evidence:evidence,
+      evidence:payment?paymentLabel+' · '+paymentEvidence(open)+'. '+evidence:evidence,
       nextFollowUpAt:undefined,completedAt:undefined,completedBy:undefined};
   })};
 }
