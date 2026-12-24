@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ crmFile: vi.fn(), fetch: vi.fn() }));
 vi.mock("./client", () => ({ client: { mutations: { crmFile: h.crmFile } } }));
-import { getUrl, uploadData, remove, list } from "./scopedStorage";
+import { getUrl, uploadData, remove, list, certificateUploadExists, downloadData } from "./scopedStorage";
 import { getFileUrl } from "./storage";
 beforeEach(() => {
   vi.clearAllMocks(); vi.stubGlobal("fetch", h.fetch);
@@ -60,4 +60,20 @@ it('refuses malformed signed URLs and list cursors rather than fetching an inven
   h.crmFile.mockResolvedValue({ data: { items: [], nextToken: 'repeated' } });
   await expect(list({ path: 'templates/' })).rejects.toThrow('could not finish');
   expect(h.crmFile).toHaveBeenCalledTimes(3);
+});
+
+it("sends the create-only condition the certificate upload was signed for", async () => {
+  const path = "certificates/a/c.pdf";
+  h.crmFile.mockResolvedValueOnce({ data: { url: "https://files.example.test/c", expiresAt: "2027-01-10T10:00:00Z", createOnly: true } });
+  await uploadData({ path, data: new Blob(["pdf"], { type: "application/pdf" }) }).result;
+  expect(h.fetch).toHaveBeenCalledWith("https://files.example.test/c", expect.objectContaining({
+    headers: { "Content-Type": "application/pdf", "If-None-Match": "*" },
+  }));
+  h.crmFile.mockResolvedValueOnce({ data: '{"exists":true}' });
+  expect(await certificateUploadExists(path)).toBe(true);
+  await expect(certificateUploadExists(path)).rejects.toThrow("verify");
+});
+it("bypasses cached signature images on a fresh review", async () => {
+  await downloadData({ path: "signatures/issuer.png", options: { cache: "no-store" } }).result;
+  expect(h.fetch).toHaveBeenCalledWith(expect.any(URL), { cache: "no-store" });
 });

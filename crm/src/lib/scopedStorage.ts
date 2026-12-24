@@ -1,7 +1,7 @@
 import { client } from "./client";
 import { privateApiCall, isRecord } from './apiResponse';
 import { isHttpsUrl, type ApiRecord } from '../../../shared/apiResponse';
-type FileInput = { path: string; options?: { contentType?: string; expiresIn?: number; validateObjectExistence?: boolean; contentDisposition?: { type: "attachment"; filename: string }; onProgress?: (progress: { transferredBytes: number; totalBytes: number }) => void } };
+type FileInput = { path: string; options?: { cache?: RequestCache; contentType?: string; expiresIn?: number; validateObjectExistence?: boolean; contentDisposition?: { type: "attachment"; filename: string }; onProgress?: (progress: { transferredBytes: number; totalBytes: number }) => void } };
 type SignedFile = { url: string; expiresAt: string; createOnly?: boolean };
 type FilePage = { items: { path: string; size?: number; lastModified?: string }[]; nextToken?: string | null };
 function signedFile(value: ApiRecord): value is ApiRecord & SignedFile {
@@ -40,7 +40,7 @@ export async function remove(input: FileInput) { await request("delete", input.p
 export function downloadData(input: FileInput) {
   return { result: (async () => {
     const { url } = await getUrl(input);
-    const response = await fetch(url);
+    const response = input.options?.cache ? await fetch(url, { cache: input.options.cache }) : await fetch(url);
     if (!response.ok) throw new Error("The file could not be downloaded. Please try again.");
     return { body: { arrayBuffer: () => response.arrayBuffer(), blob: () => response.blob(), text: () => response.text() } };
   })() };
@@ -59,4 +59,12 @@ export async function list(input: FileInput) {
     }
   } while (nextToken);
   return { items };
+}
+
+/** An interrupted upload is distinct from an uploaded PDF awaiting attachment. */
+export async function certificateUploadExists(path: string) {
+  const result = await privateApiCall(client.mutations.crmFile({ operation: 'certificate-status', path }),
+    (value): value is ApiRecord & { exists: boolean } => typeof value.exists === 'boolean',
+    { requireOk: false, fallback: 'Could not verify the uploaded certificate. Try again.' });
+  return result.exists;
 }

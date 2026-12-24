@@ -196,6 +196,15 @@ try {
   // deleteAccount even though the model permits administrator deletion. Check
   // the generated native authorization, not the TypeScript schema declaration.
   const accountFunctions = app.node.findAll().filter((node): node is CfnFunctionConfiguration => node instanceof CfnFunctionConfiguration);
+  const certificateGuards = accountFunctions.filter(fn =>
+    ["access_write_Certificate__update", "access_write_Certificate__delete"].includes(String(fn.name)));
+  if (certificateGuards.length !== 2 || certificateGuards.some(fn =>
+    !fn.responseMappingTemplate?.includes('"s3Key":{"attributeExists":false}') ||
+    !fn.responseMappingTemplate.includes('"issuedByUserId":{"attributeExists":false}') ||
+    fn.responseMappingTemplate.includes('"issuedByUserId":{"eq":') ||
+    !fn.responseMappingTemplate.includes('"policyIds":{"eq":[]}'))) {
+    throw new Error("Certificate updates and deletes must protect issued originals and issuer identity.");
+  }
   const accountTemplate = (fn: CfnFunctionConfiguration, side: "request" | "response") => {
     const inline = side === "request" ? fn.requestMappingTemplate : fn.responseMappingTemplate;
     if (inline) return inline;
