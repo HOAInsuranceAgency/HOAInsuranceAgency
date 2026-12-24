@@ -102,10 +102,15 @@ export const handler = async (event: { arguments: { operation?: string; readOper
     if (op && ['proposalAcceptance','proposalAcceptanceHistory','proposalAcceptanceDocument','publishProposalAcceptance','revokeProposalAcceptance'].includes(op)) return {ok:true,...await (await import('./proposalAcceptance')).proposalAcceptanceOperation(op,input,actor,admin)};
     if (op === 'proposalTemplate' || op === 'publishProposalTemplate') return {ok:true,...await (await import('./proposalDesign')).proposalTemplateOperation(op,input,actor,admin)};
     if (op === 'proposalDesign' || op === 'saveProposalDesign' || op === 'previewProposalPdf') return {ok:true,...await (await import('./proposalDesign')).proposalDesignOperation(op,input,actor)};
+    if (op === 'salesWorkflowReminderPreview') {
+      requireAdmin();
+      const {reminderPreview} = await import('./reminderPreview');
+      return {ok:true,...await reminderPreview(admin,input)};
+    }
     if (op === 'salesWorkflowReminderStatus') { const { reminderStatus } = await import('./reminderStatus'); return {ok:true,...await reminderStatus(admin,input)}; }
     if (op === 'salesWorkflowSettings' || op === 'saveSalesWorkflowSettings') {
       const { workflowSettingsOperation } = await import('./salesWorkflowSettings');
-      return { ok: true, ...await workflowSettingsOperation(op, input, actor, admin, async () => new Set((await roster()).filter(user => user.enabled).map(user => user.userId))) };
+      return { ok: true, ...await workflowSettingsOperation(op, input, actor, admin) };
     }
     if (op === 'quoteExtractionSource') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionSource(input)};
     if (op === 'quoteExtractionHistory') return {ok:true,...await (await import('./quoteExtractionHistory')).quoteExtractionHistory(input)};

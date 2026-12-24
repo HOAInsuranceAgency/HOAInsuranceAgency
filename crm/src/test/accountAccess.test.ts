@@ -872,6 +872,8 @@ describe('sales workflow additions', () => {
     await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'saveLeadProgress', input: { accountId: 'b', leadProgress: 'CONTACTED', version: 3 } })).rejects.toThrow();
   });
   it('reserves workflow settings for administrators', async () => {
+    await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'salesWorkflowReminderPreview', input: {} })).rejects.toThrow();
+    await expect(authorizeCustom(admin(), 'communicationRead', { readOperation: 'salesWorkflowReminderPreview', input: {} })).resolves.toBeUndefined();
     await expect(authorizeCustom(user(), 'communicationRead', { readOperation: 'salesWorkflowSettings', input: {} })).rejects.toThrow();
     await expect(authorizeCustom(user(), 'communicationWrite', { operation: 'saveSalesWorkflowSettings', input: {} })).rejects.toThrow();
     await expect(authorizeCustom(admin(), 'communicationRead', { readOperation: 'salesWorkflowSettings', input: {} })).resolves.toBeUndefined();

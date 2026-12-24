@@ -52,3 +52,29 @@
 .policy-handoff .handoff-modal .workflow-optional summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .policy-handoff .handoff-modal .workflow-optional summary span { color:var(--muted); margin-left: 6px; font-weight: 400; }
 .policy-handoff .handoff-auto { font-size: 11px; color: var(--muted); }
+
+.handoff-policy-title small { font-size:12px; font-weight:600; color:#80550c; }
+.handoff-brief {
+  display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; justify-content:space-between;
+  padding:16px 18px; border:1px solid var(--border); border-left:3px solid #d5a84e;
+  border-radius:10px; background:var(--panel,#fff);
+}
+.handoff-brief-heading { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.handoff-brief-heading h3 { font-size:15px; margin:0; }
+.handoff-brief p { font-size:13px; line-height:1.5; margin:6px 0 0; }
+.handoff-brief-heading strong,.handoff-policy-title small { font-size:12px; font-weight:600; color:#80550c; }
+.handoff-policy-title { min-width:0; overflow-wrap:anywhere; }
+.handoff-notices:not(:empty) { background:#fff8e7; color:#704b10; padding:10px 14px; border-radius:8px; }
+.handoff-notices p { font-size:13px; line-height:1.5; margin:0; }
+.handoff-notices p + p { margin-top:4px; }
+
+.policy-handoff .handoff-date-review { margin:0 18px 14px; padding:12px 14px; border:1px solid var(--border); border-radius:8px; background:#f7f9fc; }
+.policy-handoff .handoff-date-review summary { cursor:pointer; font-weight:600; font-size:13px; color:var(--navy); }
+.policy-handoff .handoff-date-review summary span { margin-left:8px; font-size:12px; font-weight:400; color:var(--muted); }
+.policy-handoff .table-wrap td:last-child button { white-space:nowrap; }
+.policy-handoff .table-wrap td:nth-child(3) small { display:block; margin-top:4px; }
+.policy-handoff>.section-header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+.policy-handoff>.section-header h3, .policy-handoff>.section-header p { margin:0 0 4px; }
+.policy-handoff>.section-header>.workflow-tag { background:#e9f1fa; color:var(--navy); font-size:12px; font-weight:600; padding:5px 9px; border-radius:6px; }
+.policy-handoff>details>.handoff-number { padding:12px 18px; overflow-wrap:anywhere; }
+.policy-handoff .handoff-number p { margin:4px 0; }

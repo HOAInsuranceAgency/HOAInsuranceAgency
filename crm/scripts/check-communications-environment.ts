@@ -15,6 +15,10 @@ const modelTables = new Map(
 const resolvedBytes: Record<string, [string, number]> = {
   USER_ACCESS_TABLE: ['Ref', 144],
   COMMUNICATION_TABLE: ['Ref', 152],
+  // Retained ProducerCommissions stack name (up to 128), CommissionLedger
+  // logical ID with CDK hash (24), separators and generated suffix (28).
+  // Explicit string values are still measured at their actual UTF-8 length.
+  COMMISSION_TABLE: ['Ref', 180],
   COMMUNICATION_SECRET: ['Ref', 112],
   USER_POOL_ID: ['Ref', 32],
   DOCUMENT_BUCKET: ['Ref', 63],

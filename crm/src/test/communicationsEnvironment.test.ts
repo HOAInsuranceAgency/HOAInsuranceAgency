@@ -32,3 +32,9 @@ it('requires an estimate for new CloudFormation references', () => {
   expect(() => check({ OTHER_URL: { Ref: 'NewEndpoint' } })).toThrow(/OTHER_URL/);
   expect(() => check({})).toThrow(/Missing/);
 });
+
+it('budgets the generated CommissionLedger table name for the read-only payroll calendar preview', () => {
+  const calendar = { COMMISSION_TABLE: { Ref: 'CommissionLedger' } };
+  expect(check(calendar)).toBe(check({ COMMISSION_TABLE: 'x'.repeat(180) }));
+  expect(() => check({ ...calendar, OTHER: 'x'.repeat(3915) })).toThrow(/exceeds 4096 bytes/);
+});

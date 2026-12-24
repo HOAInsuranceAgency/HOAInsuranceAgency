@@ -17,6 +17,14 @@ vi.mock('../../amplify/functions/communications/salesWorkflowSettings', async ()
   }),
 }));
 
+// Keep the actual handoff writes in the bind transaction, with a local team directory.
+vi.mock('../../amplify/functions/communications/workflowAccess', () => ({
+  workflowAccess: async (accountId: string) => ({
+    accountIds: new Set([h.rows.get('Communication:workflow:' + accountId)?.data.salespersonId].filter(Boolean)),
+    globalIds: new Set<string>(),
+  }),
+}));
+
 type Row = Record<string, any>;
 const h = vi.hoisted(() => ({ rows: new Map<string, Row>(), transactions: [] as any[][], agreements: [] as Row[],
   beforeCommit: undefined as (() => void) | undefined, committed: 0 }));

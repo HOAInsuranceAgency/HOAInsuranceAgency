@@ -1,38 +1,22 @@
-import {dailyHistory, digestChunks, digestReceipts} from './digestReceipts';
+import {digestChunks, digestReceipts} from './digestReceipts';
+import {reminderBatch} from './reminderSources';
+import {reminderProgress} from './reminderProgress';
 import {SendEmailCommand} from '@aws-sdk/client-sesv2';
-import {AdminListGroupsForUserCommand,CognitoIdentityProviderClient} from '@aws-sdk/client-cognito-identity-provider';
-import {GetCommand} from '@aws-sdk/lib-dynamodb';
-import {reminderHandoffs} from './handoffFacts';
-import {workflowReminderPlan,type ReminderItem,type ReminderCycle} from '../../../../shared/workflowReminders';
+import {reviewRoutes,recipient,deliveryKey,permitted} from './routes';
 import type {PolicyHandoff} from '../../../../shared/policyHandoff';
 import type {BindingRecord} from '../../../../shared/bindingWorkflow';
 import {readWorkflowSettings} from '../communications/salesWorkflowSettings';
-import {get,row,put,commit,check,db,hash,type Row} from '../communications/store';
-import {reminderBatch} from './reminderSources';
-import {reminderProgress} from './reminderProgress';
-import {enabledUser,UnavailableTeammateError} from '../communications/workflow';
-import {teamUserDisabled,activeTeamUserCheck} from '../crm-access/user-status';
-import {AccountAccess} from '../crm-access/access';
+import {get,row,put,commit,check,type Row} from '../communications/store';
+import {activeTeamUserCheck} from '../crm-access/user-status';
+import {workflowReminderPlan} from '../../../../shared/workflowReminders';
 import {TransactionalMailClient} from '../transactional-mail/client';
 import {MailDeliveryError} from '../transactional-mail/contract';
-import {list as commissionList} from '../commissions/store';
-const cognito=new CognitoIdentityProviderClient(),mail=new TransactionalMailClient('report');
+const mail=new TransactionalMailClient('report');
 type Event={trigger?:string;scheduleArn?:string;scheduledAt?:string};
 type Delivery={state:'SENDING'|'SENT'|'FAILED'|'UNKNOWN';userId:string;recipient:string;subject:string;text:string;messageId?:string;itemKeys:string[]};
 export function verifyReminderSchedule(event:Event,now=Date.now()){
  const scheduled=Date.parse(event.scheduledAt??'');
  if(!process.env.SALES_REMINDER_SCHEDULE_ARN||event.trigger!=='scheduled'||event.scheduleArn!==process.env.SALES_REMINDER_SCHEDULE_ARN||!Number.isFinite(scheduled)||scheduled>now+60000||now-scheduled>3600000)throw new Error('Unrecognized or expired workflow reminder schedule.');
-}
-async function recipient(userId:string){
- if(await teamUserDisabled(userId))return;
- let user;try{user=await enabledUser(userId);}catch(e){if(e instanceof UnavailableTeammateError)return;throw e;}
- const email=user.Attributes?.find(a=>a.Name==='email')?.Value;
- if(!email||user.Attributes?.find(a=>a.Name==='email_verified')?.Value!=='true')return;
- const groups:string[]=[];let nextToken:string|undefined;
- do{const response=await cognito.send(new AdminListGroupsForUserCommand({UserPoolId:process.env.USER_POOL_ID,Username:user.Username??userId,NextToken:nextToken}));groups.push(...(response.Groups??[]).flatMap(g=>g.GroupName?[g.GroupName]:[]));nextToken=response.NextToken;}while(nextToken);
- if(!groups.some(g=>['OWNER','ADMIN','STAFF','PRODUCER'].includes(g)))return;
- const access=new AccountAccess({sub:userId,groups},async(model,id)=>model==='Communication'?await get(id):(await db.send(new GetCommand({TableName:process.env.ACCOUNT_TABLE,Key:{id},ConsistentRead:true}))).Item);
- return {userId,email,access};
 }
 export async function handler(event:Event){
  if(process.env.SALES_REMINDERS_ENABLED!=='true'||process.env.COMMUNICATION_ENV!=='main'||process.env.HOA_MIGRATION_PREVIEW==='true'||process.env.HOA_MIGRATION_BUSINESS_HELD==='true')return {skipped:true};
@@ -43,43 +27,20 @@ export async function handler(event:Event){
  const now=new Date().toISOString(),window=workflowReminderPlan(now,settings,[],[]);
  if(!window.routine&&!window.staffed)return {queuedForBusinessDay:true};
  const progress=await reminderProgress();
- const [{handoffs,bindings,next},cycles]=await Promise.all([
-   reminderBatch(progress.start),commissionList<ReminderCycle>('PAYROLL_CYCLE'),
- ]);
- const plan=workflowReminderPlan(now,settings,await reminderHandoffs(handoffs.map(r=>r.data)),bindings.map(r=>r.data),cycles);
- if(!plan.routine&&!plan.staffed)return {queuedForBusinessDay:true};
- const people=new Map<string,Awaited<ReturnType<typeof recipient>>>();
- const deliveries=new Map<string,{person:NonNullable<Awaited<ReturnType<typeof recipient>>>;items:ReminderItem[]}>();
- const unassigned:string[]=[];
- for(const item of plan.items){
-  if(!plan.routine&&!(plan.staffed&&item.urgency==='URGENT'))continue;
-  let chosen:NonNullable<Awaited<ReturnType<typeof recipient>>>|undefined;
-  for(const id of [...new Set(item.candidates)]){
-   if(!people.has(id))people.set(id,await recipient(id));
-   const person=people.get(id);if(!person)continue;
-   if(item.accountId){if(await get(`deleted-account:${item.accountId}`)||!await person.access.canAccount(item.accountId))continue;}
-   // Payroll notices contain calendar instructions only, never amounts or employee pay.
-   chosen=person;break;
-  }
-  if(!chosen){unassigned.push(item.key);continue;}
-  const group=deliveries.get(chosen.userId)??{person:chosen,items:[]};group.items.push(item);deliveries.set(chosen.userId,group);
- }
+ const batch=await reminderBatch(progress.start);
+ const {rows,notices,people,handoffs,bindings,plan}=await reviewRoutes(now,settings,undefined,batch);
  const base=process.env.CRM_BASE_URL;if(!base||!/^https:\/\//.test(base))throw new Error('Configure the secure CRM link before enabling reminders.');
- let sent=0,failed=false;
- for(const {person,items} of deliveries.values()){
-  const {matches}=await dailyHistory(person.userId,plan.date,items);
-  if([...matches.values()].some(d=>d.state!=='SENT'))failed=true;
-  const pending=items.filter(item=>!matches.has(item.key));
-  const groups=plan.routine
-    ? digestChunks({key:'digest:'+plan.date,items:pending})
-    : pending.filter(i=>i.urgency==='URGENT'&&plan.staffed).map(item=>({key:'urgent:'+item.key,items:[item]}));
-  for(const group of groups){
-   const key=`sales-reminder:${hash(person.userId+':'+group.key)}`,old=await get<Delivery>(key);
-   if(old){if(old.data.state!=='SENT')failed=true;continue;}
+ let sent=0,failed=rows.some(r=>['UNROUTED','FAILED','UNKNOWN','SENDING'].includes(r.state));
+ for(const group of notices.flatMap(notice=>digestChunks(notice))){
+    const person=people.get(group.userId)!;
+    const key=deliveryKey(group.userId,group.key);
+    if(await get<Delivery>(key))continue;
    // Recheck availability immediately before reserving a notice. Task access is
    // checked again on the linked CRM screen; messages carry no client names or pay.
-   const current=await recipient(person.userId);if(!current||current.email!==person.email)continue;
-   if(group.items.some(i=>i.accountId)&&!(await Promise.all(group.items.filter(i=>i.accountId).map(i=>current.access.canAccount(i.accountId!)))).every(Boolean))continue;
+   const current=await recipient(person.userId);if(!current||current.email!==person.email){failed=true;continue;}
+    if(group.items.some(i=>!permitted(current,i.channel))){failed=true;continue;}
+    if(!(await Promise.all(group.items.map(async i=>!i.accountId||
+       !await get('deleted-account:'+i.accountId)&&await current.access.canAccount(i.accountId)))).every(Boolean)){failed=true;continue;}
    const sources:Row<unknown>[]=[...handoffs,...bindings].filter(source=>group.items.some(item=>source.kind==='POLICY_HANDOFF'?item.kind==='TASK'&&item.key.startsWith(`handoff:${(source.data as PolicyHandoff).policyId}:`):item.kind==='BINDING'&&item.key.startsWith(`binding:${(source.data as BindingRecord).quoteId}:`)));
    if(sources.length>90)throw new Error('Too many workflow sources in one notice. Review reminder batching before enabling delivery.');
    const sourceChecks=sources.map(source=>check(source));
@@ -95,11 +56,8 @@ export async function handler(event:Event){
     if(!result.MessageId)throw new Error('Delivery acceptance was not confirmed.');
     await commit([put(row('SALES_REMINDER_DELIVERY',key,{...reserved.data,state:'SENT',messageId:result.MessageId},{previous:reserved}),reserved)]);sent++;
    }catch(e){const state=attempted&&!(e instanceof MailDeliveryError&&e.state!=='UNKNOWN')?'UNKNOWN':'FAILED';await commit([put(row('SALES_REMINDER_DELIVERY',key,{...reserved.data,state},{previous:reserved}),reserved)]);failed=true;}
-  }
  }
- // A recorded failure or unassigned item must not starve every later page.
- // Reservations remain idempotent when the cursor visits these items again.
- await progress.advance(next);
- if(unassigned.length||failed)throw new Error('Workflow reminders need review: unavailable ownership, account access or delivery.');
+ await progress.advance(batch.next);
+ if(failed)throw new Error('Workflow reminders need review: unavailable ownership, account access or delivery.');
  return {sent};
 }

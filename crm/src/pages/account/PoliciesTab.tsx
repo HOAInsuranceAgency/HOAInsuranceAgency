@@ -1,3 +1,4 @@
+import { carrierPolicyNumber } from "../../../../shared/policyNumber";
 import { useIsOwner } from "../../lib/auth";
 import { usePolicyNumberRefresh } from "../../lib/policyNumberUpdates";
 import { displayPolicyNumber } from "../../lib/commissionPolicySearch";
@@ -54,7 +55,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   // Identity-stable, so CoverageForm's `onSaved` no longer closes over a
   // fresh function every render.
   const refresh = policyRes.refetch;
-  usePolicyNumberRefresh(refresh);
+  usePolicyNumberRefresh(refresh, { includeCurrentTab: true });
   const currentPolicy = policies.find(p=>p.id===editing?.id);
 
   // A separate resource keeps policy refreshes from re-reading the carriers.
@@ -113,9 +114,7 @@ function AccountPolicies({ accountId }: { accountId: string }) {
   const remaining=handoffs.flatMap(h=>h.tasks.filter(t=>t.status!=='DONE'));
   const billingOpen=remaining.some(t=>t.id==='invoicePreparation');
   const setupOpen=remaining.some(t=>t.id==='commissionSetup');
-  const handoffSummary=handoffs.some(h=>h.discrepancy&&!h.discrepancy.resolvedAt) ? 'Resolve the policy discrepancy before review and delivery.'
-    : handoffs.some(h=>h.policyNumberChange?.status==='PENDING') ? 'A final policy number is awaiting review.'
-    : remaining.some(t=>t.id!=='invoicePreparation'&&t.id!=='commissionSetup') ? 'Follow the open servicing tasks below for each policy.'
+  const handoffSummary=remaining.some(t=>t.id!=='invoicePreparation'&&t.id!=='commissionSetup') ? 'Follow the open servicing tasks below for each policy.'
     : billingOpen ? 'Review linked invoices and any outstanding payments. Billing updates automatically.'
     : setupOpen ? 'HR needs to review commission terms. The handoff updates as each policy is set up.'
     : handoffs.length===policies.length ? 'Handoff complete. No outstanding tasks for these policies.' : undefined;
@@ -128,7 +127,9 @@ function AccountPolicies({ accountId }: { accountId: string }) {
         {label:'Marked active',value:policies.filter(p=>p.status==='ACTIVE').length},
         {label:'Number not recorded',value:policies.filter(p=>!p.policyNumber?.trim()).length,attention:true},
       ]}>{!policies.length ? 'Policies appear after binding is recorded. Review client authorization and carrier confirmation in Quotes.'
-        : policies.some(p=>!p.policyNumber?.trim()) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
+        : handoffs.some(h=>h.discrepancy&&!h.discrepancy.resolvedAt) ? 'Resolve the policy discrepancy before review and delivery.'
+        : handoffs.some(h=>h.policyNumberChange?.status==='PENDING') ? 'A final policy number is awaiting review.'
+        : policies.some(p=>!carrierPolicyNumber(p.policyNumber,p.id)) ? 'Obtain missing policy numbers from the carrier. For managed handoffs, propose the final number for review before delivery.'
         : handoffSummary ?? 'Confirm policy issuance, review and delivery. A recorded policy number alone does not confirm that these steps are complete.'}</RecordTabStatus>}
       <PolicyHandoffs onSummary={setWork} onLoaded={setHandoffPolicyIds} accountId={accountId} policyNumbers={Object.fromEntries(policies.map(p=>[p.id,p.policyNumber||'Policy number pending']))}/>
 

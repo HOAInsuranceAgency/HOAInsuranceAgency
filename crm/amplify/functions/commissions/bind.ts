@@ -1,5 +1,6 @@
 import { newPolicyHandoff } from '../communications/policyHandoff';
 import { confirmedBindingChecks } from '../communications/bindingWorkflow';
+import { carrierPolicyNumber } from '../../../../shared/policyNumber';
 import { agencyDay } from '../../../../shared/agencyTime';
 import { getFee } from '../broker-fees/store';
 import { packageFeeBindingWrites } from '../broker-fees/packageFeeBinding';
@@ -112,6 +113,8 @@ export async function bindPolicy(event: Event, input: Data) {
   const policyNumber = issuedRenewal
     ? required(input.policyNumber, 'the issued policy number', 128)
     : typeof input.policyNumber === 'string' ? input.policyNumber.trim() : '';
+  if (policyNumber && !carrierPolicyNumber(policyNumber, policyId))
+    throw new Error('Enter the carrier policy number or leave it blank until issued.');
   const premiumCents = integer(
     decimal(required(input.premium, 'the exact premium')),
     1,

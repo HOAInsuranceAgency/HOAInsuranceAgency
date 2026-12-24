@@ -76,6 +76,8 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     if(!index)throw new Error('Missing reminder relation index '+key);
     reminders.addEnvironment('HANDOFF_'+name+'_INDEX',index);
     reminders.addEnvironment('HANDOFF_'+name+'_TABLE',tables[model]);
+    // Communications already derives table names from ACCESS_API_ID and has the line index.
+    if(name==='INVOICE')backend.communications.addEnvironment('HANDOFF_INVOICE_INDEX',index);
     return Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables[model]})+'/index/'+index;
   });
   const reminderReads=new Policy(backend.createStack('HandoffReminderPermissions'),'HandoffReminderReads',{statements:[
@@ -83,6 +85,7 @@ export function installAccountAccess(backend: typeof Backend, communicationTable
     new PolicyStatement({actions:['dynamodb:Query'],resources:reminderIndexes}),
   ]});
   reminderReads.attachToRole(reminders.resources.lambda.role!);
+  reminderReads.attachToRole(backend.communications.resources.lambda.role!);
   const lineArn = Stack.of(api).formatArn({service:'dynamodb',resource:'table',resourceName:tables.InvoiceLine});
   const lineResources = [lineArn, `${lineArn}/index/${indexes['InvoiceLine.invoiceId']}`];
   const lineStatements = [

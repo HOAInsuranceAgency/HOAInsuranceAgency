@@ -504,6 +504,18 @@ for (const fn of [backend.communications, backend.communicationWorker, backend.l
   fn.addEnvironment("USER_POOL_ID", backend.auth.resources.userPool.userPoolId);
   fn.resources.lambda.addToRolePolicy(new PolicyStatement({ actions: ["cognito-idp:ListUsers", "cognito-idp:AdminListGroupsForUser", "cognito-idp:ListUsersInGroup"], resources: [backend.auth.resources.userPool.userPoolArn] }));
 }
+// Handoff creation verifies that the configured owners can open the account.
+backend.commissions.addEnvironment("USER_POOL_ID", backend.auth.resources.userPool.userPoolId);
+backend.commissions.resources.lambda.addToRolePolicy(new PolicyStatement({
+  actions: ["cognito-idp:ListUsersInGroup", "cognito-idp:ListUsers", "cognito-idp:AdminListGroupsForUser"], resources: [backend.auth.resources.userPool.userPoolArn],
+}));
+for (const fn of [backend.communications, backend.commissions]) {
+  fn.resources.lambda.addToRolePolicy(new PolicyStatement({
+    actions: ["dynamodb:BatchGetItem"], resources: [userAccessTable.tableArn],
+  }));
+}
+// The interactive handler derives model names from ACCESS_API_ID, already
+// provided by installBrokerFees. Avoid duplicating them in Lambda configuration.
 for (const model of ["Account", "Contact", "PriorCarrier", "LeadReply"] as const) {
   const modelTable = backend.data.resources.tables[model];
   const envName = `${model.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_TABLE`;
